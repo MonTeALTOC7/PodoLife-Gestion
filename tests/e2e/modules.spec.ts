@@ -2,16 +2,16 @@ import { expect, test } from '@playwright/test'
 import { login } from './helpers'
 
 test.describe('Acciones rápidas y estados', () => {
-  test('«Nuevo» lleva al módulo y avisa que el registro llega en su fase', async ({ page }) => {
+  test('«Nuevo» abre el registro de la cita y avisa en los módulos de fases siguientes', async ({ page }) => {
     await login(page)
     await expect(page.getByRole('heading', { name: 'Indicadores' })).toBeVisible()
     await page.getByRole('button', { name: 'Nuevo' }).click()
     await page.getByRole('menuitem', { name: /Nueva cita/ }).click()
     await expect(page).toHaveURL(/\/agenda\?nuevo=cita$/)
-    const notice = page.getByRole('status').filter({ hasText: '«Nueva cita» se habilita en la fase 2' })
-    await expect(notice).toBeVisible()
-    await notice.getByRole('button', { name: 'Cerrar aviso' }).click()
-    await expect(notice).toHaveCount(0)
+    const dialog = page.getByRole('dialog', { name: 'Nueva cita' })
+    await expect(dialog).toBeVisible()
+    await dialog.getByRole('button', { name: 'Cancelar' }).click()
+    await expect(dialog).toHaveCount(0)
     await expect(page).toHaveURL(/\/agenda$/)
   })
 
@@ -30,7 +30,7 @@ test.describe('Acciones rápidas y estados', () => {
     await expect(range).toHaveText('diciembre de 2026')
     await page.getByRole('button', { name: 'jueves, 31 de diciembre' }).click()
     await expect(range).toHaveText('jueves, 31 de diciembre de 2026')
-    await expect(page.getByRole('button', { name: 'Nueva cita' })).toBeDisabled()
+    await expect(page.getByRole('button', { name: 'Nueva cita', exact: true })).toBeEnabled()
   })
 
   test('el inicio cambia el período sin inventar cifras', async ({ page }) => {

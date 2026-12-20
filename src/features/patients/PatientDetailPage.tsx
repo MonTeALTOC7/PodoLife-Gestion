@@ -11,7 +11,6 @@ import { clinicParts, clinicTime } from '@/lib/clinic-time'
 import { formatDateKey } from '@/lib/format'
 import { useNow } from '@/lib/useNow'
 import type { Appointment, Patient } from '@/types/domain'
-import { STATUS_LABELS } from '../agenda/availability'
 import { AppointmentStatusBadge } from '../agenda/AppointmentStatusBadge'
 import { ActiveBadge } from '../catalogs/StatusBadge'
 import { PatientEditor } from './PatientEditor'
@@ -158,7 +157,6 @@ function HistoryRow({ a }: { a: Appointment }) {
       <Link
         to={`/agenda?fecha=${dateKey}&cita=${a.id}`}
         className="flex flex-col gap-1 px-5 py-3 hover:bg-ink-50 sm:flex-row sm:items-center sm:gap-4"
-        aria-label={`${STATUS_LABELS[a.status]}: ${a.serviceName} el ${formatDateKey(dateKey, { day: 'numeric', month: 'long', year: 'numeric' })}`}
       >
         <span className="w-36 shrink-0 text-sm tabular-nums">
           <span className="font-medium text-ink-900">

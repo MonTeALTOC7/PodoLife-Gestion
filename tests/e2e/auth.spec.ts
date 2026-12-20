@@ -28,7 +28,7 @@ test.describe('Acceso', () => {
     await page.reload()
     await expect(page.getByRole('heading', { name: 'Indicadores' })).toBeVisible()
     await page.goto('/configuracion/cuenta')
-    await page.getByRole('main').getByRole('button', { name: 'Cerrar sesión' }).click()
+    await page.getByRole('main').getByRole('button', { name: 'Cerrar sesión', exact: true }).click()
     await expect(page).toHaveURL(/\/ingresar$/)
     expect(errors).toEqual([])
   })

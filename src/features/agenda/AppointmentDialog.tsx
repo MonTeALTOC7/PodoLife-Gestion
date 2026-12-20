@@ -18,7 +18,7 @@ import {
   useStaff,
   useTimeOff,
 } from '@/data/queries'
-import { addMinutes, clinicInstant, clinicParts, clinicTime, durationMinutes } from '@/lib/clinic-time'
+import { addMinutes, clinicInstant, clinicParts, clinicTime, durationMinutes, weekdayOfKey } from '@/lib/clinic-time'
 import { cn } from '@/lib/cn'
 import { useNow } from '@/lib/useNow'
 import { addDays, clinicDateKey } from '@/lib/format'
@@ -157,10 +157,19 @@ function AppointmentForm({
 
   // Valores efectivos: se derivan de los catálogos sin efectos (sucursal única, técnico único
   // habilitado, duración del servicio).
-  const branchId = v.branchId || (activeBranches.length === 1 ? activeBranches[0]!.id : '')
   const staffAllowed = !service || appointment !== null || service.staffIds.includes(v.staffId)
   const staffId =
     v.staffId && staffAllowed ? v.staffId : enabledTechs.length === 1 && service ? enabledTechs[0]!.id : ''
+  // Sucursal: la elegida; si no, la única activa o la única donde el técnico trabaja ese día.
+  const workBranches = new Set(
+    (schedules.data ?? [])
+      .filter((b) => b.staffId === staffId && v.dateKey && b.weekday === weekdayOfKey(v.dateKey))
+      .map((b) => b.branchId)
+      .filter((id) => activeBranches.some((x) => x.id === id)),
+  )
+  const branchId =
+    v.branchId ||
+    (activeBranches.length === 1 ? activeBranches[0]!.id : workBranches.size === 1 ? [...workBranches][0]! : '')
   const durationText = v.duration ?? (service?.durationMinutes ? String(service.durationMinutes) : '')
   const duration = /^\d+$/.test(durationText) ? Number(durationText) : null
   const startsAt = /^\d{2}:\d{2}$/.test(v.time) && v.dateKey ? clinicInstant(v.dateKey, v.time) : null
@@ -460,7 +469,7 @@ function AppointmentForm({
                       className={cn(
                         'rounded-md border px-2 py-1 text-xs tabular-nums transition-colors',
                         v.time === t
-                          ? 'border-teal-600 bg-teal-600 text-white'
+                          ? 'border-teal-700 bg-teal-700 text-white'
                           : 'border-line-strong bg-surface text-ink-800 hover:border-teal-400',
                       )}
                     >

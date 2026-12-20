@@ -488,7 +488,6 @@ function DayView({
                     type="button"
                     onClick={() => onOpen(a.id)}
                     data-testid="cita"
-                    aria-label={`${clinicTime(a.startsAt)} ${a.patientName}, ${a.serviceName}, ${STATUS_LABELS[a.status]}`}
                     className={cn(
                       'absolute z-10 overflow-hidden rounded-md border border-l-4 px-2 py-1 text-left text-xs shadow-card transition-shadow hover:shadow-pop focus-visible:outline-2 focus-visible:outline-teal-500',
                       STATUS_BLOCK[a.status],
@@ -505,6 +504,7 @@ function DayView({
                     </span>
                     <span className="block truncate font-medium text-ink-900">{a.patientName}</span>
                     <span className="block truncate text-ink-600">{a.serviceName}</span>
+                    <span className="sr-only">, {STATUS_LABELS[a.status]}</span>
                   </button>
                 )
               })}
@@ -564,10 +564,15 @@ function WeekView({
               'border-b border-l border-line px-2 py-2 text-center hover:bg-teal-50/60',
               d === today && 'bg-teal-50',
             )}
-            aria-label={`Ver ${formatDateKey(d, { weekday: 'long', day: 'numeric', month: 'long' })}`}
           >
-            <span className="block text-xs text-ink-500 uppercase">{formatDateKey(d, { weekday: 'short' })}</span>
+            <span className="sr-only">
+              Ver {formatDateKey(d, { weekday: 'long', day: 'numeric', month: 'long' })}:{' '}
+            </span>
+            <span aria-hidden className="block text-xs text-ink-500 uppercase">
+              {formatDateKey(d, { weekday: 'short' })}
+            </span>
             <span
+              aria-hidden
               className={cn('block font-display text-lg font-semibold', d === today ? 'text-teal-700' : 'text-ink-900')}
             >
               {formatDateKey(d, { day: 'numeric' })}
@@ -608,7 +613,6 @@ function WeekView({
                     type="button"
                     data-testid="cita"
                     onClick={() => onOpen(a.id)}
-                    aria-label={`${clinicTime(a.startsAt)} ${a.patientName} con ${a.staffName}, ${STATUS_LABELS[a.status]}`}
                     className={cn(
                       'absolute overflow-hidden rounded border border-l-4 px-1 text-left text-[11px] leading-tight shadow-card hover:shadow-pop',
                       STATUS_BLOCK[a.status],
@@ -622,7 +626,11 @@ function WeekView({
                   >
                     <span className="font-semibold text-ink-900 tabular-nums">{clinicTime(a.startsAt)}</span>{' '}
                     <span className="text-ink-900">{a.patientName}</span>
-                    <span className="block truncate text-ink-600">{a.staffName}</span>
+                    <span className="block truncate text-ink-600">
+                      <span className="sr-only">con </span>
+                      {a.staffName}
+                    </span>
+                    <span className="sr-only">, {STATUS_LABELS[a.status]}</span>
                   </button>
                 )
               })}
@@ -672,38 +680,42 @@ function MonthView({
               key={d}
               type="button"
               onClick={() => onPick(d)}
-              aria-label={`${formatDateKey(d, { weekday: 'long', day: 'numeric', month: 'long' })}: ${items.length} citas`}
               aria-current={d === today ? 'date' : undefined}
               className={cn(
                 'flex h-20 flex-col gap-0.5 overflow-hidden border-b border-l border-line p-1.5 text-left align-top transition-colors hover:bg-teal-50/60 md:h-28',
                 !inMonth && 'bg-ink-50/50 text-ink-500',
               )}
             >
-              <span
-                className={cn(
-                  'inline-grid size-7 shrink-0 place-items-center rounded-full text-sm tabular-nums',
-                  d === today && 'bg-teal-600 font-semibold text-white',
-                )}
-              >
-                {formatDateKey(d, { day: 'numeric' })}
+              <span className="sr-only">
+                {formatDateKey(d, { weekday: 'long', day: 'numeric', month: 'long' })}: {items.length} citas
               </span>
-              {items.slice(0, 3).map((a) => (
+              <span aria-hidden className="contents">
                 <span
-                  key={a.id}
                   className={cn(
-                    'hidden truncate rounded border-l-4 px-1 text-[11px] text-ink-900 md:block',
-                    STATUS_BLOCK[a.status],
+                    'inline-grid size-7 shrink-0 place-items-center rounded-full text-sm tabular-nums',
+                    d === today && 'bg-teal-700 font-semibold text-white',
                   )}
                 >
-                  {clinicTime(a.startsAt)} {a.patientName}
+                  {formatDateKey(d, { day: 'numeric' })}
                 </span>
-              ))}
-              {items.length > 0 && (
-                <span className="text-[11px] font-medium text-teal-800 md:hidden">{items.length} cita(s)</span>
-              )}
-              {items.length > 3 && (
-                <span className="hidden text-[11px] font-medium text-teal-800 md:block">+{items.length - 3} más</span>
-              )}
+                {items.slice(0, 3).map((a) => (
+                  <span
+                    key={a.id}
+                    className={cn(
+                      'hidden truncate rounded border-l-4 px-1 text-[11px] text-ink-900 md:block',
+                      STATUS_BLOCK[a.status],
+                    )}
+                  >
+                    {clinicTime(a.startsAt)} {a.patientName}
+                  </span>
+                ))}
+                {items.length > 0 && (
+                  <span className="text-[11px] font-medium text-teal-800 md:hidden">{items.length} cita(s)</span>
+                )}
+                {items.length > 3 && (
+                  <span className="hidden text-[11px] font-medium text-teal-800 md:block">+{items.length - 3} más</span>
+                )}
+              </span>
             </button>
           )
         })}
