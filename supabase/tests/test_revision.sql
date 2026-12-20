@@ -20,6 +20,10 @@ create temp table _payload as select jsonb_build_object(
   'staff_compensation', jsonb_build_array(
     jsonb_build_object('source_key', 'comp:qa-1', 'staff_key', 'staff:qa-1', 'valid_from', '2026-06-15',
                        'monthly_base_salary', null, 'salary_day_divisor', 30)),
+  'commission_rules', jsonb_build_array(
+    jsonb_build_object('source_key', 'rule:equipo', 'name', 'Comisión de equipo QA', 'applies_to', 'equipo',
+                       'rate', 0.04, 'valid_from', '2026-06-15', 'is_active', false,
+                       'notes', 'Propuesta de la fuente. Inactiva hasta confirmar la base de cálculo.')),
   'review_flags', jsonb_build_array(
     jsonb_build_object('source_key', 'review:item-qa-sebo-sale-price', 'entity', 'item', 'entity_key', 'item:qa-sebo',
       'field', 'sale_price', 'reason', 'conflicto', 'message', 'Precios contradictorios (300 / 920).', 'observed', '[300, 920]'::jsonb),
@@ -34,7 +38,9 @@ create temp table _payload as select jsonb_build_object(
     jsonb_build_object('source_key', 'review:rule-servicio-rate', 'entity', 'commission', 'entity_key', 'rule:servicio',
       'field', 'rate', 'reason', 'variable', 'message', 'Comisiones de servicios variables.', 'observed', '[0.4, 0.5]'::jsonb),
     jsonb_build_object('source_key', 'review:general-fuente-salary-day-divisor', 'entity', 'general', 'entity_key', null,
-      'field', 'salary_day_divisor', 'reason', 'ausente', 'message', 'Divisor no verificado.', 'observed', '[]'::jsonb))
+      'field', 'salary_day_divisor', 'reason', 'ausente', 'message', 'Divisor no verificado.', 'observed', '[]'::jsonb),
+    jsonb_build_object('source_key', 'review:rule-equipo-activation', 'entity', 'commission', 'entity_key', 'rule:equipo',
+      'field', 'activation', 'reason', 'observado', 'message', 'Propuesta inactiva: confirmar base.', 'observed', '[0.04]'::jsonb))
 ) as p;
 grant select on _payload to service_role, authenticated;
 
@@ -44,9 +50,11 @@ declare
   r jsonb;
 begin
   r := public.admin_import_catalog((select p from _payload));
-  assert (r #>> '{review_flags,inserted}')::int = 7, 'señales creadas: ' || r::text;
-  -- La carga no resuelve señales aunque inserte precios o salarios.
-  assert (select count(*) from public.catalog_review_flags where resolved_at is null) = 7, 'todas abiertas';
+  assert (r #>> '{review_flags,inserted}')::int = 8, 'señales creadas: ' || r::text;
+  -- La carga no resuelve señales aunque inserte precios, salarios o reglas.
+  assert (select count(*) from public.catalog_review_flags where resolved_at is null) = 8, 'todas abiertas';
+  -- La propuesta de la fuente llega inactiva.
+  assert not (select is_active from public.commission_rules where source_key = 'rule:equipo'), 'equipo inactiva';
 end $$;
 reset role;
 
@@ -72,7 +80,7 @@ set local role authenticated;
 set local request.jwt.claim.sub = '00000000-0000-4000-8000-0000000000a1';
 do $$
 begin
-  assert (select count(*) from public.catalog_review_flags) = 7, 'el administrador ve las señales';
+  assert (select count(*) from public.catalog_review_flags) = 8, 'el administrador ve las señales';
   begin
     insert into public.catalog_review_flags (source_key, entity, field, reason, message)
     values ('review:x', 'general', 'otro', 'ausente', 'x');
@@ -100,6 +108,13 @@ update public.services set duration_minutes = 45 where source_key = 'srv:qa-podo
 update public.staff_compensation set monthly_base_salary = 8000 where source_key = 'comp:qa-1';
 insert into public.commission_rules (name, applies_to, rate, valid_from)
   values ('Comisión servicios QA', 'servicio', 0.4, date '2026-12-20');
+-- Editar la nota de la propuesta no la confirma; activarla sí.
+update public.commission_rules set notes = 'Revisada' where source_key = 'rule:equipo';
+do $$ begin
+  assert (select resolved_at is null from public.catalog_review_flags where source_key = 'review:rule-equipo-activation'),
+    'editar sin activar no resuelve la activación';
+end $$;
+update public.commission_rules set is_active = true where source_key = 'rule:equipo';
 -- Cambiar un nombre no confirma la marca de técnico; cambiar la marca sí.
 update public.staff_members set full_name = 'Persona QA editada' where source_key = 'staff:qa-1';
 do $$ begin
@@ -130,7 +145,7 @@ declare
   r jsonb;
 begin
   r := public.admin_import_catalog((select p from _payload));
-  assert (r #>> '{review_flags,kept_user_edits}')::int = 7, 'señales resueltas conservadas: ' || r::text;
+  assert (r #>> '{review_flags,kept_user_edits}')::int = 8, 'señales resueltas conservadas: ' || r::text;
   assert (r #>> '{review_flags,updated}')::int = 0, 'sin cambios: ' || r::text;
   assert (select count(*) from public.catalog_review_flags where resolved_at is null) = 0, 'no se reabren';
   assert (select monthly_base_salary from public.staff_compensation where source_key = 'comp:qa-1') = 8000,
@@ -138,6 +153,8 @@ begin
   assert (select full_name from public.staff_members where source_key = 'staff:qa-1') = 'Persona QA editada',
     'nombre editado intacto';
   assert (select count(*) from public.item_prices) = 2, 'sin precios duplicados';
+  assert (select is_active from public.commission_rules where source_key = 'rule:equipo'),
+    'la recarga no desactiva la regla que activó el administrador';
 end $$;
 reset role;
 

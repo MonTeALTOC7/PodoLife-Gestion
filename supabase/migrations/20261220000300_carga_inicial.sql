@@ -211,7 +211,7 @@ begin
   create temp table _src_rule on commit drop as
     select * from jsonb_to_recordset(coalesce(payload->'commission_rules', '[]'::jsonb))
       as x(source_key text, name text, applies_to text, rate numeric, service_key text, item_key text,
-           staff_key text, valid_from date, valid_to date, notes text);
+           staff_key text, valid_from date, valid_to date, notes text, is_active boolean);
   select string_agg(distinct coalesce(s.service_key, s.item_key, s.staff_key), ', ') into v_missing
     from _src_rule s
     where (s.service_key is not null and not exists (select 1 from public.services v where v.source_key = s.service_key))
@@ -224,8 +224,10 @@ begin
   select count(*) into v_kept from _src_rule s join public.commission_rules t using (source_key) where t.user_edited;
   with up as (
     insert into public.commission_rules as t
-      (source_key, name, applies_to, rate, service_id, item_id, staff_id, valid_from, valid_to, notes)
-    select s.source_key, trim(s.name), s.applies_to, s.rate, v.id, i.id, m.id, s.valid_from, s.valid_to, s.notes
+      (source_key, name, applies_to, rate, service_id, item_id, staff_id, valid_from, valid_to, notes, is_active)
+    -- Una regla propuesta por la fuente pero sin base confirmada llega con is_active = false.
+    select s.source_key, trim(s.name), s.applies_to, s.rate, v.id, i.id, m.id, s.valid_from, s.valid_to, s.notes,
+           coalesce(s.is_active, true)
       from _src_rule s
       left join public.services v on v.source_key = s.service_key
       left join public.items i on i.source_key = s.item_key
@@ -233,11 +235,14 @@ begin
     on conflict (source_key) do update
       set name = excluded.name, applies_to = excluded.applies_to, rate = excluded.rate,
           service_id = excluded.service_id, item_id = excluded.item_id, staff_id = excluded.staff_id,
-          valid_from = excluded.valid_from, valid_to = excluded.valid_to, notes = excluded.notes
+          valid_from = excluded.valid_from, valid_to = excluded.valid_to, notes = excluded.notes,
+          is_active = excluded.is_active
       where not t.user_edited
-        and (t.name, t.applies_to, t.rate, t.service_id, t.item_id, t.staff_id, t.valid_from, t.valid_to, t.notes)
+        and (t.name, t.applies_to, t.rate, t.service_id, t.item_id, t.staff_id, t.valid_from, t.valid_to, t.notes,
+             t.is_active)
             is distinct from (excluded.name, excluded.applies_to, excluded.rate, excluded.service_id,
-                              excluded.item_id, excluded.staff_id, excluded.valid_from, excluded.valid_to, excluded.notes)
+                              excluded.item_id, excluded.staff_id, excluded.valid_from, excluded.valid_to, excluded.notes,
+                              excluded.is_active)
     returning (xmax = 0) as inserted
   )
   select count(*) filter (where inserted), count(*) filter (where not inserted) into v_ins, v_upd from up;

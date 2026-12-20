@@ -17,15 +17,29 @@
 import { findCommissionEvidence, type CommissionEvidence } from './commissions.ts'
 import { emptyPayload, stableKey, type ImportPayload, type ReviewFlag } from './payload.ts'
 import {
+  cellAt,
   describeRole,
   findSections,
+  isAggregateRow,
   matchProduct,
+  serviceDisplayName,
   type ColumnRole,
   type ProductRef,
   type Section,
   type SheetMatrix,
 } from './sections.ts'
-import { cellRef, displayName, isTotalLabel, norm, personName, round2, text, toNumber, tokens } from './text.ts'
+import {
+  cellRef,
+  columnIndex,
+  displayName,
+  isTotalLabel,
+  norm,
+  personName,
+  round2,
+  text,
+  toNumber,
+  tokens,
+} from './text.ts'
 
 export type { SheetMatrix } from './sections.ts'
 export type { Cell } from './text.ts'
@@ -48,7 +62,15 @@ export interface ExtractOptions {
 
 export interface SheetDiagnostic {
   sheet: string
-  sections: { headerRow: number; dataRows: number; columns: { ref: string; label: string; role: string }[] }[]
+  sections: {
+    headerRow: number
+    /** Primer renglón del encabezado (difiere de headerRow en encabezados de dos filas). */
+    firstHeaderRow: number
+    priceRow?: number
+    title?: string
+    dataRows: number
+    columns: { ref: string; label: string; role: string }[]
+  }[]
 }
 
 export interface Diagnostics {
@@ -121,6 +143,22 @@ function flagKey(entityKey: string | null, field: string): string {
   return `review:${`${base}-${field.replace(/_/g, '-')}`.slice(0, 80)}`
 }
 
+/**
+ * Multiplicadores literales aplicados a referencias de celda en una fórmula: «H9*160», «160*H9».
+ * No incluye porcentajes («*20%») ni factores ≤ 1.
+ */
+export function productMultipliers(formula: string): { col: number; value: number }[] {
+  const f = formula.replace(/'[^']*'![$A-Z0-9:]+|[A-Za-z_][\w.]*![$A-Z0-9:]+/g, ' ')
+  const out: { col: number; value: number }[] = []
+  for (const m of f.matchAll(/\$?([A-Z]{1,3})\$?\d+\s*\*\s*(\d+(?:\.\d+)?)(?![\d.]|\s*%)/g)) {
+    out.push({ col: columnIndex(m[1]!), value: Number(m[2]) })
+  }
+  for (const m of f.matchAll(/(?<![\w.$%*])(\d+(?:\.\d+)?)\s*\*\s*\$?([A-Z]{1,3})\$?\d+/g)) {
+    out.push({ col: columnIndex(m[2]!), value: Number(m[1]) })
+  }
+  return out.filter((x) => x.value > 1)
+}
+
 class Extraction {
   readonly payload: ImportPayload
   readonly issues: Issue[] = []
@@ -158,6 +196,9 @@ class Extraction {
       sheet: sheet.name,
       sections: sections.map((s) => ({
         headerRow: s.headerRow + 1,
+        firstHeaderRow: s.firstHeaderRow + 1,
+        ...(s.priceRow !== undefined ? { priceRow: s.priceRow + 1 } : {}),
+        ...(s.title ? { title: `fila ${s.title.row + 1}` } : {}),
         dataRows: s.dataRows.length,
         columns: s.columns
           .filter((c) => c.role.kind !== 'empty')
@@ -190,7 +231,36 @@ class Extraction {
     this.resolveProductPrices()
     this.resolveCommissions()
     this.describeExpenses(findSheet(this.sheets, SHEETS.expenses))
+    this.checkCompleteness(appointments)
     return { payload: this.payload, issues: this.issues, diagnostics: this.diagnostics }
+  }
+
+  /**
+   * Un libro reconocido que pierde todos los precios o servicios no es un éxito silencioso:
+   * se informa como incidencia bloqueante (la CLI se niega a aplicar).
+   */
+  private checkCompleteness(appointments: SheetMatrix | undefined) {
+    if (!appointments) return
+    if (this.products.length && this.priceObs.size === 0) {
+      this.issue(
+        'error',
+        appointments.name,
+        'Se reconocieron productos pero ningún precio en la hoja: revise la estructura (encabezados y fórmulas) antes de cargar.',
+      )
+    }
+    if (
+      !this.payload.services.length &&
+      !this.issues.some((i) => i.severity === 'error' && i.sheet === appointments.name)
+    ) {
+      this.issue(
+        'error',
+        appointments.name,
+        'No se identificó ningún servicio en la hoja: revise la estructura antes de cargar.',
+      )
+    }
+    if (!this.diagnostics.commissionEvidence.length) {
+      this.issue('warning', appointments.name, 'No se encontró evidencia de porcentajes de comisión.')
+    }
   }
 
   // ── Productos comerciales ────────────────────────────────────────────────
@@ -223,13 +293,17 @@ class Extraction {
   }
 
   private observePrice(sheet: SheetMatrix, productKey: string, r: number, c: number) {
-    const id = `${sheet.name}!${r}:${c}`
-    if (this.priceCells.has(id)) return
-    const value = toNumber(sheet.rows[r]?.[c] ?? null)
+    const value = toNumber(cellAt(sheet, r, c))
     if (value === null || value <= 0) return
+    this.observePriceValue(productKey, value, `${sheet.name}!${cellRef(r, c)}`, `${sheet.name}!${r}:${c}`)
+  }
+
+  /** Registra un precio observado; `id` evita contar dos veces la misma evidencia. */
+  private observePriceValue(productKey: string, value: number, where: string, id: string) {
+    if (this.priceCells.has(id) || value <= 0) return
     this.priceCells.add(id)
     const list = this.priceObs.get(productKey) ?? []
-    list.push({ value: round2(value), where: `${sheet.name}!${cellRef(r, c)}` })
+    list.push({ value: round2(value), where })
     this.priceObs.set(productKey, list)
   }
 
@@ -272,11 +346,16 @@ class Extraction {
     const values: string[][] = []
     let hasColumn = false
     for (const section of sections) {
+      // Bloques por técnica: el título combinado de la sección nombra a quien atiende.
+      if (section.title) {
+        hasColumn = true
+        values.push(tokens(section.title.text))
+      }
       for (const col of section.columns) {
         if (col.role.kind !== 'meta' || col.role.tag !== 'tecnico') continue
         hasColumn = true
         for (const r of section.dataRows) {
-          const t = tokens(sheet.rows[r]?.[col.index])
+          const t = tokens(cellAt(sheet, r, col.index))
           if (t.length) values.push(t)
         }
       }
@@ -428,7 +507,7 @@ class Extraction {
     const observed = new Map<string, { name: string; amounts: number[] }>()
     const unrecognized = new Map<string, number>()
     const add = (name: string, amount: number | null) => {
-      const shown = displayName(name)
+      const shown = serviceDisplayName(name)
       const key = stableKey('srv', shown)
       const entry = observed.get(key) ?? { name: shown, amounts: [] }
       if (amount !== null && amount > 0) entry.amounts.push(round2(amount))
@@ -439,7 +518,8 @@ class Extraction {
         if (col.role.kind !== 'service') continue
         let count = 0
         for (const r of section.dataRows) {
-          const amount = toNumber(sheet.rows[r]?.[col.index] ?? null)
+          if (isAggregateRow(sheet, r)) continue
+          const amount = toNumber(cellAt(sheet, r, col.index))
           if (amount !== null && amount > 0) {
             add(col.role.name, amount)
             count++
@@ -452,7 +532,8 @@ class Extraction {
         const prices = columnsOf(section, 'price')
         const priceCol = prices.length === 1 && !columnsOf(section, 'productName').length ? prices[0] : undefined
         for (const r of section.dataRows) {
-          const raw = text(sheet.rows[r]?.[nameCol.index])
+          if (isAggregateRow(sheet, r)) continue
+          const raw = text(cellAt(sheet, r, nameCol.index))
           if (!isNameLike(raw)) continue
           const parts = raw.split(/\s*(?:\+|,)\s*/).filter(Boolean)
           const amount = priceCol && parts.length === 1 ? toNumber(sheet.rows[r]?.[priceCol.index] ?? null) : null
@@ -500,13 +581,55 @@ class Extraction {
   private collectProductPrices(sheet: SheetMatrix, sections: Section[]) {
     const roleAt = new Map<number, Section>()
     for (const s of sections) for (const r of s.dataRows) roleAt.set(r, s)
-    const headerRows = new Set(sections.map((s) => s.headerRow))
+    const headerRows = new Set(
+      sections.flatMap((s) =>
+        Array.from({ length: s.headerRow - s.firstHeaderRow + 1 }, (_, i) => s.firstHeaderRow + i),
+      ),
+    )
 
-    for (const section of sections) {
-      // a) Columnas cuyo encabezado es un producto del catálogo.
-      for (const col of section.columns) {
-        if (col.role.kind !== 'product') continue
-        for (const r of section.dataRows) this.observePrice(sheet, col.role.productKey, r, col.index)
+    let perRowAmounts = false
+    sections.forEach((section, index) => {
+      const productCols = new Map<number, string>()
+      for (const col of section.columns)
+        if (col.role.kind === 'product') productCols.set(col.index, col.role.productKey)
+
+      // a) Encabezado mixto: precio unitario escrito bajo cada nombre de producto. En las filas de
+      //    detalle esas columnas son cantidades (no precios).
+      if (section.priceRow !== undefined) {
+        for (const [col, key] of productCols) this.observePrice(sheet, key, section.priceRow, col)
+      }
+      // Multiplicadores de las fórmulas de detalle (P = H9*160 + … ; R = (H9*160 + …)*20%): la columna
+      // multiplicada por un literal contiene cantidades, y el literal es el precio aplicado.
+      const quantityCols = new Set<number>()
+      for (const r of section.dataRows) {
+        if (isAggregateRow(sheet, r)) continue
+        ;(sheet.formulas?.[r] ?? []).forEach((formula, c) => {
+          if (!formula) return
+          for (const m of productMultipliers(formula)) {
+            const key = productCols.get(m.col)
+            if (!key) continue
+            quantityCols.add(m.col)
+            // Una misma fórmula repetida fila a fila es una sola evidencia por columna y sección.
+            this.observePriceValue(
+              key,
+              m.value,
+              `${sheet.name}!${cellRef(r, c)}`,
+              `mult|${index}|${c}|${key}|${m.value}`,
+            )
+          }
+        })
+      }
+      if (section.priceRow === undefined) {
+        // a') Columnas cuyo encabezado es un producto y cuyas celdas traen el importe cobrado, salvo
+        //     que una fórmula las use como cantidades.
+        for (const [c, key] of productCols) {
+          if (quantityCols.has(c)) continue
+          for (const r of section.dataRows) {
+            if (isAggregateRow(sheet, r) || toNumber(cellAt(sheet, r, c)) === null) continue
+            this.observePrice(sheet, key, r, c)
+            perRowAmounts = true
+          }
+        }
       }
       // b) Columna «Producto» con su columna de precio.
       const nameCol = columnsOf(section, 'productName')[0]
@@ -517,11 +640,20 @@ class Extraction {
         const priceCol = labelled[0] ?? right[0] ?? (prices.length === 1 ? prices[0] : undefined)
         if (priceCol) {
           for (const r of section.dataRows) {
-            const product = matchProduct(sheet.rows[r]?.[nameCol.index], this.products)
+            if (isAggregateRow(sheet, r)) continue
+            const product = matchProduct(cellAt(sheet, r, nameCol.index), this.products)
             if (product) this.observePrice(sheet, product.key, r, priceCol.index)
           }
         }
       }
+    })
+
+    if (perRowAmounts) {
+      this.issue(
+        'warning',
+        sheet.name,
+        'Precios tomados de los importes de las columnas de producto (sin fila de precios en el encabezado): confirmar que no son cantidades.',
+      )
     }
 
     // c) Listas sueltas «producto | precio» (fuera de columnas de servicio o de datos personales).
@@ -530,14 +662,15 @@ class Extraction {
     const allowedPrice = (role: ColumnRole | undefined) =>
       !role || role.kind === 'empty' || role.kind === 'unknown' || role.kind === 'price'
     sheet.rows.forEach((row, r) => {
-      if (!row || headerRows.has(r)) return
+      if (!row || headerRows.has(r) || isAggregateRow(sheet, r)) return
       const section = roleAt.get(r)
-      row.forEach((cell, c) => {
+      row.forEach((_, c) => {
+        const cell = cellAt(sheet, r, c)
         if (typeof cell !== 'string' || !allowedName(section?.columns[c]?.role)) return
         const product = matchProduct(cell, this.products)
         if (!product) return
         for (let k = c + 1; k <= c + 3; k++) {
-          if (!text(row[k])) continue
+          if (!text(cellAt(sheet, r, k))) continue
           if (allowedPrice(section?.columns[k]?.role)) this.observePrice(sheet, product.key, r, k)
           break
         }
@@ -578,6 +711,14 @@ class Extraction {
   }
 
   // ── Reglas de comisión ───────────────────────────────────────────────────
+  /**
+   * - Productos: se carga la regla solo si el porcentaje es único y verificable (rótulo explícito o al
+   *   menos dos celdas distintas con la misma fórmula).
+   * - Equipo: un porcentaje único se carga como PROPUESTA inactiva, trazable a sus celdas, con un
+   *   pendiente para confirmar la base de cálculo y activarla. Porcentajes distintos → conflicto.
+   * - Servicios: nunca se activa una regla desde la fuente (las tasas varían por servicio y registro);
+   *   se informan las tasas observadas por servicio como pendientes.
+   */
   private resolveCommissions() {
     const evidence = this.diagnostics.commissionEvidence
     const groups = new Map<string, CommissionEvidence[]>()
@@ -593,10 +734,8 @@ class Extraction {
     for (const [id, list] of groups) {
       const rates = [...new Set(list.map((e) => e.rate))].sort((a, b) => a - b)
       const percents = rates.map((r) => `${round2(r * 100)} %`).join(' / ')
-      const where = list
-        .slice(0, 3)
-        .map((e) => `${e.where} (${e.how})`)
-        .join(', ')
+      const cells = [...new Set(list.map((e) => `${e.where} (${e.how})`))]
+      const where = `${cells.slice(0, 3).join(', ')}${cells.length > 3 ? ` y ${cells.length - 3} celda(s) más` : ''}`
       const [target, serviceName] = id.split(/:(.*)/s) as [string, string | undefined]
       if (target === 'desconocido') {
         this.flag({
@@ -609,41 +748,75 @@ class Extraction {
         })
         continue
       }
-      const serviceKey = serviceName ? stableKey('srv', displayName(serviceName)) : null
+      const serviceKey = serviceName ? stableKey('srv', serviceDisplayName(serviceName)) : null
       const ruleKey = serviceKey ? `rule:servicio-${serviceKey.slice(4)}`.slice(0, 85) : `rule:${target}`
-      const explicit = list.some((e) => e.how !== 'fórmula')
-      if (rates.length === 1 && !explicit && list.length < 2) {
+      const title = serviceName ? `Comisión — ${serviceDisplayName(serviceName)}` : labels[target]!
+
+      if (target === 'servicio') {
+        this.flag({
+          entity: 'commission',
+          entity_key: ruleKey,
+          field: 'rate',
+          reason: rates.length > 1 ? 'variable' : 'observado',
+          message:
+            rates.length > 1
+              ? `${title}: porcentajes distintos en la fuente (${percents}) en ${where}. No se cargó una regla; definir en Configuración.`
+              : `${title}: ${percents} observado en ${where}. No se activa una regla de servicios desde la fuente; confirmar y definir en Configuración.`,
+          observed: rates,
+        })
+        continue
+      }
+      if (rates.length > 1) {
+        this.flag({
+          entity: 'commission',
+          entity_key: ruleKey,
+          field: 'rate',
+          reason: 'conflicto',
+          message: `${title}: porcentajes distintos en la fuente (${percents}) en ${where}. No se cargó una regla; definir en Configuración.`,
+          observed: rates,
+        })
+        continue
+      }
+      const rule = {
+        source_key: ruleKey,
+        name: title.slice(0, 120),
+        applies_to: target as 'producto' | 'equipo',
+        rate: rates[0]!,
+        service_key: null,
+        valid_from: this.o.validFrom,
+      }
+      if (target === 'equipo') {
+        this.payload.commission_rules.push({
+          ...rule,
+          is_active: false,
+          notes: `Propuesta de la fuente (${where}). Inactiva hasta confirmar la base de cálculo.`.slice(0, 500),
+        })
+        this.flag({
+          entity: 'commission',
+          entity_key: ruleKey,
+          field: 'activation',
+          reason: 'observado',
+          message: `${title}: ${percents} en ${where}. Se cargó como propuesta inactiva: confirmar sobre qué base se calcula y activarla en Configuración.`,
+          observed: rates,
+        })
+        continue
+      }
+      const explicit = list.some((e) => e.how === 'etiqueta' || e.how === 'valor')
+      if (!explicit && cells.length < 2) {
         this.flag({
           entity: 'commission',
           entity_key: ruleKey,
           field: 'rate',
           reason: 'observado',
-          message: `${serviceName ? `Comisión — ${displayName(serviceName)}` : labels[target]}: ${percents} observado una sola vez (${where}). Insuficiente para verificar una regla; confirmar.`,
+          message: `${title}: ${percents} observado una sola vez (${where}). Insuficiente para verificar una regla; confirmar.`,
           observed: rates,
         })
-      } else if (rates.length === 1) {
-        this.payload.commission_rules.push({
-          source_key: ruleKey,
-          name: (serviceName ? `Comisión — ${displayName(serviceName)}` : labels[target]!).slice(0, 120),
-          applies_to: target as 'producto' | 'equipo' | 'servicio',
-          rate: rates[0]!,
-          service_key: serviceKey,
-          valid_from: this.o.validFrom,
-          notes: `Verificada en la fuente: ${where}${list.length > 3 ? ` y ${list.length - 3} más` : ''}.`.slice(
-            0,
-            500,
-          ),
-        })
-      } else {
-        this.flag({
-          entity: 'commission',
-          entity_key: ruleKey,
-          field: 'rate',
-          reason: target === 'servicio' ? 'variable' : 'conflicto',
-          message: `${serviceName ? `Comisión — ${displayName(serviceName)}` : labels[target]}: porcentajes distintos en la fuente (${percents}). No se cargó una regla única; definir en Configuración.`,
-          observed: rates,
-        })
+        continue
       }
+      this.payload.commission_rules.push({
+        ...rule,
+        notes: `Verificada en la fuente: ${where}.`.slice(0, 500),
+      })
     }
     for (const target of ['servicio', 'producto', 'equipo']) {
       const present = [...groups.keys()].some((k) => k === target || k.startsWith(`${target}:`))

@@ -91,16 +91,21 @@ Equivalente manual: `scripts/supabase/admin.ts` y `scripts/import/cli.ts` con `-
 
 ## Decisiones
 
-- **Logo**: se incorpora en WebP con `scripts/brand/prepare-logo.ts` desde la imagen original del
-  propietario (ver `public/brand/README.md`); también genera los iconos PWA. Mientras no se aporte, la
-  app muestra solo el nombre en texto y los iconos PWA son provisionales.
+- **Logo**: el logo oficial (`public/brand/podolife-logo.webp`, 1200 × 1200) y los iconos PWA se
+  incorporaron en el commit 5cf7646 con su trazabilidad en `public/brand/origen.json` (huellas SHA-256
+  verificadas). Por ser una marca cuadrada, se muestra a 44 px en la navegación y a 96–112 px en el
+  ingreso (antes 36 px, ilegible), sin alterar el archivo. Evidencia en escritorio, tablet y teléfono:
+  `docs/evidencia/fase-1-auditoria-2/`.
 - **Medios de pago, sucursales y almacenes** no se precargan: los define el administrador.
 - **Servicios** se crean sin tarifa ni duración; los importes observados se informan para confirmar.
 - **Técnicos** se infieren por cargo o por la agenda de la fuente y quedan marcados para confirmar.
-- **Precios contradictorios** (mismo producto con importes distintos) no se resuelven: quedan pendientes
-  con los valores observados como sugerencia.
-- **Comisiones**: se cargan solo las reglas verificables en la fuente (etiqueta con % y fórmulas
-  consistentes); las variables o con una sola observación quedan pendientes. Editables en Configuración.
+- **Precios contradictorios** (mismo producto con importes distintos entre el encabezado y las fórmulas,
+  p. ej. crema de sebo 920 / 300) no se resuelven: quedan pendientes con los valores observados como sugerencia.
+- **Comisiones**: productos 20 % se carga activa (verificada en varias celdas de R). Las comisiones de
+  servicio de Q son variables (15 / 40 / 50 %): no se activa ninguna regla uniforme; quedan pendientes. La
+  regla de equipo del 4 % (P148, sobre agregados de P) se carga como **propuesta inactiva** hasta que el
+  propietario confirme su base de cálculo; al activarla en Configuración se resuelve su pendiente.
+  Ver la estructura reconocida en `scripts/import/README.md`.
 - **Divisor salarial**: se detecta de las fórmulas de la planilla; si no se encuentra, 30 y pendiente de confirmar.
 - **Sesión**: Supabase Auth con correo y contraseña; el restablecimiento lo gestiona el propietario
   desde el panel en esta fase.

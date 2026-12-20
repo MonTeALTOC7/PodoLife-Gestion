@@ -90,6 +90,11 @@ begin
         v_key := 'rule:' || new.applies_to;
       end if;
       perform public.resolve_review_flags(v_key, array['rate']);
+      -- Una propuesta inactiva (p. ej. comisión de equipo) se da por revisada al activarla.
+      if new.is_active and (tg_op = 'INSERT' or old.is_active is distinct from new.is_active) then
+        perform public.resolve_review_flags(new.source_key, array['activation']);
+        perform public.resolve_review_flags(v_key, array['activation']);
+      end if;
   end case;
   return new;
 end;

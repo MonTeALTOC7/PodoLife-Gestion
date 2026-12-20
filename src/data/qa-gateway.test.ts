@@ -57,4 +57,15 @@ describe('fuente QA (ficticia)', () => {
     })
     expect(await open()).not.toContain('rate')
   })
+  it('la propuesta inactiva de equipo se da por revisada solo al activarla', async () => {
+    const g = createQaGateway()
+    const open = async () => (await g.catalog.reviewFlags()).filter((f) => !f.resolvedAt).map((f) => f.field)
+    const team = (await g.catalog.commissionRules()).find((r) => r.sourceKey === 'rule:equipo')!
+    expect(team.isActive).toBe(false)
+    const input = { ...team, rate: Number(team.rate), notes: 'Revisada' }
+    await g.catalog.saveCommissionRule(team.id, { ...input, isActive: false })
+    expect(await open()).toContain('activation')
+    await g.catalog.saveCommissionRule(team.id, { ...input, isActive: true })
+    expect(await open()).not.toContain('activation')
+  })
 })

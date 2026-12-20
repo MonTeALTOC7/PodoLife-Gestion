@@ -1,13 +1,17 @@
 /**
  * Libro de prueba con la ESTRUCTURA de la fuente aprobada y datos FICTICIOS.
  *
- * Reproduce lo descrito por el propietario y la auditoría:
- * - PRODUCTOS VENTA: catálogo de 8 productos, sin columna de precio.
+ * Reproduce lo descrito por el propietario y la auditoría independiente del libro original:
+ * - PRODUCTOS VENTA: catálogo de 8 productos con la ortografía de la fuente, sin columna de precio.
  * - INVENTARIO PODOLOGIA: 13 insumos con unidad y existencia (la existencia no se carga).
- * - PLANILLA: «Nombre del Empleado» y «Monto de Salario Mensual», salario diario por fórmula (/30),
- *   comisión de equipo 4 % por fórmula; 4 empleados ficticios, uno sin salario.
- * - CITAS JUNIO: dos secciones repetidas (semanas) con importes de servicios en columnas distintas,
- *   productos con su precio, comisiones por fórmula (servicios variables, productos 20 %).
+ * - PLANILLA: «Nombre del Empleado» y «Monto de Salario Mensual», salario diario por fórmula (/30);
+ *   4 empleados ficticios, uno sin salario.
+ * - CITAS JUNIO: cuatro bloques con pares de encabezado en las filas 7/8, 66/67, 110/111 y 125/126.
+ *   Primera fila: nombres comerciales en H:O (con alias: «Crema sebo», «Acrema sebo», «Spray FMC 100ml»,
+ *   «Crema»). Segunda fila: rótulos en A:G y P:R (servicios con la ortografía real) y precios unitarios
+ *   en H:O. Títulos de técnica combinados A:R sobre cada bloque (A109:R109, etc.). P suma cantidades
+ *   por precio (la crema de sebo usa 300 frente a 920 del encabezado), Q comisiones de servicio
+ *   variables (15/40/50 %), R comisión de productos 20 % y P148 aplica 4 % a los agregados de P.
  * - CONTROL DE GASTOS: estructura de referencia.
  *
  * Los nombres de productos, insumos y montos de referencia son los documentados en docs/PLAN_MAESTRO.md
@@ -26,17 +30,39 @@ export const EXPECTED = {
   salaries: 3,
   services: 4,
   rules: { producto: 0.2, equipo: 0.04 },
+  /** Filas reales (base 1) de los pares de encabezado y de los títulos combinados de CITAS JUNIO. */
+  headerPairs: [
+    [7, 8],
+    [66, 67],
+    [110, 111],
+    [125, 126],
+  ],
+  titleRows: [6, 65, 109, 124],
+  teamRateCell: 'P148',
 } as const
 
+/** Catálogo de PRODUCTOS VENTA con la ortografía de la fuente («CREMA CEBO», «SPRAY PEQ»). */
 export const PRODUCTS = [
   'YODO',
   'BENZATOL',
   'UREA',
   'TRIPLE ANTIBIOTICO',
   'CREMA HIDRATANTE',
-  'SPRAY PEQUEÑO',
+  'SPRAY PEQ',
   'TALCO',
-  'CREMA DE SEBO',
+  'CREMA CEBO',
+]
+
+/** Precios escritos en el encabezado (segunda fila, H:O) y multiplicadores de las fórmulas P y R. */
+const HEADER_PRICES = [160, 250, 300, 150, 200, 110, 150, 920]
+const FORMULA_PRICES = [160, 250, 300, 150, 200, 110, 150, 300]
+
+/** Nombres de producto de la primera fila de cada bloque (H:O), con los alias reales del libro. */
+const PRODUCT_HEADERS = [
+  ['Yodo', 'Benzatol', 'Urea', 'Triple antibiótico', 'Crema hidratante', 'Spray 100ml', 'Talco', 'Crema sebo'],
+  ['Yodo', 'Benzatol', 'Urea', 'Triple Antibiotico', 'Crema', 'Spray FMC 100ml', 'Talco', 'Acrema sebo'],
+  ['Yodo', 'Benzatol', 'Urea', 'Triple antibiótico', 'Crema hidratante', 'Spray 100ml', 'Talco', 'Crema sebo'],
+  ['Yodo', 'Benzatol', 'Urea', 'Triple Antibiotico', 'Crema', 'Spray FMC 100ml', 'Talco', 'Acrema sebo'],
 ]
 
 const SUPPLIES: [string, string, number][] = [
@@ -56,105 +82,138 @@ const SUPPLIES: [string, string, number][] = [
 ]
 
 export const STAFF = [
-  { name: 'ANA FICTICIA LÓPEZ', salary: 9000 as number | null, attends: 'Ana' },
-  { name: 'BERTA FICTICIA RUIZ', salary: 8500 as number | null, attends: 'Berta' },
-  { name: 'CARLA FICTICIA MORA', salary: 7000 as number | null, attends: null },
-  { name: 'DIANA FICTICIA PAZ', salary: null as number | null, attends: null },
+  { name: 'ANA FICTICIA LÓPEZ', salary: 9000 as number | null },
+  { name: 'BERTA FICTICIA RUIZ', salary: 8500 as number | null },
+  { name: 'CARLA FICTICIA MORA', salary: 7000 as number | null },
+  { name: 'DIANA FICTICIA PAZ', salary: null as number | null },
 ]
 
+/** Una atención ficticia: importes por servicio (D/E/F), cantidades de producto (H:O) y tasa de comisión. */
 type Visit = {
   day: number
-  tech: string
-  podologia?: number
-  manicura?: number
-  gel?: number
-  masaje?: number
-  product?: [string, number]
-  serviceRate?: number
+  d?: number
+  e?: number
+  f?: number
+  qty?: Partial<Record<number, number>>
+  rate: number
   pay: string
 }
 
-const WEEK_1: Visit[] = [
-  { day: 15, tech: 'Ana', podologia: 580, product: ['YODO', 160], serviceRate: 0.4, pay: 'Efectivo' },
-  { day: 15, tech: 'Berta', manicura: 150, gel: 150, serviceRate: 0.5, pay: 'Tarjeta' },
-  { day: 16, tech: 'Ana', podologia: 420, product: ['Benzatol', 250], serviceRate: 0.4, pay: 'Transferencia' },
-  { day: 17, tech: 'Berta', masaje: 800, serviceRate: 0.3, pay: 'Efectivo' },
-  { day: 18, tech: 'Ana', podologia: 700, product: ['CREMA DE SEBO', 920], serviceRate: 0.45, pay: 'Efectivo' },
-  { day: 19, tech: 'Berta', manicura: 600, gel: 360, product: ['Urea', 300], serviceRate: 0.5, pay: 'Tarjeta' },
+const BLOCKS: { title: string; services: [string, string | null, string | null]; visits: Visit[] }[] = [
+  {
+    title: 'TÉCNICA: ANA FICTICIA',
+    services: ['Monto Servicio Pódologia', 'Monto Servicio Manicuire y Pedicuire', 'Esmaltado Gel'],
+    visits: [
+      { day: 15, d: 580, qty: { 0: 1 }, rate: 0.4, pay: 'Efectivo' },
+      { day: 16, d: 420, qty: { 1: 1 }, rate: 0.4, pay: 'Transferencia' },
+      { day: 18, d: 700, qty: { 7: 1 }, rate: 0.5, pay: 'Efectivo' },
+      { day: 19, e: 150, f: 150, qty: { 2: 1 }, rate: 0.5, pay: 'Tarjeta' },
+    ],
+  },
+  {
+    title: 'TÉCNICA: BERTA FICTICIA',
+    services: ['Monto Servicio Pódologia', 'Monto Servicio Manicuire y Pedicuire', 'Esmaltado Gel'],
+    visits: [
+      { day: 22, e: 600, f: 360, qty: { 4: 1 }, rate: 0.5, pay: 'Efectivo' },
+      { day: 23, d: 580, qty: { 3: 1, 5: 1 }, rate: 0.4, pay: 'Efectivo' },
+      { day: 24, e: 150, qty: { 6: 2 }, rate: 0.5, pay: 'Tarjeta' },
+    ],
+  },
+  {
+    title: 'TÉCNICA: ANA FICTICIA — SEGUNDA SEMANA',
+    services: ['Monto Servicio Pódologia', 'Monto Servicio Manicuire y Pedicuire', 'Esmaltado Gel'],
+    visits: [
+      { day: 25, d: 600, qty: { 0: 1 }, rate: 0.4, pay: 'Efectivo' },
+      { day: 26, d: 580, qty: { 7: 1 }, rate: 0.4, pay: 'Efectivo' },
+    ],
+  },
+  {
+    title: 'BERTA FICTICIA — MASAJES',
+    services: ['Monto Servicio Masajes', null, null],
+    visits: [
+      { day: 27, d: 800, rate: 0.15, pay: 'Efectivo' },
+      { day: 29, d: 800, qty: { 4: 1 }, rate: 0.15, pay: 'Tarjeta' },
+    ],
+  },
 ]
 
-const WEEK_2: Visit[] = [
-  { day: 22, tech: 'Ana', podologia: 580, product: ['Triple antibiótico', 150], serviceRate: 0.4, pay: 'Efectivo' },
-  { day: 23, tech: 'Berta', manicura: 150, product: ['Crema hidratante', 200], serviceRate: 0.4, pay: 'Efectivo' },
-  { day: 24, tech: 'Ana', podologia: 580, product: ['spray pequeño', 110], serviceRate: 0.4, pay: 'Tarjeta' },
-  { day: 25, tech: 'Ana', podologia: 600, product: ['TALCO', 150], serviceRate: 0.45, pay: 'Efectivo' },
-  { day: 26, tech: 'Berta', masaje: 800, product: ['Crema de sebo (fórmula)', 300], serviceRate: 0.3, pay: 'Efectivo' },
-  { day: 27, tech: 'Ana', podologia: 580, product: ['YODO', 160], serviceRate: 0.4, pay: 'Efectivo' },
-  // «Crema» sola es ambigua (hidratante o de sebo): no debe asignarse a ningún producto.
-  { day: 27, tech: 'Berta', manicura: 150, product: ['Crema', 999], serviceRate: 0.5, pay: 'Efectivo' },
-]
+const PRODUCT_COLS = 'HIJKLMNO'
 
-const APPOINTMENT_HEADER = [
-  'FECHA',
-  'PACIENTE',
-  'TELÉFONO',
-  'ATENDIDO POR',
-  'PODOLOGÍA',
-  'MANICURA/PEDICURA',
-  'ESMALTADO GEL',
-  'MASAJES',
-  'PRODUCTO',
-  'PRECIO',
-  'COMISIÓN SERVICIO',
-  'COMISIÓN PRODUCTO 20%',
-  'TOTAL',
-  'FORMA DE PAGO',
-]
+function productTotal(r: number) {
+  return PRODUCT_COLS.split('')
+    .map((c, i) => `${c}${r}*${FORMULA_PRICES[i]}`)
+    .join('+')
+}
 
 export function buildFictitiousSource(): ExcelJS.Workbook {
   const wb = new ExcelJS.Workbook()
 
-  // ── CITAS JUNIO ──
+  // ── CITAS JUNIO ── (estructura real: 4 bloques, encabezado en dos filas, títulos combinados)
   const citas = wb.addWorksheet('CITAS JUNIO')
-  citas.addRow(['CONTROL DE CITAS — JUNIO 2026 (FICTICIO)'])
-  citas.mergeCells('A1:N1')
+  citas.getCell('A1').value = 'CONTROL DE CITAS — JUNIO 2026 (FICTICIO)'
+  citas.mergeCells('A1:R1')
+  citas.getCell('A3').value = 'Período: 15 al 29 de junio de 2026'
   let patient = 1
-  const addWeek = (title: string, visits: Visit[]) => {
-    citas.addRow([])
-    citas.addRow([title])
-    citas.addRow(APPOINTMENT_HEADER)
-    for (const v of visits) {
-      const r = citas.rowCount + 1
-      const serviceCol = v.podologia ? 'E' : v.manicura ? 'F' : v.masaje ? 'H' : 'G'
-      const serviceAmount = v.podologia ?? v.manicura ?? v.masaje ?? v.gel ?? 0
-      citas.addRow([
-        new Date(Date.UTC(2026, 5, v.day)),
-        `Paciente Ficticio ${patient++}`,
-        '0000-0000',
-        v.tech,
-        v.podologia ?? null,
-        v.manicura ?? null,
-        v.gel ?? null,
-        v.masaje ?? null,
-        v.product?.[0] ?? null,
-        v.product?.[1] ?? null,
-        {
-          formula: `${serviceCol}${r}*${Math.round((v.serviceRate ?? 0) * 100)}%`,
-          result: serviceAmount * (v.serviceRate ?? 0),
-        },
-        v.product ? { formula: `J${r}*20%`, result: v.product[1] * 0.2 } : null,
-        {
-          formula: `SUM(E${r}:H${r})+J${r}`,
-          result: (v.podologia ?? 0) + (v.manicura ?? 0) + (v.gel ?? 0) + (v.masaje ?? 0) + (v.product?.[1] ?? 0),
-        },
-        v.pay,
-      ])
+  const totals: string[] = []
+  BLOCKS.forEach((block, b) => {
+    const [upper, lower] = EXPECTED.headerPairs[b]!
+    const titleRow = EXPECTED.titleRows[b]!
+    citas.getCell(`A${titleRow}`).value = block.title
+    citas.mergeCells(`A${titleRow}:R${titleRow}`)
+    PRODUCT_HEADERS[b]!.forEach((name, i) => (citas.getCell(`${PRODUCT_COLS[i]}${upper}`).value = name))
+    const labels: Record<string, string | null> = {
+      A: 'Fecha',
+      B: 'Nombre del paciente',
+      C: 'Teléfono',
+      D: block.services[0],
+      E: block.services[1],
+      F: block.services[2],
+      G: 'Forma de pago',
+      P: 'Total productos',
+      Q: 'Comisión servicio',
+      R: 'Comisión producto',
     }
-    const first = citas.rowCount - visits.length + 1
-    citas.addRow(['TOTAL', null, null, null, { formula: `SUM(E${first}:E${citas.rowCount})`, result: 0 }])
-  }
-  addWeek('SEMANA DEL 15 AL 20 DE JUNIO', WEEK_1)
-  addWeek('SEMANA DEL 22 AL 27 DE JUNIO', WEEK_2)
+    for (const [col, label] of Object.entries(labels)) if (label) citas.getCell(`${col}${lower}`).value = label
+    HEADER_PRICES.forEach((price, i) => (citas.getCell(`${PRODUCT_COLS[i]}${lower}`).value = price))
+
+    const next = EXPECTED.titleRows[b + 1] ?? 148
+    const totalRow = next - 1
+    block.visits.forEach((v, i) => {
+      const r = lower + 1 + i
+      const cell = (col: string) => citas.getCell(`${col}${r}`)
+      cell('A').value = new Date(Date.UTC(2026, 5, v.day))
+      cell('B').value = `Paciente Ficticio ${patient++}`
+      cell('C').value = '0000-0000'
+      if (v.d) cell('D').value = v.d
+      if (v.e) cell('E').value = v.e
+      if (v.f) cell('F').value = v.f
+      cell('G').value = v.pay
+      let products = 0
+      for (const [index, qty] of Object.entries(v.qty ?? {})) {
+        cell(PRODUCT_COLS[Number(index)]!).value = qty
+        products += (qty ?? 0) * FORMULA_PRICES[Number(index)]!
+      }
+      cell('P').value = { formula: productTotal(r), result: products }
+      const terms = (['D', 'E', 'F'] as const).filter((c) => v[c.toLowerCase() as 'd' | 'e' | 'f'])
+      const service = terms.reduce((sum, c) => sum + (v[c.toLowerCase() as 'd' | 'e' | 'f'] ?? 0), 0)
+      cell('Q').value = {
+        formula: terms.map((c) => `${c}${r}*${Math.round(v.rate * 100)}%`).join('+'),
+        result: service * v.rate,
+      }
+      // Dos escrituras reales de la comisión de productos: sobre P o con los multiplicadores explícitos.
+      cell('R').value =
+        b % 2 === 0
+          ? { formula: `(${productTotal(r)})*20%`, result: products * 0.2 }
+          : { formula: `P${r}*20%`, result: products * 0.2 }
+    })
+    citas.getCell(`A${totalRow}`).value = 'TOTAL'
+    for (const col of ['D', 'E', 'F', 'P', 'Q', 'R']) {
+      citas.getCell(`${col}${totalRow}`).value = { formula: `SUM(${col}${lower + 1}:${col}${totalRow - 1})`, result: 0 }
+    }
+    totals.push(`P${totalRow}`)
+  })
+  // Regla adicional de equipo: 4 % explícito sobre los agregados de la columna P.
+  citas.getCell(EXPECTED.teamRateCell).value = { formula: `SUM(${totals.join(',')})*4%`, result: 0 }
 
   // ── CONTROL DE GASTOS ──
   const gastos = wb.addWorksheet('CONTROL DE GASTOS')
@@ -183,7 +242,6 @@ export function buildFictitiousSource(): ExcelJS.Workbook {
     'Días Trabajados',
     'Salario Devengado',
     'Comisión',
-    'Comisión Equipo 4%',
     'Total Bruto',
     'Adelantos',
     'Neto a Pagar',
@@ -199,7 +257,6 @@ export function buildFictitiousSource(): ExcelJS.Workbook {
       15,
       s.salary ? { formula: `D${r}*E${r}`, result: (s.salary / 30) * 15 } : null,
       1000,
-      { formula: `$C$10*4%`, result: 1200 },
       null,
       0,
       null,

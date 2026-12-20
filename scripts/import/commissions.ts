@@ -1,9 +1,11 @@
 /**
  * Evidencia de reglas de comisión en la fuente: fórmulas de columnas de comisión, etiquetas con
- * porcentaje («Comisión productos 20%») y celdas con formato de porcentaje junto a una etiqueta.
+ * porcentaje («Comisión productos 20%»), celdas con formato de porcentaje junto a una etiqueta y
+ * porcentajes aplicados a un agregado (p. ej. 4 % sobre la suma de una columna).
  * No se fija ningún porcentaje en el código: solo se informa lo que la fuente contiene.
+ * Cada celda aporta una sola evidencia; las copias de celdas combinadas no cuentan.
  */
-import type { Section, SheetMatrix } from './sections.ts'
+import { cellAt, isAggregateRow, type Section, type SheetMatrix } from './sections.ts'
 import { cellRef, columnIndex, norm, text } from './text.ts'
 
 export type CommissionTarget = 'producto' | 'equipo' | 'servicio' | 'desconocido'
@@ -14,7 +16,8 @@ export interface CommissionEvidence {
   serviceName?: string
   rate: number
   where: string
-  how: 'fórmula' | 'etiqueta' | 'valor'
+  /** «agregado»: porcentaje aplicado a una suma o fila de totales (base de cálculo por confirmar). */
+  how: 'fórmula' | 'etiqueta' | 'valor' | 'agregado'
 }
 
 const PERCENT_TEXT = /(\d{1,2}(?:[.,]\d{1,3})?)\s*%/g
@@ -98,17 +101,18 @@ export function findCommissionEvidence(sheet: SheetMatrix, sections: Section[]):
   const evidence: CommissionEvidence[] = []
   const seen = new Set<string>()
   const push = (e: CommissionEvidence) => {
-    const id = `${e.where}|${e.target}|${e.serviceName ?? ''}|${e.rate}`
+    const id = `${e.where}|${e.rate}`
     if (seen.has(id)) return
     seen.add(id)
     evidence.push(e)
   }
+  const captured = new Set<string>()
   const where = (r: number, c: number) => `${sheet.name}!${cellRef(r, c)}`
 
   // 1) Etiquetas con porcentaje que mencionan comisión (encabezados o rótulos sueltos).
   sheet.rows.forEach((row, r) => {
-    row?.forEach((cell, c) => {
-      const label = text(cell)
+    row?.forEach((_, c) => {
+      const label = text(cellAt(sheet, r, c))
       if (!label || !/comis/.test(norm(label))) return
       for (const m of label.matchAll(PERCENT_TEXT)) {
         push({
@@ -120,8 +124,10 @@ export function findCommissionEvidence(sheet: SheetMatrix, sections: Section[]):
       }
       // Valor con formato de porcentaje a la derecha de un rótulo de comisión.
       for (let k = c + 1; k <= c + 2; k++) {
-        const fraction = typeof row[k] === 'string' ? fractionOf(row[k]) : null
+        const next = cellAt(sheet, r, k)
+        const fraction = typeof next === 'string' ? fractionOf(next) : null
         if (fraction !== null) {
+          captured.add(where(r, k))
           push({
             target: targetFromText(label) ?? 'desconocido',
             rate: roundRate(fraction),
@@ -130,7 +136,7 @@ export function findCommissionEvidence(sheet: SheetMatrix, sections: Section[]):
           })
           break
         }
-        if (text(row[k])) break
+        if (text(next)) break
       }
     })
   })
@@ -142,7 +148,8 @@ export function findCommissionEvidence(sheet: SheetMatrix, sections: Section[]):
       const labelTarget = targetFromText(col.label)
       for (const r of section.dataRows) {
         const formula = sheet.formulas?.[r]?.[col.index]
-        if (!formula) continue
+        if (!formula || isAggregateRow(sheet, r)) continue
+        captured.add(where(r, col.index))
         for (const term of splitTerms(formula)) {
           const refs = refsOf(term)
           const rates = literalRates(term)
@@ -188,5 +195,59 @@ export function findCommissionEvidence(sheet: SheetMatrix, sections: Section[]):
       }
     }
   }
+
+  // 3) Porcentaje aplicado a un agregado (suma o fila de totales), fuera de las filas de detalle.
+  //    Sin rótulo que indique el destino, se informa como comisión de equipo (la fuente documenta
+  //    una regla adicional de equipo sobre ventas agregadas); siempre queda por confirmar.
+  const formulas = sheet.formulas ?? []
+  sheet.rows.forEach((row, r) => {
+    row?.forEach((_, c) => {
+      const id = where(r, c)
+      if (captured.has(id) || sheet.merged?.[r]?.[c]) return
+      const formula = formulas[r]?.[c]
+      const refs = formula ? refsOf(formula) : []
+      let rate: number | null
+      let aggregate: boolean
+      if (formula && refs.length) {
+        const rates = literalRates(formula)
+        if (rates.length !== 1) return
+        rate = rates[0]!
+        aggregate =
+          /\b(SUM|SUMA|SUBTOTAL)\s*\(/i.test(formula) ||
+          refs.some(
+            (ref) =>
+              ref.row === undefined ||
+              isAggregateRow(sheet, ref.row) ||
+              ref.cols.some((col) => /\b(SUM|SUMA|SUBTOTAL)\s*\(/i.test(formulas[ref.row!]?.[col] ?? '')),
+          )
+      } else {
+        rate = fractionOf(cellAt(sheet, r, c))
+        if (rate === null || typeof cellAt(sheet, r, c) !== 'string') return
+        aggregate = [r - 1, r - 2].some(
+          (above) => above >= 0 && /\b(SUM|SUMA|SUBTOTAL)\s*\(/i.test(formulas[above]?.[c] ?? ''),
+        )
+      }
+      if (!aggregate || rate === null) return
+      // Solo un rótulo de comisión orienta el destino; «Total productos» describe la base, no el destino.
+      const label = rowLabel(sheet, r, c)
+      const labelled = /comis|equipo/.test(norm(label)) ? targetFromText(label) : null
+      push({
+        target: labelled ?? 'equipo',
+        rate: roundRate(rate),
+        where: id,
+        how: 'agregado',
+      })
+    })
+  })
   return evidence
+}
+
+/** Rótulo más cercano a la izquierda en la misma fila (o encima), para orientar el destino. */
+function rowLabel(sheet: SheetMatrix, r: number, c: number): string {
+  for (let k = c - 1; k >= Math.max(0, c - 4); k--) {
+    const v = cellAt(sheet, r, k)
+    if (typeof v === 'string' && /\p{L}{3,}/u.test(v)) return v
+  }
+  const above = cellAt(sheet, r - 1, c)
+  return typeof above === 'string' ? above : ''
 }

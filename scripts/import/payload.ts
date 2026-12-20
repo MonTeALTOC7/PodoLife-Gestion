@@ -82,6 +82,8 @@ export const payloadSchema = z
         valid_from: isoDate,
         valid_to: isoDate.nullable().optional(),
         notes: z.string().nullable().optional(),
+        /** false: propuesta trazable de la fuente, pendiente de confirmar base y activación. */
+        is_active: z.boolean().optional(),
       }),
     ),
     review_flags: z.array(

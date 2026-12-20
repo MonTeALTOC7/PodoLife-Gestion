@@ -67,11 +67,18 @@ const PARTICLES = new Set(['de', 'del', 'la', 'las', 'los', 'y', 'e'])
 
 const STOPWORDS = new Set(['de', 'del', 'la', 'el', 'los', 'las', 'para', 'con', 'y', 'en', 'por', 'a', 'al'])
 
+/**
+ * Variantes ortográficas documentadas en la fuente aprobada (solo para comparar, nunca para renombrar):
+ * «Acrema sebo» y «Crema cebo» se refieren a la misma crema de sebo.
+ */
+const SPELLING: Record<string, string> = { acrema: 'crema', cebo: 'sebo' }
+
 /** Palabras significativas, en singular simple, para comparar nombres. */
 export function tokens(value: Cell | undefined): string[] {
   return norm(value)
     .split(' ')
     .filter((t) => t && t !== '%' && !STOPWORDS.has(t) && !/^\d+$/.test(t))
+    .map((t) => SPELLING[t] ?? t)
     .map((t) => (t.length > 4 && t.endsWith('s') ? t.slice(0, -1) : t))
 }
 

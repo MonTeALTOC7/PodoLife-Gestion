@@ -34,7 +34,7 @@ const columns: Column<CommissionRule>[] = [
         <span className="font-medium text-ink-900">{r.name}</span>
         {r.fromInitialLoad && (
           <span className="text-xs text-ink-500" title={r.notes ?? undefined}>
-            Verificada en la fuente
+            {r.isActive ? 'Verificada en la fuente' : 'Propuesta de la fuente: confirmar base y activar'}
           </span>
         )}
       </span>

@@ -4,6 +4,7 @@ const logoFile = __BRAND_LOGO_FILE__
 
 /**
  * Muestra el logo oficial aportado por el propietario (public/brand/), sin alterarlo.
+ * El logo es cuadrado (marca sobre el nombre): los tamaños priorizan su legibilidad, no el ancho.
  * Si aún no se ha aportado, muestra el nombre comercial en texto (no recrea el logo).
  */
 export function BrandLogo({
@@ -27,8 +28,8 @@ export function BrandLogo({
           compact
             ? 'size-full object-contain'
             : size === 'lg'
-              ? 'h-14 w-auto max-w-full object-contain'
-              : 'h-9 w-auto max-w-full object-contain',
+              ? 'h-24 w-auto max-w-full object-contain sm:h-28'
+              : 'h-11 w-auto max-w-full object-contain',
           className,
         )}
         data-testid="brand-logo"
@@ -40,7 +41,7 @@ export function BrandLogo({
         <span
           className={cn(
             'inline-flex w-fit max-w-full items-center rounded-lg bg-white shadow-sm',
-            compact ? 'size-11 p-1' : size === 'lg' ? 'rounded-xl px-4 py-3' : 'px-2 py-1',
+            compact ? 'size-12 p-0.5' : size === 'lg' ? 'rounded-xl p-2' : 'p-1',
           )}
         >
           {img}

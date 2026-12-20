@@ -18,6 +18,7 @@ export const FIELD_LABEL: Record<string, string> = {
   monthly_base_salary: 'Base salarial',
   is_technician: 'Atiende pacientes',
   rate: 'Porcentaje de comisión',
+  activation: 'Activación (confirmar base de cálculo)',
   salary_day_divisor: 'Divisor diario de salario',
   commission_unclassified: 'Comisiones sin destino',
 }

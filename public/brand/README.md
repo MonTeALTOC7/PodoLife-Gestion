@@ -3,6 +3,10 @@
 La aplicación usa **solo** el logo oficial aportado por el propietario de Podo Life. No se recrea,
 redibuja ni aproxima. Mientras no se incorpore, se muestra el nombre comercial en texto.
 
+**Estado**: incorporado (commit 5cf7646). `podolife-logo.webp` (1200 × 1200) e iconos 192 / 512 /
+maskable 512 coinciden con las huellas de `origen.json`. Al ser una marca cuadrada, la interfaz lo
+muestra a 44 px en la barra lateral y el menú móvil, y a 96–112 px en la pantalla de ingreso.
+
 ## Incorporación (formato WebP)
 
 1. Guardar la imagen original recibida del propietario **fuera del repositorio** o en `private/`

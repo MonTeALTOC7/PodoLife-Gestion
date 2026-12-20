@@ -143,7 +143,19 @@ function printDiagnostics(d: Diagnostics) {
     }
   }
   console.log('\n  Precios de productos observados:')
-  for (const p of d.priceObservations) console.log(`    ${p.product}: ${p.value} (${p.where})`)
+  // Una línea por producto y valor: las celdas que lo repiten se enumeran, no se cuentan como precios distintos.
+  const grouped = new Map<string, { product: string; value: number; cells: string[] }>()
+  for (const p of d.priceObservations) {
+    const key = `${p.product}|${p.value}`
+    const entry = grouped.get(key) ?? { product: p.product, value: p.value, cells: [] }
+    entry.cells.push(p.where.replace(/^.*!/, ''))
+    grouped.set(key, entry)
+  }
+  for (const g of grouped.values()) {
+    const cells =
+      g.cells.length > 4 ? `${g.cells.slice(0, 4).join(', ')} y ${g.cells.length - 4} más` : g.cells.join(', ')
+    console.log(`    ${g.product}: ${g.value} (${cells})`)
+  }
   console.log('\n  Evidencia de comisiones:')
   for (const e of d.commissionEvidence)
     console.log(

@@ -104,7 +104,7 @@ describe('carga inicial', () => {
     expect(items.filter((i) => i.kind === 'producto')).toHaveLength(8)
     expect(items.filter((i) => i.kind === 'suministro')).toHaveLength(13)
     expect(items.filter((i) => i.currentPrice !== null)).toHaveLength(7)
-    expect(items.find((i) => i.sourceKey === 'item:crema-de-sebo')?.currentPrice).toBeNull()
+    expect(items.find((i) => i.sourceKey === 'item:crema-cebo')?.currentPrice).toBeNull()
 
     const staff = await gw.catalog.staff()
     expect(staff.map((s) => s.fullName).sort()).toEqual(payload.staff_members.map((s) => s.full_name).sort())
@@ -115,9 +115,10 @@ describe('carga inicial', () => {
     expect(services.every((s) => s.currentPrice === null && s.durationMinutes === null)).toBe(true)
 
     const rules = await gw.catalog.commissionRules()
-    expect(rules.map((r) => [r.sourceKey, r.rate]).sort()).toEqual(
-      payload.commission_rules.map((r) => [r.source_key, String(r.rate)]).sort(),
+    expect(rules.map((r) => [r.sourceKey, r.rate, r.isActive]).sort()).toEqual(
+      payload.commission_rules.map((r) => [r.source_key, String(r.rate), r.is_active ?? true]).sort(),
     )
+    expect(rules.find((r) => r.sourceKey === 'rule:equipo')?.isActive).toBe(false)
 
     const flags = await gw.catalog.reviewFlags()
     expect(flags.filter((f) => !f.resolvedAt)).toHaveLength(payload.review_flags.length)
@@ -136,7 +137,7 @@ describe('carga inicial', () => {
 
   it('las ediciones del administrador resuelven pendientes y sobreviven a la recarga', async () => {
     const items = await gw.catalog.items()
-    const sebo = items.find((i) => i.sourceKey === 'item:crema-de-sebo')!
+    const sebo = items.find((i) => i.sourceKey === 'item:crema-cebo')!
     const yodo = items.find((i) => i.sourceKey === 'item:yodo')!
     await gw.catalog.setItemPrice(sebo.id, 777)
     await gw.catalog.saveItem(yodo.id, {
@@ -165,7 +166,7 @@ describe('carga inicial', () => {
 
     const open = (await gw.catalog.reviewFlags()).filter((f) => !f.resolvedAt)
     const resolvedKeys = [
-      'item:crema-de-sebo|sale_price',
+      'item:crema-cebo|sale_price',
       'staff:diana-ficticia-paz|monthly_base_salary',
       'srv:masajes|price',
     ]
@@ -218,6 +219,33 @@ describe('carga inicial', () => {
     expect(open.find((f) => f.entityKey === 'rule:servicio-podologia')).toBeUndefined()
     const rules = await gw.catalog.commissionRules()
     expect(rules.find((r) => r.serviceName === podologia.name)?.rate).toBe('0.42')
+  })
+})
+
+describe('propuesta de comisión de equipo', () => {
+  it('llega inactiva y su pendiente se resuelve al activarla', async () => {
+    const team = (await gw.catalog.commissionRules()).find((r) => r.sourceKey === 'rule:equipo')!
+    expect(team).toMatchObject({ isActive: false, rate: '0.04' })
+    const isOpen = async () =>
+      (await gw.catalog.reviewFlags()).some(
+        (f) => !f.resolvedAt && f.entityKey === 'rule:equipo' && f.field === 'activation',
+      )
+    expect(await isOpen()).toBe(true)
+    const input = {
+      name: team.name,
+      appliesTo: team.appliesTo,
+      rate: Number(team.rate),
+      serviceId: null,
+      validFrom: team.validFrom,
+      notes: team.notes,
+    }
+    await gw.catalog.saveCommissionRule(team.id, { ...input, isActive: false })
+    expect(await isOpen()).toBe(true)
+    await gw.catalog.saveCommissionRule(team.id, { ...input, isActive: true })
+    expect(await isOpen()).toBe(false)
+    // La recarga no desactiva la regla editada por el administrador.
+    await applyPayload(payload, 'local', true)
+    expect((await gw.catalog.commissionRules()).find((r) => r.id === team.id)?.isActive).toBe(true)
   })
 })
 

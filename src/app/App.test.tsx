@@ -51,10 +51,17 @@ describe('App', () => {
     expect(await screen.findByRole('heading', { name: 'Acceso no autorizado' })).toBeInTheDocument()
   })
 
-  it('muestra el nombre en texto mientras no se aporte el logo oficial', async () => {
+  it('usa el logo oficial de public/brand/ si existe; si no, el nombre en texto', async () => {
     render(<App gateway={createQaGateway()} />)
-    expect((await screen.findAllByTestId('brand-wordmark')).length).toBeGreaterThan(0)
-    expect(screen.queryByTestId('brand-logo')).toBeNull()
+    if (__BRAND_LOGO_FILE__) {
+      const logos = await screen.findAllByTestId('brand-logo')
+      expect(logos[0]).toHaveAttribute('src', expect.stringContaining(__BRAND_LOGO_FILE__))
+      expect(logos[0]).toHaveAccessibleName('Podo Life Clínica Podológica')
+      expect(screen.queryByTestId('brand-wordmark')).toBeNull()
+    } else {
+      expect((await screen.findAllByTestId('brand-wordmark')).length).toBeGreaterThan(0)
+      expect(screen.queryByTestId('brand-logo')).toBeNull()
+    }
   })
 })
 

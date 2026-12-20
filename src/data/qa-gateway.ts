@@ -245,6 +245,20 @@ function seed(scenario: Scenario): QaState {
         fromInitialLoad: true,
         sourceKey: 'rule:producto',
       },
+      {
+        id: 'qa-r2',
+        name: 'Comisión demo de equipo',
+        appliesTo: 'equipo',
+        rate: '0.04',
+        serviceId: null,
+        serviceName: null,
+        validFrom: '2026-06-15',
+        validTo: null,
+        notes: 'Propuesta ficticia de QA. Inactiva hasta confirmar la base de cálculo.',
+        isActive: false,
+        fromInitialLoad: true,
+        sourceKey: 'rule:equipo',
+      },
     ],
     reviewFlags: [
       qaFlag(
@@ -300,6 +314,15 @@ function seed(scenario: Scenario): QaState {
         'ausente',
         'No se encontró el divisor diario en fórmulas de la planilla. Se aplicó 30; confirmar.',
         [],
+      ),
+      qaFlag(
+        'qa-f7',
+        'commission',
+        'rule:equipo',
+        'activation',
+        'observado',
+        'Comisión de equipo: 4 % sobre agregados en la fuente. Se cargó como propuesta inactiva: confirmar sobre qué base se calcula y activarla en Configuración.',
+        [0.04],
       ),
     ],
     importRuns: [],
@@ -624,6 +647,7 @@ export function createQaGateway(): DataGateway {
           isActive: input.isActive,
         }
         let rule: CommissionRule
+        const wasActive = id ? state.commissionRules.find((r) => r.id === id)?.isActive : false
         if (id) {
           state.commissionRules = state.commissionRules.map((r) => (r.id === id ? { ...r, ...fields } : r))
           rule = state.commissionRules.find((r) => r.id === id)!
@@ -633,12 +657,16 @@ export function createQaGateway(): DataGateway {
         }
         resolveFlags(rule.sourceKey, ['rate'])
         const serviceKey = state.services.find((sv) => sv.id === rule.serviceId)?.sourceKey
-        resolveFlags(
+        const targetKey =
           rule.appliesTo === 'servicio' && serviceKey
             ? `rule:servicio-${serviceKey.slice(4)}`
-            : `rule:${rule.appliesTo}`,
-          ['rate'],
-        )
+            : `rule:${rule.appliesTo}`
+        resolveFlags(targetKey, ['rate'])
+        // Igual que en la base: una propuesta inactiva se da por revisada al activarla.
+        if (rule.isActive && !wasActive) {
+          resolveFlags(rule.sourceKey, ['activation'])
+          resolveFlags(targetKey, ['activation'])
+        }
       },
       async reviewFlags() {
         await guard()
