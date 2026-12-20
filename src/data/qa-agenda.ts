@@ -6,7 +6,7 @@
  */
 import { appointmentIssues, transitionBlocker } from '@/features/agenda/availability'
 import { addMinutes, clinicInstant } from '@/lib/clinic-time'
-import { addDays, normalizeSearch } from '@/lib/format'
+import { addDays } from '@/lib/format'
 import type {
   Appointment,
   AppointmentChannel,
@@ -160,18 +160,6 @@ function validatePatient(input: PatientInput, today: string): PatientInput {
     throw new AppError('invalid', 'La fecha de nacimiento no puede ser futura.')
   }
   return { ...input, fullName, nationalId }
-}
-
-export function patientMatches(p: Patient, query: string): boolean {
-  const q = normalizeSearch(query)
-  if (!q) return true
-  const digits = query.replace(/\D/g, '')
-  const haystack = normalizeSearch([p.fullName, p.code, p.nationalId ?? '', p.email ?? ''].join(' '))
-  if (q.split(' ').every((part) => haystack.includes(part))) return true
-  if (digits.length >= 3) {
-    return [p.phone, p.phoneAlt].some((ph) => ph && ph.replace(/\D/g, '').includes(digits))
-  }
-  return false
 }
 
 export function createQaPatientsAndAgenda(
@@ -677,6 +665,19 @@ export function seedDemoAgenda(today: string): QaAgendaState {
     breakStart: null,
     breakEnd: null,
   })
+  // Domingo con jornada corta: la demostración siempre tiene horario disponible.
+  for (const staffId of ['qa-s1', 'qa-s2']) {
+    blocks.push({
+      id: `qa-h-${staffId}-7`,
+      staffId,
+      branchId: 'qa-b1',
+      weekday: 7,
+      startTime: '08:00',
+      endTime: '16:00',
+      breakStart: '12:00',
+      breakEnd: '12:30',
+    })
+  }
   agenda.schedules = blocks
 
   const tomorrow = addDays(today, 1)

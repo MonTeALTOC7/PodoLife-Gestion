@@ -1,8 +1,8 @@
 import { Badge } from '@/components/ui/Badge'
-import type { AppModule } from '@/navigation/modules'
+import { CURRENT_PHASE, type AppModule } from '@/navigation/modules'
 
 export function PhaseBadge({ module }: { module: AppModule }) {
-  if (module.phase <= 1)
+  if (module.phase <= CURRENT_PHASE)
     return (
       <Badge tone="success" dot>
         Operativo

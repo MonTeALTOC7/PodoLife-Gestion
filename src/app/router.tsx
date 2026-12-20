@@ -38,7 +38,14 @@ export function createAppRouter() {
             children: [
               { index: true, element: <DashboardPage /> },
               { path: 'agenda', element: page(() => import('@/features/agenda/AgendaPage'), 'AgendaPage') },
-              { path: 'pacientes', element: page(modules, 'PacientesPage') },
+              {
+                path: 'pacientes',
+                element: page(() => import('@/features/patients/PacientesPage'), 'PacientesPage'),
+              },
+              {
+                path: 'pacientes/:id',
+                element: page(() => import('@/features/patients/PatientDetailPage'), 'PatientDetailPage'),
+              },
               { path: 'servicios', element: page(() => import('@/features/catalogs/ServiciosPage'), 'ServiciosPage') },
               { path: 'ventas', element: page(modules, 'VentasPage') },
               { path: 'caja', element: page(modules, 'CajaPage') },

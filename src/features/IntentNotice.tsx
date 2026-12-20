@@ -2,7 +2,7 @@ import { X } from 'lucide-react'
 import { useSearchParams } from 'react-router'
 import { Alert } from '@/components/ui/Alert'
 import { IconButton } from '@/components/ui/Button'
-import { QUICK_ACTIONS, type AppModule } from '@/navigation/modules'
+import { CURRENT_PHASE, QUICK_ACTIONS, type AppModule } from '@/navigation/modules'
 
 /**
  * Aviso cuando se llega desde una acción rápida (?nuevo=…) a un módulo
@@ -11,7 +11,7 @@ import { QUICK_ACTIONS, type AppModule } from '@/navigation/modules'
 export function IntentNotice({ module }: { module: AppModule }) {
   const [params, setParams] = useSearchParams()
   const intent = params.get('nuevo')
-  if (!intent) return null
+  if (!intent || module.phase <= CURRENT_PHASE) return null
   const action = QUICK_ACTIONS.find((a) => a.module === module.id && a.intent === intent)
   if (!action) return null
 
@@ -31,7 +31,7 @@ export function IntentNotice({ module }: { module: AppModule }) {
         </IconButton>
       }
     >
-      El registro aún no está disponible: esta versión corresponde a la fase 1 (fundación). Revise los requisitos de
+      El registro aún no está disponible: esta versión corresponde a la fase {CURRENT_PHASE}. Revise los requisitos de
       configuración de este módulo para tenerlo listo.
     </Alert>
   )

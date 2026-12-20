@@ -30,6 +30,9 @@ export type ModuleId =
   | 'reportes'
   | 'configuracion'
 
+/** Fase del plan maestro entregada en esta versión. */
+export const CURRENT_PHASE = 2
+
 export type ModuleGroup = 'general' | 'atencion' | 'comercial' | 'operacion' | 'equipo' | 'sistema'
 
 export interface AppModule {

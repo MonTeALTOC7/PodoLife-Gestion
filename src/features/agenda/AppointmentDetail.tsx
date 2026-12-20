@@ -1,0 +1,396 @@
+import { useQueryClient } from '@tanstack/react-query'
+import {
+  CalendarClock,
+  CheckCheck,
+  CircleCheck,
+  CircleSlash,
+  Copy,
+  History,
+  MessageCircle,
+  Play,
+  UserX,
+} from 'lucide-react'
+import { useState } from 'react'
+import { Link } from 'react-router'
+import { Button } from '@/components/ui/Button'
+import { Dialog } from '@/components/ui/Dialog'
+import { InputField, SelectField, TextareaField } from '@/components/ui/Field'
+import { Spinner } from '@/components/ui/Spinner'
+import { useToast } from '@/components/ui/Toast'
+import { toAppError } from '@/data/errors'
+import { useGateway } from '@/data/GatewayContext'
+import { queryKeys, useAppointmentEvents, useReminderSettings, useSettings } from '@/data/queries'
+import { clinicParts, clinicTime, durationMinutes } from '@/lib/clinic-time'
+import { formatDateKey, formatDateTime } from '@/lib/format'
+import { useNow } from '@/lib/useNow'
+import type { Appointment, AppointmentChannel, AppointmentEvent, AppointmentStatus } from '@/types/domain'
+import { STATUS_LABELS, transitionBlocker } from './availability'
+import { AppointmentStatusBadge } from './AppointmentStatusBadge'
+import { CHANNEL_LABELS } from './status-style'
+import { appointmentVars, fillTemplate, whatsappLink } from './whatsapp'
+
+const EVENT_LABELS: Record<AppointmentEvent['event'], string> = {
+  creada: 'Cita creada',
+  confirmada: 'Confirmada',
+  reprogramada: 'Reprogramada',
+  iniciada: 'Atención iniciada',
+  finalizada: 'Atención finalizada',
+  cancelada: 'Cancelada',
+  no_asistio: 'Inasistencia registrada',
+  editada: 'Datos editados',
+}
+
+/** Detalle de cita con acciones de estado, edición, WhatsApp e historial inmutable. */
+export function AppointmentDetail({
+  appointment,
+  onClose,
+  onReschedule,
+}: {
+  appointment: Appointment | null
+  onClose: () => void
+  onReschedule: (a: Appointment) => void
+}) {
+  return (
+    <Dialog
+      open={appointment !== null}
+      onClose={onClose}
+      size="lg"
+      title={appointment ? appointment.patientName : 'Cita'}
+      description={
+        appointment
+          ? `${appointment.serviceName} · ${formatDateKey(clinicParts(appointment.startsAt).dateKey, {
+              weekday: 'long',
+              day: 'numeric',
+              month: 'long',
+            })} · ${clinicTime(appointment.startsAt)}–${clinicTime(appointment.endsAt)}`
+          : undefined
+      }
+    >
+      {appointment && (
+        <DetailBody key={`${appointment.id}-${appointment.version}`} a={appointment} onReschedule={onReschedule} onClose={onClose} />
+      )}
+    </Dialog>
+  )
+}
+
+type Pending = 'cancelada' | 'no_asistio' | 'editar' | null
+
+function DetailBody({
+  a,
+  onReschedule,
+  onClose,
+}: {
+  a: Appointment
+  onReschedule: (a: Appointment) => void
+  onClose: () => void
+}) {
+  const g = useGateway()
+  const qc = useQueryClient()
+  const toast = useToast()
+  const now = useNow(30_000)
+  const events = useAppointmentEvents(a.id)
+  const [busy, setBusy] = useState<string | null>(null)
+  const [pending, setPending] = useState<Pending>(null)
+  const [reason, setReason] = useState('')
+  const [channel, setChannel] = useState<AppointmentChannel>(a.channel)
+  const [notes, setNotes] = useState(a.notes ?? '')
+
+  const blocker = (to: AppointmentStatus) => transitionBlocker(a, to, new Date(now))
+  const refresh = async () => {
+    await qc.invalidateQueries({ queryKey: queryKeys.agenda })
+    await qc.invalidateQueries({ queryKey: queryKeys.patients })
+  }
+
+  async function run(label: string, action: () => Promise<unknown>, success: string) {
+    setBusy(label)
+    try {
+      await action()
+      toast.success(success)
+      setPending(null)
+      await refresh()
+    } catch (error) {
+      const err = toAppError(error)
+      toast.error(err.kind === 'conflict' ? 'La cita cambió en otro dispositivo' : 'No se aplicó el cambio', err.message)
+      if (err.kind === 'conflict') await refresh()
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const setStatus = (to: AppointmentStatus, why: string | null, success: string) =>
+    run(to, () => g.agenda.setStatus(a.id, a.version, to, why), success)
+
+  const actions: { to: AppointmentStatus; label: string; icon: React.ReactNode; onClick: () => void; primary?: boolean }[] =
+    [
+      {
+        to: 'confirmada',
+        label: 'Confirmar',
+        icon: <CheckCheck className="size-4" />,
+        onClick: () => setStatus('confirmada', null, 'Cita confirmada'),
+        primary: a.status === 'programada',
+      },
+      {
+        to: 'en_atencion',
+        label: 'Iniciar atención',
+        icon: <Play className="size-4" />,
+        onClick: () => setStatus('en_atencion', null, 'Atención iniciada'),
+        primary: a.status === 'confirmada',
+      },
+      {
+        to: 'finalizada',
+        label: 'Finalizar',
+        icon: <CircleCheck className="size-4" />,
+        onClick: () => setStatus('finalizada', null, 'Atención finalizada'),
+        primary: true,
+      },
+      {
+        to: 'no_asistio',
+        label: 'No asistió',
+        icon: <UserX className="size-4" />,
+        onClick: () => setPending('no_asistio'),
+      },
+      {
+        to: 'cancelada',
+        label: 'Cancelar cita',
+        icon: <CircleSlash className="size-4" />,
+        onClick: () => setPending('cancelada'),
+      },
+    ]
+  const available = actions.filter((x) => blocker(x.to) === null)
+  const waitingHint = (['en_atencion', 'no_asistio'] as const)
+    .map((to) => ({ to, why: blocker(to) }))
+    .filter((x) => x.why && !/no permitido/.test(x.why))
+
+  const open = a.status === 'programada' || a.status === 'confirmada'
+  const editable = open || a.status === 'en_atencion'
+
+  return (
+    <div className="flex flex-col gap-5">
+      <div className="flex flex-wrap items-center gap-2">
+        <AppointmentStatusBadge status={a.status} />
+        {a.outsideSchedule && (
+          <span className="rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-800 ring-1 ring-amber-100">
+            Sobreturno
+          </span>
+        )}
+        <span className="text-xs text-ink-500">Versión {a.version}</span>
+      </div>
+
+      <dl className="grid gap-3 text-sm sm:grid-cols-2">
+        <Info label="Paciente">
+          <Link to={`/pacientes/${a.patientId}`} className="font-medium text-teal-700 hover:underline">
+            {a.patientName}
+          </Link>{' '}
+          <span className="text-ink-500 tabular-nums">{a.patientCode}</span>
+        </Info>
+        <Info label="Teléfono">{a.patientPhone ?? <span className="text-ink-400">—</span>}</Info>
+        <Info label="Técnico">{a.staffName}</Info>
+        <Info label="Sucursal">{a.branchName}</Info>
+        <Info label="Duración">{durationMinutes(a.startsAt, a.endsAt)} min</Info>
+        <Info label="Canal">{CHANNEL_LABELS[a.channel]}</Info>
+        {a.notes && (
+          <Info label="Notas" wide>
+            <span className="whitespace-pre-line">{a.notes}</span>
+          </Info>
+        )}
+        {a.statusReason && (
+          <Info label="Motivo" wide>
+            {a.statusReason}
+          </Info>
+        )}
+      </dl>
+
+      {(available.length > 0 || open) && pending === null && (
+        <div className="flex flex-col gap-2">
+          <div className="flex flex-wrap gap-2" role="group" aria-label="Acciones de la cita">
+            {available.map((x) => (
+              <Button
+                key={x.to}
+                size="sm"
+                variant={x.primary ? 'accent' : x.to === 'cancelada' || x.to === 'no_asistio' ? 'secondary' : 'secondary'}
+                icon={x.icon}
+                loading={busy === x.to}
+                disabled={busy !== null}
+                onClick={x.onClick}
+              >
+                {x.label}
+              </Button>
+            ))}
+            {open && (
+              <Button
+                size="sm"
+                variant="secondary"
+                icon={<CalendarClock className="size-4" />}
+                disabled={busy !== null}
+                onClick={() => onReschedule(a)}
+              >
+                Reprogramar
+              </Button>
+            )}
+            {editable && (
+              <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => setPending('editar')}>
+                Editar canal y notas
+              </Button>
+            )}
+          </div>
+          {waitingHint.map((h) => (
+            <p key={h.to} className="text-xs text-ink-500">
+              {STATUS_LABELS[h.to]}: {h.why}
+            </p>
+          ))}
+        </div>
+      )}
+
+      {(pending === 'cancelada' || pending === 'no_asistio') && (
+        <div className="flex flex-col gap-3 rounded-xl border border-line bg-ink-50/60 p-4">
+          <InputField
+            label={pending === 'cancelada' ? 'Motivo de la cancelación' : 'Observación (opcional)'}
+            required={pending === 'cancelada'}
+            autoFocus
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            hint="Queda en el historial; la cita y sus recordatorios se conservan."
+          />
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button size="sm" variant="secondary" onClick={() => setPending(null)}>
+              Volver
+            </Button>
+            <Button
+              size="sm"
+              variant="danger"
+              loading={busy === pending}
+              disabled={pending === 'cancelada' && !reason.trim()}
+              onClick={() =>
+                setStatus(
+                  pending,
+                  reason.trim() || null,
+                  pending === 'cancelada' ? 'Cita cancelada' : 'Inasistencia registrada',
+                )
+              }
+            >
+              {pending === 'cancelada' ? 'Cancelar cita' : 'Registrar inasistencia'}
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {pending === 'editar' && (
+        <div className="grid gap-3 rounded-xl border border-line bg-ink-50/60 p-4 sm:grid-cols-2">
+          <SelectField label="Canal" value={channel} onChange={(e) => setChannel(e.target.value as AppointmentChannel)}>
+            {Object.entries(CHANNEL_LABELS).map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </SelectField>
+          <TextareaField
+            label="Notas"
+            value={notes}
+            maxLength={1000}
+            onChange={(e) => setNotes(e.target.value)}
+            containerClassName="sm:col-span-2"
+          />
+          <div className="flex justify-end gap-2 sm:col-span-2">
+            <Button size="sm" variant="secondary" onClick={() => setPending(null)}>
+              Volver
+            </Button>
+            <Button
+              size="sm"
+              loading={busy === 'editar'}
+              onClick={() =>
+                run('editar', () => g.agenda.updateDetails(a.id, a.version, channel, notes.trim() || null), 'Cita actualizada')
+              }
+            >
+              Guardar
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {open && <WhatsAppPrep a={a} />}
+
+      <section aria-labelledby="historial-cita">
+        <h3 id="historial-cita" className="mb-2 flex items-center gap-1.5 text-sm font-semibold text-ink-800">
+          <History className="size-4" aria-hidden /> Historial
+        </h3>
+        {events.isPending ? (
+          <Spinner label="Cargando historial" />
+        ) : (
+          <ol className="flex flex-col gap-2 border-l-2 border-line pl-4">
+            {(events.data ?? []).map((e) => (
+              <li key={e.id} className="text-sm">
+                <span className="font-medium text-ink-900">{EVENT_LABELS[e.event]}</span>{' '}
+                <span className="text-xs text-ink-500">{formatDateTime(e.createdAt)}</span>
+                {e.reason && <span className="block text-xs text-ink-600">Motivo: {e.reason}</span>}
+              </li>
+            ))}
+          </ol>
+        )}
+      </section>
+      <div className="flex justify-end">
+        <Button variant="secondary" size="sm" onClick={onClose}>
+          Cerrar
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+/** Mensaje de WhatsApp preparado para envío manual (sin API ni costo). */
+export function WhatsAppPrep({ a, compact = false }: { a: Appointment; compact?: boolean }) {
+  const settings = useReminderSettings()
+  const clinic = useSettings()
+  const toast = useToast()
+  if (!settings.data) return null
+  const text = fillTemplate(settings.data.whatsappTemplate, appointmentVars(a, clinic.data?.tradeName ?? 'Podo Life'))
+  const link = whatsappLink(a.patientPhone, settings.data.countryCode, text)
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text)
+      toast.success('Mensaje copiado')
+    } catch {
+      toast.error('No se pudo copiar', 'Seleccione el texto y cópielo manualmente.')
+    }
+  }
+  return (
+    <div className={compact ? 'flex flex-wrap gap-2' : 'flex flex-col gap-2 rounded-xl border border-teal-100 bg-teal-50/40 p-4'}>
+      {!compact && (
+        <>
+          <p className="flex items-center gap-1.5 text-sm font-semibold text-ink-800">
+            <MessageCircle className="size-4 text-teal-700" aria-hidden /> Mensaje de WhatsApp
+          </p>
+          {!a.whatsappConsent && (
+            <p className="text-xs text-amber-800">El paciente no registró consentimiento para WhatsApp.</p>
+          )}
+          <p className="rounded-lg bg-surface p-3 text-sm whitespace-pre-line text-ink-800 ring-1 ring-line">{text}</p>
+        </>
+      )}
+      <div className="flex flex-wrap gap-2">
+        {link ? (
+          <a
+            href={link}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-teal-700 px-3 text-sm font-medium text-white shadow-card hover:bg-teal-800"
+          >
+            <MessageCircle className="size-4" aria-hidden /> Abrir WhatsApp
+          </a>
+        ) : (
+          <span className="text-xs text-ink-500">Sin teléfono válido para WhatsApp.</span>
+        )}
+        <Button size="sm" variant="secondary" icon={<Copy className="size-4" />} onClick={copy}>
+          Copiar mensaje
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+function Info({ label, children, wide }: { label: string; children: React.ReactNode; wide?: boolean }) {
+  return (
+    <div className={wide ? 'sm:col-span-2' : undefined}>
+      <dt className="text-xs font-medium text-ink-500">{label}</dt>
+      <dd className="mt-0.5 text-ink-900">{children}</dd>
+    </div>
+  )
+}
