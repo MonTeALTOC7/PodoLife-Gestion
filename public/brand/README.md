@@ -1,13 +1,31 @@
 # Logo oficial
 
-Colocar aquí el archivo del logo oficial aportado por el propietario, con uno de estos nombres:
+La aplicación usa **solo** el logo oficial aportado por el propietario de Podo Life. No se recrea,
+redibuja ni aproxima. Mientras no se incorpore, se muestra el nombre comercial en texto.
 
-- `podolife-logo.svg` (preferido)
-- `podolife-logo.png`
-- `podolife-logo.webp`
+## Incorporación (formato WebP)
 
-La aplicación lo detecta al compilar y lo muestra sin modificarlo. Mientras no exista, se muestra
-solo el nombre comercial en texto; no se recrea ni se aproxima el logo.
+1. Guardar la imagen original recibida del propietario **fuera del repositorio** o en `private/`
+   (carpeta ignorada por Git), por ejemplo `private/logo-original.png`. Se admite PNG, JPG, WebP o SVG;
+   preferir la de mayor resolución y con fondo transparente.
+2. Ejecutar:
 
-Los iconos PWA de `public/icons/` son provisionales y genéricos: reemplazarlos por versiones
-derivadas del logo oficial cuando esté disponible.
+   ```bash
+   node scripts/brand/prepare-logo.ts private/logo-original.png
+   ```
+
+   El script:
+   - genera `public/brand/podolife-logo.webp` (sin recorte, sin deformación ni cambio de color; solo
+     reduce a 1200 px como máximo y conserva la transparencia; sin pérdida si el original es PNG/SVG);
+   - reemplaza los iconos PWA provisionales de `public/icons/` (192, 512 y «maskable» 512) con el logo
+     completo, centrado y proporcional sobre fondo blanco (`--fondo #RRGGBB` para otro color de marca);
+   - registra en `public/brand/origen.json` la huella SHA-256 del original y de cada archivo generado.
+
+3. Revisar visualmente los archivos generados y compilar (`npm run build`). La aplicación detecta
+   `podolife-logo.webp` al compilar (también admite `.svg` o `.png`) y lo muestra en la barra lateral,
+   el menú móvil y la pantalla de ingreso. Sobre fondos oscuros se presenta en una placa blanca para
+   conservar sus colores originales.
+
+4. Versionar solo los derivados (`podolife-logo.webp`, `origen.json`, `public/icons/*.png`), nunca el original.
+
+Identidad gráfica de la interfaz: azul oscuro, turquesa, verde y blanco (tokens en `src/styles.css`).

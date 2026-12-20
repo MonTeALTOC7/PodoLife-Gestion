@@ -9,21 +9,45 @@ const logoFile = __BRAND_LOGO_FILE__
 export function BrandLogo({
   variant = 'dark',
   compact = false,
+  size = 'md',
   className,
 }: {
   variant?: 'dark' | 'light'
   compact?: boolean
+  /** «lg» para pantallas de bienvenida (ingreso). */
+  size?: 'md' | 'lg'
   className?: string
 }) {
   if (logoFile) {
-    return (
+    const img = (
       <img
         src={`${import.meta.env.BASE_URL}${logoFile}`}
         alt="Podo Life Clínica Podológica"
-        className={cn('h-9 w-auto object-contain', compact && 'h-8', className)}
+        className={cn(
+          compact
+            ? 'size-full object-contain'
+            : size === 'lg'
+              ? 'h-14 w-auto max-w-full object-contain'
+              : 'h-9 w-auto max-w-full object-contain',
+          className,
+        )}
         data-testid="brand-logo"
       />
     )
+    // Sobre fondos oscuros, el logo se presenta en una placa blanca para conservar sus colores originales.
+    if (variant === 'light' || compact) {
+      return (
+        <span
+          className={cn(
+            'inline-flex w-fit max-w-full items-center rounded-lg bg-white shadow-sm',
+            compact ? 'size-11 p-1' : size === 'lg' ? 'rounded-xl px-4 py-3' : 'px-2 py-1',
+          )}
+        >
+          {img}
+        </span>
+      )
+    }
+    return img
   }
   const light = variant === 'light'
   if (compact) {

@@ -47,6 +47,24 @@ export function displayName(value: string): string {
   return clean
 }
 
+/** Nombre propio de persona: «ANA DE LA PAZ» → «Ana de la Paz». Respeta nombres ya escritos con mayúsculas y minúsculas. */
+export function personName(value: string): string {
+  const clean = value.replace(/\s+/g, ' ').trim()
+  const letters = clean.replace(/[^\p{L}]/gu, '')
+  if (letters !== letters.toUpperCase() && letters !== letters.toLowerCase()) return clean
+  return clean
+    .toLocaleLowerCase('es')
+    .split(' ')
+    .map((w, i) =>
+      i > 0 && PARTICLES.has(w)
+        ? w
+        : w.replace(/(^|[-'’])(\p{L})/gu, (_, sep: string, c: string) => sep + c.toLocaleUpperCase('es')),
+    )
+    .join(' ')
+}
+
+const PARTICLES = new Set(['de', 'del', 'la', 'las', 'los', 'y', 'e'])
+
 const STOPWORDS = new Set(['de', 'del', 'la', 'el', 'los', 'las', 'para', 'con', 'y', 'en', 'por', 'a', 'al'])
 
 /** Palabras significativas, en singular simple, para comparar nombres. */

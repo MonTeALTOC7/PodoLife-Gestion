@@ -43,6 +43,22 @@ jobs:
         run: ls /usr/lib/postgresql/*/bin/initdb
       - run: npm run test:db
 
+  supabase-local:
+    name: Integración con Supabase local (auth, RLS, carga, Realtime)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      # Pila local en Docker; sin credenciales ni acceso al proyecto en la nube.
+      - run: npm run test:supabase
+      - if: always()
+        run: npx supabase stop --no-backup || true
+
   e2e:
     name: Extremo a extremo (escritorio, tablet, teléfono)
     runs-on: ubuntu-24.04

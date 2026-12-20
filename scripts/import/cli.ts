@@ -3,8 +3,11 @@
  *
  *   node scripts/import/cli.ts <fuente.xlsx> [--desde AAAA-MM-DD] [--divisor 30]
  *        [--reglas private/reglas.json] [--salida private/plan.json] [--diagnostico]
- *        [--aplicar [--destino nube|local]]
+ *        [--aplicar --destino nube|local]
+ *   node scripts/import/cli.ts --documento private/plan.json [--aplicar --destino nube|local]
  *
+ * --resumen imprime solo conteos (para registros públicos como GitHub Actions).
+ * --documento aplica un documento ya normalizado y revisado (salida de --salida) sin el Excel.
  * Sin --aplicar solo valida y muestra el plan (no escribe en la base).
  * --diagnostico muestra cómo se reconoció cada hoja (encabezados y columnas, sin datos de pacientes).
  * Con --aplicar requiere SUPABASE_URL y SUPABASE_SERVICE_ROLE_KEY (o SUPABASE_SECRET_KEY) en el
@@ -17,8 +20,9 @@ import { parseArgs } from 'node:util'
 import { extractCatalog, type Diagnostics, type Issue } from './extract.ts'
 import { payloadSchema, type ImportPayload } from './payload.ts'
 import { readWorkbook } from './workbook.ts'
+import { parseDestino, request, resolveTarget, type Destino } from '../supabase/target.ts'
 
-export const EXPECTED_PROJECT_REF = 'ahovrulqrbrsrwsflqfs'
+export { EXPECTED_PROJECT_REF } from '../supabase/target.ts'
 
 async function main() {
   const { values, positionals } = parseArgs({
@@ -30,14 +34,17 @@ async function main() {
       salida: { type: 'string' },
       diagnostico: { type: 'boolean', default: false },
       aplicar: { type: 'boolean', default: false },
-      destino: { type: 'string', default: 'nube' },
+      destino: { type: 'string' },
+      documento: { type: 'string' },
+      resumen: { type: 'boolean', default: false },
     },
   })
+  if (values.documento) return applyDocument(values.documento, values.aplicar, values.destino, values.resumen)
   const file = positionals[0]
-  if (!file) throw new Error('Indique la ruta del archivo .xlsx aprobado.')
+  if (!file) throw new Error('Indique la ruta del archivo .xlsx aprobado (o --documento).')
   const validFrom = values.desde ?? new Date().toISOString().slice(0, 10)
   if (!/^\d{4}-\d{2}-\d{2}$/.test(validFrom)) throw new Error('--desde debe tener formato AAAA-MM-DD.')
-  if (values.destino !== 'nube' && values.destino !== 'local') throw new Error('--destino debe ser «nube» o «local».')
+  const destino = values.aplicar ? parseDestino(values.destino) : null
 
   const bytes = await readFile(file)
   const checksum = createHash('sha256').update(bytes).digest('hex')
@@ -62,8 +69,8 @@ async function main() {
       issues.push({ severity: 'error', sheet: '—', message: `${i.path.join('.')}: ${i.message}` })
   }
 
-  if (values.diagnostico) printDiagnostics(diagnostics)
-  report(payload, issues)
+  if (values.diagnostico && !values.resumen) printDiagnostics(diagnostics)
+  report(payload, issues, values.resumen)
   if (values.salida) {
     await writeFile(values.salida, JSON.stringify(payload, null, 2))
     console.log(`\nDocumento normalizado guardado en ${values.salida} (no versionar).`)
@@ -76,10 +83,26 @@ async function main() {
     return
   }
   if (errors.length) throw new Error('Hay incidencias de severidad «error»: corrija la fuente antes de aplicar.')
-  await applyPayload(parsed.success ? parsed.data : payload, values.destino as 'nube' | 'local')
+  await applyPayload(parsed.success ? parsed.data : payload, destino!)
 }
 
-function report(payload: ImportPayload, issues: Issue[]) {
+/** Valida y, con --aplicar, envía un documento normalizado previamente revisado. */
+async function applyDocument(path: string, aplicar: boolean, destinoArg: string | undefined, brief: boolean) {
+  const destino = aplicar ? parseDestino(destinoArg) : null
+  const parsed = payloadSchema.safeParse(JSON.parse(await readFile(path, 'utf8')))
+  if (!parsed.success) {
+    for (const i of parsed.error.issues) console.error(`  [ERROR] ${i.path.join('.')}: ${i.message}`)
+    throw new Error('El documento no cumple el contrato de carga.')
+  }
+  report(parsed.data, [], brief)
+  if (!destino) {
+    console.log('\nSimulación: no se escribió nada. Use --aplicar con autorización del propietario.')
+    return
+  }
+  await applyPayload(parsed.data, destino)
+}
+
+function report(payload: ImportPayload, issues: Issue[], brief = false) {
   const products = payload.items.filter((i) => i.kind === 'producto').length
   const flags = payload.review_flags
   console.log('Plan de carga inicial')
@@ -93,6 +116,15 @@ function report(payload: ImportPayload, issues: Issue[]) {
     })`,
   )
   console.log(`  Reglas de comisión:  ${payload.commission_rules.length}`)
+  if (brief) {
+    // Registros públicos (GitHub Actions): solo conteos, sin nombres, montos ni mensajes.
+    console.log(`  Campos pendientes:   ${flags.length}`)
+    const counts = new Map<string, number>()
+    for (const i of issues) counts.set(i.severity, (counts.get(i.severity) ?? 0) + 1)
+    console.log(`
+Incidencias: ${[...counts].map(([k, n]) => `${k} ${n}`).join(', ') || 'ninguna'}`)
+    return
+  }
   for (const r of payload.commission_rules)
     console.log(`    · ${r.name}: ${Math.round(r.rate * 10000) / 100} % — ${r.notes ?? ''}`)
   console.log(`  Campos pendientes:   ${flags.length}`)
@@ -121,29 +153,17 @@ function printDiagnostics(d: Diagnostics) {
 }
 
 /** Envía el documento a public.admin_import_catalog con una clave de servicio del entorno. */
-export async function applyPayload(payload: ImportPayload, destino: 'nube' | 'local') {
-  const url = process.env.SUPABASE_URL ?? ''
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SECRET_KEY || ''
-  if (!url || !key) throw new Error('Defina SUPABASE_URL y SUPABASE_SERVICE_ROLE_KEY (o SUPABASE_SECRET_KEY).')
-  const host = new URL(url).hostname
-  if (destino === 'local' && !['127.0.0.1', 'localhost'].includes(host)) {
-    throw new Error('--destino local solo admite la pila local de Supabase (127.0.0.1).')
-  }
-  if (destino === 'nube' && host !== `${EXPECTED_PROJECT_REF}.supabase.co`) {
-    throw new Error(`SUPABASE_URL no corresponde al proyecto de Podo Life (${EXPECTED_PROJECT_REF}).`)
-  }
-  const headers: Record<string, string> = { apikey: key, 'Content-Type': 'application/json' }
-  if (!key.startsWith('sb_secret_')) headers.Authorization = `Bearer ${key}`
-  const response = await fetch(`${url}/rest/v1/rpc/admin_import_catalog`, {
+export async function applyPayload(payload: ImportPayload, destino: Destino, quiet = false) {
+  const target = resolveTarget(destino)
+  const summary = await request<Record<string, unknown>>(target, '/rest/v1/rpc/admin_import_catalog', {
     method: 'POST',
-    headers,
     body: JSON.stringify({ payload }),
   })
-  const body = await response.text()
-  if (!response.ok) throw new Error(`La carga fue rechazada (${response.status}): ${body}`)
-  console.log('\nCarga aplicada. Resumen por entidad:')
-  console.log(JSON.stringify(JSON.parse(body), null, 2))
-  return JSON.parse(body) as Record<string, unknown>
+  if (!quiet) {
+    console.log('\nCarga aplicada. Resumen por entidad:')
+    console.log(JSON.stringify(summary, null, 2))
+  }
+  return summary
 }
 
 if (import.meta.main) {

@@ -8,7 +8,7 @@ import { extractCatalog, type ExtractResult, type SheetMatrix } from './extract.
 import { EXPECTED, STAFF, writeFictitiousSource } from './fixtures/fuente-ficticia.ts'
 import { payloadSchema, stableKey } from './payload.ts'
 import { findSections, matchProduct, type ProductRef } from './sections.ts'
-import { displayName, tokens, toNumber } from './text.ts'
+import { displayName, personName, tokens, toNumber } from './text.ts'
 import { readWorkbook } from './workbook.ts'
 
 /** Fila de fórmulas con una sola fórmula en la columna indicada (base 0). */
@@ -263,6 +263,10 @@ describe('utilidades', () => {
   it('presenta nombres en mayúsculas sin alterar su contenido', () => {
     expect(displayName('CREMA DE SEBO')).toBe('Crema de sebo')
     expect(displayName('Talco Mentolado')).toBe('Talco Mentolado')
+    expect(personName('ANA FICTICIA LÓPEZ')).toBe('Ana Ficticia López')
+    expect(personName('maría de la paz')).toBe('María de la Paz')
+    expect(personName('JOSÉ PÉREZ-ÁLVAREZ')).toBe('José Pérez-Álvarez')
+    expect(personName('Carla McDonald')).toBe('Carla McDonald')
     expect(stableKey('item', '  Crema de Sebo (fórmula) ')).toBe('item:crema-de-sebo-formula')
   })
 

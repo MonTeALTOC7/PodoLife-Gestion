@@ -25,7 +25,7 @@ import {
   type Section,
   type SheetMatrix,
 } from './sections.ts'
-import { cellRef, displayName, isTotalLabel, norm, round2, text, toNumber, tokens } from './text.ts'
+import { cellRef, displayName, isTotalLabel, norm, personName, round2, text, toNumber, tokens } from './text.ts'
 
 export type { SheetMatrix } from './sections.ts'
 export type { Cell } from './text.ts'
@@ -317,7 +317,7 @@ class Extraction {
         if (!this.payload.staff_members.some((s) => s.source_key === key)) {
           this.payload.staff_members.push({
             source_key: key,
-            full_name: displayName(raw),
+            full_name: personName(raw),
             role_title: null,
             is_technician: false,
           })

@@ -17,7 +17,9 @@ export function AuthLayout({ children }: { children: ReactNode }) {
             aria-hidden
             className="pointer-events-none absolute -bottom-40 -left-24 size-[26rem] rounded-full bg-leaf-500/15 blur-3xl"
           />
-          <BrandLogo variant="light" />
+          <div className="relative">
+            <BrandLogo variant="light" size="lg" />
+          </div>
           <div className="relative max-w-md">
             <p className="font-display text-3xl leading-tight font-bold text-white">
               La operación de la clínica, registrada una sola vez.

@@ -24,7 +24,7 @@ export default defineConfig(({ mode }) => {
       VitePWA({
         registerType: 'prompt',
         injectRegister: false,
-        includeAssets: ['favicon.svg', 'icons/*.png'],
+        includeAssets: ['favicon.svg', 'icons/*.png', 'brand/*.{webp,svg,png}'],
         manifest: {
           name: 'Podo Life Gestión',
           short_name: 'Podo Life',
@@ -45,7 +45,7 @@ export default defineConfig(({ mode }) => {
         workbox: {
           // Solo se almacenan en caché los recursos estáticos de la aplicación.
           // Las respuestas de Supabase (datos operativos y clínicos) nunca se cachean.
-          globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
+          globPatterns: ['**/*.{js,css,html,svg,png,webp,woff2}'],
           navigateFallback: 'index.html',
           navigateFallbackDenylist: [/^\/auth\//, /^\/rest\//],
           runtimeCaching: [],
@@ -70,7 +70,7 @@ export default defineConfig(({ mode }) => {
 })
 
 function findBrandLogo(): string | null {
-  for (const name of ['podolife-logo.svg', 'podolife-logo.png', 'podolife-logo.webp']) {
+  for (const name of ['podolife-logo.webp', 'podolife-logo.svg', 'podolife-logo.png']) {
     if (existsSync(fileURLToPath(new URL(`./public/brand/${name}`, import.meta.url)))) return `brand/${name}`
   }
   return null

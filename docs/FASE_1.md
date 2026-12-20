@@ -13,8 +13,9 @@ vacíos, configuración inicial, esquema base y autenticación del administrador
 | Acceso a datos | Interfaz `DataGateway` con dos implementaciones | `src/data/` |
 | Base de datos | Supabase PostgreSQL con RLS y GRANT explícitos | `supabase/migrations/` |
 | PWA | `vite-plugin-pwa`, actualización a pedido del usuario | `vite.config.ts` |
-| Pruebas | Vitest, Playwright (+ axe), pruebas SQL sobre PostgreSQL local | `src/**/*.test.*`, `tests/e2e/`, `supabase/tests/` |
-| CI | GitHub Actions (sin despliegue) | `.github/workflows/ci.yml` |
+| Pruebas | Vitest, Playwright (+ axe), SQL sobre PostgreSQL local, integración con la pila local de Supabase | `src/**/*.test.*`, `tests/e2e/`, `tests/integration/`, `supabase/tests/` |
+| Sincronización | Supabase Realtime (`postgres_changes`) → invalidación de consultas | `src/layout/useRealtimeSync.ts` |
+| CI | GitHub Actions (sin despliegue); flujo manual para la nube | `.github/workflows/` |
 
 - **Una sola fuente de verdad de módulos** (`src/navigation/modules.ts`): menú lateral, barra móvil, búsqueda
   (Ctrl/⌘+K), atajos y acciones rápidas se generan desde ahí.
@@ -32,7 +33,9 @@ vacíos, configuración inicial, esquema base y autenticación del administrador
 | Inicio | Indicadores sin cifras inventadas, filtro de período, avance de configuración real, acciones rápidas |
 | Configuración | **Funcional**: datos de la clínica, sucursales, almacenes, medios de pago (alta, edición, activar/desactivar, baja sin dependencias), historial de carga inicial, administrador |
 | Agenda | Calendario día/semana/mes navegable, columnas por técnico activo; registro de citas en fase 2 |
-| Servicios, Inventario, Personal | Consulta de catálogos cargados (búsqueda y filtros); valores pendientes marcados; edición en sus fases |
+| Servicios, Inventario, Personal | Catálogos precargados **editables**: alta y edición, precio/tarifa/base salarial versionados desde hoy, pendientes de la fuente identificados con los valores observados |
+| Configuración → Comisiones | Reglas de comisión configurables (servicio, productos, equipo); porcentajes como datos |
+| Configuración → Pendientes de carga | Valores ausentes, contradictorios o inferidos de la fuente, con enlace a su edición y «Marcar revisado» |
 | Pacientes, Ventas, Caja, Compras, Gastos, Planilla, Reportes | Estado vacío útil, alcance según plan y requisitos reales |
 
 ## Esquema base (`supabase/migrations`)
@@ -42,12 +45,17 @@ vacíos, configuración inicial, esquema base y autenticación del administrador
 2. `catalogos_base`: `units`, `staff_members`, `staff_compensation`, `service_categories`, `services`,
    `service_prices` (versionadas), `items` (producto/suministro), `item_prices`, `commission_rules`
    (tasas como datos), `import_runs`. Columnas `source_key` y `user_edited` para la carga inicial.
-3. `carga_inicial`: `admin_import_catalog(jsonb)`, idempotente, transaccional, solo `service_role`.
-4. `seguridad`: RLS en todas las tablas, sin acceso anónimo, CRUD solo para administradores registrados,
+3. `revision_catalogo`: `catalog_review_flags` (pendientes de la fuente) y disparadores que los resuelven
+   cuando el administrador guarda el valor.
+4. `carga_inicial`: `admin_import_catalog(jsonb)`, idempotente, transaccional, solo `service_role`;
+   no reabre pendientes resueltos ni sobrescribe ediciones.
+5. `seguridad`: RLS en todas las tablas, sin acceso anónimo, CRUD solo para administradores registrados,
    bajas limitadas por claves foráneas (`on delete restrict`).
+6. `sincronizacion`: catálogos y configuración en la publicación `supabase_realtime`.
 
-Las migraciones se probaron en PostgreSQL 16 local con un entorno mínimo compatible con Supabase
-(`supabase/tests/shim_supabase.sql`). **No se aplicaron al proyecto cloud.**
+Las migraciones se verifican de dos formas: PostgreSQL local con un entorno mínimo compatible
+(`npm run test:db`) y la pila local oficial de Supabase en Docker, PostgreSQL 17 (`npm run test:supabase`).
+**No se aplicaron al proyecto cloud.**
 
 ## Ejecutar
 
@@ -57,6 +65,7 @@ npm run dev:qa        # interfaz con datos ficticios, sin Supabase
 npm run dev           # requiere .env con VITE_SUPABASE_URL y VITE_SUPABASE_PUBLISHABLE_KEY
 npm run typecheck && npm run lint && npm test && npm run build
 npm run test:db       # migraciones + pruebas SQL en PostgreSQL local efímero
+npm run test:supabase # pila local de Supabase (Docker): auth, RLS, carga repetida, Realtime
 npm run test:e2e      # Playwright sobre el build de QA (escritorio, tablet, teléfono)
 ```
 
@@ -65,28 +74,34 @@ Modo QA: credenciales visibles en la pantalla de ingreso. Escenarios: `/?qa=demo
 
 ## Puesta en marcha con Supabase (requiere autorización del propietario)
 
-1. Aplicar las cuatro migraciones en orden al proyecto `ahovrulqrbrsrwsflqfs`.
-2. En Authentication: desactivar el registro público y crear el usuario administrador.
-3. Autorizarlo (SQL Editor):
+Todo se automatiza con el flujo manual **Supabase en la nube** (`.github/workflows/supabase-nube.yml`),
+que solo se ejecuta a mano, en el entorno protegido `supabase-nube`, y exige escribir el identificador del
+proyecto para las acciones que escriben. No imprime claves, nombres ni montos (los registros del
+repositorio público son públicos).
 
-   ```sql
-   insert into public.app_admins (user_id, display_name)
-   select id, 'Administración' from auth.users where email = '<correo del administrador>';
-   ```
+1. Secretos del entorno: `SUPABASE_ACCESS_TOKEN`, `SUPABASE_DB_PASSWORD`, `PODOLIFE_ADMIN_EMAIL`,
+   `PODOLIFE_ADMIN_PASSWORD` y `PODOLIFE_CARGA_DOCUMENTO_B64` (documento revisado, en base64). La clave
+   secreta de servicio no se guarda: se obtiene en cada ejecución y se enmascara.
+2. `verificar`: migraciones pendientes (simulación) y diferencias de configuración.
+3. `aplicar-migraciones` → `configurar-auth` (registro público desactivado, URL del sitio en GitHub Pages)
+   → `crear-admin` (idempotente) → `carga-inicial` (idempotente).
+4. Clave publishable en `.env` local o en el entorno de build (ver `.env.example`).
 
-4. Crear `.env` local con la clave publishable (ver `.env.example`).
-5. Ejecutar la carga inicial según `scripts/import/README.md`.
+Equivalente manual: `scripts/supabase/admin.ts` y `scripts/import/cli.ts` con `--destino nube`.
 
 ## Decisiones
 
-- **Logo**: no hay logo oficial en el repositorio. La app detecta `public/brand/podolife-logo.{svg,png,webp}`
-  al compilar; mientras no exista muestra solo el nombre en texto. Los iconos PWA son provisionales y
-  genéricos.
+- **Logo**: se incorpora en WebP con `scripts/brand/prepare-logo.ts` desde la imagen original del
+  propietario (ver `public/brand/README.md`); también genera los iconos PWA. Mientras no se aporte, la
+  app muestra solo el nombre en texto y los iconos PWA son provisionales.
 - **Medios de pago, sucursales y almacenes** no se precargan: los define el administrador.
 - **Servicios** se crean sin tarifa ni duración; los importes observados se informan para confirmar.
-- **Técnicos** se infieren por cargo en la carga y deben verificarse.
-- **Comisiones**: no se extraen del Excel; se cargan desde un archivo de reglas aprobado.
-- **Divisor salarial**: 30 por defecto (según la fuente), configurable en la carga y almacenado por registro.
+- **Técnicos** se infieren por cargo o por la agenda de la fuente y quedan marcados para confirmar.
+- **Precios contradictorios** (mismo producto con importes distintos) no se resuelven: quedan pendientes
+  con los valores observados como sugerencia.
+- **Comisiones**: se cargan solo las reglas verificables en la fuente (etiqueta con % y fórmulas
+  consistentes); las variables o con una sola observación quedan pendientes. Editables en Configuración.
+- **Divisor salarial**: se detecta de las fórmulas de la planilla; si no se encuentra, 30 y pendiente de confirmar.
 - **Sesión**: Supabase Auth con correo y contraseña; el restablecimiento lo gestiona el propietario
   desde el panel en esta fase.
 - **Caché PWA**: solo recursos estáticos; las respuestas de Supabase no se almacenan en caché.
