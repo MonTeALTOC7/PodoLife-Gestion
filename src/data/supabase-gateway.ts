@@ -1,0 +1,292 @@
+import { createClient, type SupabaseClient, type User } from '@supabase/supabase-js'
+import type { SupabaseClientConfig } from '@/config/env'
+import { clinicDateKey } from '@/lib/format'
+import type {
+  Branch,
+  BranchInput,
+  ClinicSettings,
+  ImportRun,
+  PaymentMethod,
+  PaymentMethodInput,
+  SessionUser,
+  Warehouse,
+  WarehouseInput,
+} from '@/types/domain'
+import { pickCurrentPrice } from './current-price'
+import { AppError, toAppError } from './errors'
+import type { CrudRepository, DataGateway } from './gateway'
+
+type Row = Record<string, unknown>
+
+function toSessionUser(user: User | null | undefined): SessionUser | null {
+  if (!user) return null
+  return { id: user.id, email: user.email ?? '' }
+}
+
+async function run<T>(promise: PromiseLike<{ data: T | null; error: unknown }>): Promise<T> {
+  let result: { data: T | null; error: unknown }
+  try {
+    result = await promise
+  } catch (error) {
+    throw toAppError(error)
+  }
+  if (result.error) throw toAppError(result.error)
+  if (result.data === null) throw new AppError('not_found', 'No se encontró el registro solicitado.')
+  return result.data
+}
+
+const settingsFromRow = (r: Row): ClinicSettings => ({
+  tradeName: r.trade_name as string,
+  legalName: (r.legal_name as string | null) ?? null,
+  taxId: (r.tax_id as string | null) ?? null,
+  phone: (r.phone as string | null) ?? null,
+  email: (r.email as string | null) ?? null,
+  address: (r.address as string | null) ?? null,
+  receiptFooter: (r.receipt_footer as string | null) ?? null,
+  currencyCode: 'NIO',
+  timeZone: 'America/Managua',
+  updatedAt: r.updated_at as string,
+})
+
+const branchFromRow = (r: Row): Branch => ({
+  id: r.id as string,
+  code: r.code as string,
+  name: r.name as string,
+  address: (r.address as string | null) ?? null,
+  phone: (r.phone as string | null) ?? null,
+  isActive: r.is_active as boolean,
+})
+const branchToRow = (i: Partial<BranchInput>): Row =>
+  stripUndefined({ code: i.code, name: i.name, address: i.address, phone: i.phone, is_active: i.isActive })
+
+const warehouseFromRow = (r: Row): Warehouse => ({
+  id: r.id as string,
+  branchId: r.branch_id as string,
+  code: r.code as string,
+  name: r.name as string,
+  purpose: r.purpose as Warehouse['purpose'],
+  isActive: r.is_active as boolean,
+})
+const warehouseToRow = (i: Partial<WarehouseInput>): Row =>
+  stripUndefined({ branch_id: i.branchId, code: i.code, name: i.name, purpose: i.purpose, is_active: i.isActive })
+
+const paymentMethodFromRow = (r: Row): PaymentMethod => ({
+  id: r.id as string,
+  code: r.code as string,
+  name: r.name as string,
+  kind: r.kind as PaymentMethod['kind'],
+  requiresReference: r.requires_reference as boolean,
+  sortOrder: r.sort_order as number,
+  isActive: r.is_active as boolean,
+})
+const paymentMethodToRow = (i: Partial<PaymentMethodInput>): Row =>
+  stripUndefined({
+    code: i.code,
+    name: i.name,
+    kind: i.kind,
+    requires_reference: i.requiresReference,
+    sort_order: i.sortOrder,
+    is_active: i.isActive,
+  })
+
+function stripUndefined(row: Row): Row {
+  return Object.fromEntries(Object.entries(row).filter(([, v]) => v !== undefined))
+}
+
+function crud<T, I>(
+  client: SupabaseClient,
+  table: string,
+  order: { column: string; ascending?: boolean }[],
+  fromRow: (r: Row) => T,
+  toRow: (i: Partial<I>) => Row,
+): CrudRepository<T, I> {
+  return {
+    async list() {
+      let query = client.from(table).select('*')
+      for (const o of order) query = query.order(o.column, { ascending: o.ascending ?? true })
+      const rows = await run<Row[]>(query)
+      return rows.map(fromRow)
+    },
+    async create(input) {
+      const row = await run<Row>(client.from(table).insert(toRow(input)).select('*').single())
+      return fromRow(row)
+    },
+    async update(id, input) {
+      const row = await run<Row>(client.from(table).update(toRow(input)).eq('id', id).select('*').single())
+      return fromRow(row)
+    },
+    async remove(id) {
+      const result = await client.from(table).delete({ count: 'exact' }).eq('id', id)
+      if (result.error) throw toAppError(result.error)
+      if (result.count === 0) throw new AppError('not_found', 'No se encontró el registro a eliminar.')
+    },
+  }
+}
+
+export function createSupabaseGateway(config: SupabaseClientConfig): DataGateway {
+  const client = createClient(config.url, config.publishableKey, {
+    auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
+  })
+
+  return {
+    kind: 'supabase',
+    auth: {
+      async getSession() {
+        const { data, error } = await client.auth.getSession()
+        if (error) throw toAppError(error)
+        return toSessionUser(data.session?.user)
+      },
+      onChange(listener) {
+        const { data } = client.auth.onAuthStateChange((_event, session) => listener(toSessionUser(session?.user)))
+        return () => data.subscription.unsubscribe()
+      },
+      async signIn(email, password) {
+        const { data, error } = await client.auth.signInWithPassword({ email, password })
+        if (error) throw toAppError(error)
+        const user = toSessionUser(data.user)
+        if (!user) throw new AppError('auth', 'No fue posible iniciar sesión.')
+        return user
+      },
+      async signOut() {
+        const { error } = await client.auth.signOut()
+        if (error) throw toAppError(error)
+      },
+      async isAdmin() {
+        const value = await run<boolean>(client.rpc('is_admin'))
+        return value === true
+      },
+    },
+    settings: {
+      async get() {
+        return settingsFromRow(await run<Row>(client.from('clinic_settings').select('*').eq('id', 1).single()))
+      },
+      async update(input) {
+        const row = await run<Row>(
+          client
+            .from('clinic_settings')
+            .update({
+              trade_name: input.tradeName,
+              legal_name: input.legalName,
+              tax_id: input.taxId,
+              phone: input.phone,
+              email: input.email,
+              address: input.address,
+              receipt_footer: input.receiptFooter,
+            })
+            .eq('id', 1)
+            .select('*')
+            .single(),
+        )
+        return settingsFromRow(row)
+      },
+    },
+    branches: crud(client, 'branches', [{ column: 'name' }], branchFromRow, branchToRow),
+    warehouses: crud(client, 'warehouses', [{ column: 'name' }], warehouseFromRow, warehouseToRow),
+    paymentMethods: crud(
+      client,
+      'payment_methods',
+      [{ column: 'sort_order' }, { column: 'name' }],
+      paymentMethodFromRow,
+      paymentMethodToRow,
+    ),
+    catalog: {
+      async staff() {
+        const today = clinicDateKey()
+        const rows = await run<Row[]>(
+          client
+            .from('staff_members')
+            .select(
+              'id, full_name, role_title, is_technician, is_active, source_key, staff_compensation(valid_from, monthly_base_salary)',
+            )
+            .order('full_name'),
+        )
+        return rows.map((r) => {
+          const comp = (r.staff_compensation as { valid_from: string; monthly_base_salary: string | null }[]) ?? []
+          return {
+            id: r.id as string,
+            fullName: r.full_name as string,
+            roleTitle: (r.role_title as string | null) ?? null,
+            isTechnician: r.is_technician as boolean,
+            isActive: r.is_active as boolean,
+            hasBaseSalary: pickCurrentPrice(comp, (c) => c.monthly_base_salary, today) !== null,
+            fromInitialLoad: r.source_key !== null,
+          }
+        })
+      },
+      async services() {
+        const today = clinicDateKey()
+        const rows = await run<Row[]>(
+          client
+            .from('services')
+            .select(
+              'id, name, duration_minutes, is_active, source_key, service_categories(name), service_prices(valid_from, price)',
+            )
+            .order('name'),
+        )
+        return rows.map((r) => ({
+          id: r.id as string,
+          name: r.name as string,
+          categoryName: (r.service_categories as { name: string } | null)?.name ?? null,
+          durationMinutes: (r.duration_minutes as number | null) ?? null,
+          currentPrice: pickCurrentPrice(
+            (r.service_prices as { valid_from: string; price: string }[]) ?? [],
+            (p) => p.price,
+            today,
+          ),
+          isActive: r.is_active as boolean,
+          fromInitialLoad: r.source_key !== null,
+        }))
+      },
+      async items() {
+        const today = clinicDateKey()
+        const rows = await run<Row[]>(
+          client
+            .from('items')
+            .select(
+              'id, sku, name, kind, min_stock, is_active, source_key, units(name), item_prices(valid_from, sale_price)',
+            )
+            .order('name'),
+        )
+        return rows.map((r) => ({
+          id: r.id as string,
+          sku: (r.sku as string | null) ?? null,
+          name: r.name as string,
+          kind: r.kind as 'producto' | 'suministro',
+          unitName: (r.units as { name: string } | null)?.name ?? '—',
+          minStock: r.min_stock === null ? null : String(r.min_stock),
+          currentPrice: pickCurrentPrice(
+            (r.item_prices as { valid_from: string; sale_price: string }[]) ?? [],
+            (p) => p.sale_price,
+            today,
+          ),
+          isActive: r.is_active as boolean,
+          fromInitialLoad: r.source_key !== null,
+        }))
+      },
+      async importRuns() {
+        const rows = await run<Row[]>(
+          client
+            .from('import_runs')
+            .select('id, source_name, created_at, summary')
+            .order('created_at', { ascending: false }),
+        )
+        return rows.map(
+          (r): ImportRun => ({
+            id: r.id as string,
+            sourceName: r.source_name as string,
+            createdAt: r.created_at as string,
+            summary: (r.summary as ImportRun['summary']) ?? {},
+          }),
+        )
+      },
+    },
+    async ping() {
+      await run(
+        client
+          .from('clinic_settings')
+          .select('id', { head: true, count: 'exact' })
+          .then((r) => ({ ...r, data: r.error ? null : true })),
+      )
+    },
+  }
+}
