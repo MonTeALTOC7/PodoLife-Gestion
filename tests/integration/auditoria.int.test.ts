@@ -54,7 +54,7 @@ const input = (over: Partial<ScheduleAppointmentInput> = {}): ScheduleAppointmen
   serviceId,
   staffId,
   branchId,
-  startsAt: new Date(Date.now() + 72 * H).toISOString(),
+  startsAt: inHours(72),
   durationMinutes: 30,
   channel: 'telefono',
   notes: null,
@@ -72,11 +72,17 @@ const kindOf = async (p: Promise<unknown>) => {
   }
 }
 
-/** Instante futuro redondeado a 5 minutos, a `hours` horas de ahora (sobreturno permitido con force). */
-const inHours = (hours: number, minuteOffset = 0) => {
-  const t = Date.now() + hours * H + minuteOffset * 60_000
-  return new Date(Math.ceil(t / 300_000) * 300_000).toISOString()
-}
+/**
+ * Instante futuro a `hours` horas enteras del próximo mediodía de la clínica: siempre a la hora en
+ * punto, de modo que una cita de 30–45 min nunca cruza la medianoche (independiente de la hora de
+ * ejecución) y siempre empieza más tarde que `hours` horas desde ahora.
+ */
+const ANCHOR = (() => {
+  const today = clinicDateKey()
+  const noon = Date.parse(clinicInstant(today, '12:00'))
+  return noon > Date.now() ? noon : Date.parse(clinicInstant(addDays(today, 1), '12:00'))
+})()
+const inHours = (hours: number) => new Date(ANCHOR + hours * H).toISOString()
 
 async function remindersOf(appointmentId: string) {
   const { data, error } = await db
