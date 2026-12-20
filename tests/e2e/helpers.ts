@@ -1,0 +1,64 @@
+import AxeBuilder from '@axe-core/playwright'
+import { expect, type Page, type TestInfo } from '@playwright/test'
+
+export const QA_EMAIL = 'admin@qa.podolife.test'
+export const QA_PASSWORD = 'qa-podolife'
+
+export const isPhone = (info: TestInfo) => info.project.name === 'telefono'
+export const isDesktop = (info: TestInfo) => info.project.name === 'escritorio'
+
+/** Ingresa con la cuenta de QA. `scenario` reinicia los datos ficticios (demo | vacio | error). */
+export async function login(page: Page, scenario: 'demo' | 'vacio' | 'error' = 'demo', email = QA_EMAIL) {
+  await page.goto(`/?qa=${scenario}`)
+  await expect(page.getByRole('heading', { name: 'Ingresar' })).toBeVisible()
+  await page.getByLabel('Correo electrónico').fill(email)
+  await page.getByLabel(/^Contraseña/).fill(QA_PASSWORD)
+  await page.getByRole('button', { name: 'Ingresar' }).click()
+  // Esperar a que termine el ingreso antes de navegar.
+  await expect(page.getByRole('heading', { name: 'Ingresar' })).toHaveCount(0)
+}
+
+/** Registra errores de consola y excepciones no controladas. */
+export function trackConsole(page: Page): string[] {
+  const errors: string[] = []
+  page.on('console', (m) => {
+    if (m.type() === 'error') errors.push(m.text())
+  })
+  page.on('pageerror', (e) => errors.push(e.message))
+  return errors
+}
+
+/** Navega a un módulo con el menú correspondiente al dispositivo. */
+export async function openModule(page: Page, info: TestInfo, label: string) {
+  if (isPhone(info)) {
+    await page.getByRole('button', { name: 'Abrir menú' }).click()
+    await page
+      .getByRole('dialog', { name: 'Menú de módulos' })
+      .getByRole('link', { name: new RegExp(`^${label}`) })
+      .click()
+  } else {
+    await page
+      .getByRole('navigation', { name: 'Módulos' })
+      .getByRole('link', { name: new RegExp(`^${label}`) })
+      .click()
+  }
+}
+
+export async function expectAccessible(page: Page) {
+  const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
+  const summary = results.violations.map(
+    (v) =>
+      `${v.id} (${v.impact}): ${v.nodes
+        .map((n) => n.target.join(' '))
+        .slice(0, 3)
+        .join(' | ')}`,
+  )
+  expect(summary, summary.join('\n')).toEqual([])
+}
+
+export async function expectNoHorizontalOverflow(page: Page) {
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  )
+  expect(overflow).toBeLessThanOrEqual(1)
+}
