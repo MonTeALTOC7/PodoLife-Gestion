@@ -101,13 +101,15 @@ end $$;
 
 -- Guardar los valores pendientes resuelve las señales correspondientes.
 insert into public.item_prices (item_id, valid_from, sale_price)
-  select id, date '2026-12-20', 920 from public.items where source_key = 'item:qa-sebo';
+  select id, public.clinic_today(), 920 from public.items where source_key = 'item:qa-sebo';
 insert into public.service_prices (service_id, valid_from, price)
-  select id, date '2026-12-20', 580 from public.services where source_key = 'srv:qa-podo';
+  select id, public.clinic_today(), 580 from public.services where source_key = 'srv:qa-podo';
 update public.services set duration_minutes = 45 where source_key = 'srv:qa-podo';
-update public.staff_compensation set monthly_base_salary = 8000 where source_key = 'comp:qa-1';
+-- El salario se corrige con una nueva vigencia desde hoy (la vigencia anterior es historial).
+insert into public.staff_compensation (staff_id, valid_from, monthly_base_salary, salary_day_divisor)
+  select staff_id, public.clinic_today(), 8000, 30 from public.staff_compensation where source_key = 'comp:qa-1';
 insert into public.commission_rules (name, applies_to, rate, valid_from)
-  values ('Comisión servicios QA', 'servicio', 0.4, date '2026-12-20');
+  values ('Comisión servicios QA', 'servicio', 0.4, public.clinic_today());
 -- Editar la nota de la propuesta no la confirma; activarla sí.
 update public.commission_rules set notes = 'Revisada' where source_key = 'rule:equipo';
 do $$ begin
@@ -148,7 +150,9 @@ begin
   assert (r #>> '{review_flags,kept_user_edits}')::int = 8, 'señales resueltas conservadas: ' || r::text;
   assert (r #>> '{review_flags,updated}')::int = 0, 'sin cambios: ' || r::text;
   assert (select count(*) from public.catalog_review_flags where resolved_at is null) = 0, 'no se reabren';
-  assert (select monthly_base_salary from public.staff_compensation where source_key = 'comp:qa-1') = 8000,
+  assert (select c.monthly_base_salary from public.staff_compensation c
+           join public.staff_members m on m.id = c.staff_id
+          where m.source_key = 'staff:qa-1' and c.valid_from = public.clinic_today()) = 8000,
     'salario del administrador intacto';
   assert (select full_name from public.staff_members where source_key = 'staff:qa-1') = 'Persona QA editada',
     'nombre editado intacto';

@@ -11,6 +11,24 @@ describe('toAppError', () => {
   ])('traduce el código %s a %s', (code, kind) => {
     expect(toAppError({ code, message: 'x' }).kind).toBe(kind)
   })
+  it('usa el mensaje de las reglas de negocio de PostgreSQL', () => {
+    const e = toAppError({ code: 'P0001', message: 'Indique el motivo de la cancelación.' })
+    expect(e.kind).toBe('invalid')
+    expect(e.message).toBe('Indique el motivo de la cancelación.')
+  })
+  it('distingue conflictos de versión y confirmaciones', () => {
+    expect(toAppError({ code: 'P0001', hint: 'agenda_version', message: 'x' }).kind).toBe('conflict')
+    expect(toAppError({ code: 'P0001', hint: 'agenda_requiere_confirmacion', message: 'x' }).kind).toBe(
+      'needs_confirmation',
+    )
+  })
+  it('traduce solapamientos (exclusión) sin exponer el mensaje técnico', () => {
+    const tecnico = toAppError({ code: '23P01', message: 'conflicting key value violates exclusion constraint "x"' })
+    expect(tecnico.kind).toBe('conflict')
+    expect(tecnico.message).not.toMatch(/constraint/)
+    const redactado = toAppError({ code: '23P01', message: 'El técnico ya tiene una cita en ese horario.' })
+    expect(redactado.message).toBe('El técnico ya tiene una cita en ese horario.')
+  })
   it('reconoce errores de red', () => {
     expect(toAppError(new TypeError('Failed to fetch')).kind).toBe('network')
   })

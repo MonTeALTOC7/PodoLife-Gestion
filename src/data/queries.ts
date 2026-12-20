@@ -1,8 +1,8 @@
 import { useMutation, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query'
 import { useToast } from '@/components/ui/Toast'
-import type { ClinicSettingsInput } from '@/types/domain'
+import type { ClinicSettingsInput, VersionedTarget } from '@/types/domain'
 import { toAppError } from './errors'
-import type { CrudRepository } from './gateway'
+import type { CrudRepository, InstantRange } from './gateway'
 import { useGateway } from './GatewayContext'
 
 export const queryKeys = {
@@ -19,6 +19,19 @@ export const queryKeys = {
   compensation: (staffId: string) => ['catalog', 'compensation', staffId] as const,
   commissionRules: ['catalog', 'commission-rules'] as const,
   reviewFlags: ['catalog', 'review-flags'] as const,
+  serviceCategories: ['catalog', 'service-categories'] as const,
+  versions: (target: VersionedTarget, id: string) => ['catalog', 'versions', target, id] as const,
+  patients: ['patients'] as const,
+  patient: (id: string) => ['patients', id] as const,
+  patientAppointments: (id: string) => ['patients', id, 'appointments'] as const,
+  agenda: ['agenda'] as const,
+  appointments: (range: InstantRange) => ['agenda', 'appointments', range.from, range.to] as const,
+  appointment: (id: string) => ['agenda', 'appointment', id] as const,
+  appointmentEvents: (id: string) => ['agenda', 'events', id] as const,
+  schedules: ['agenda', 'schedules'] as const,
+  timeOff: ['agenda', 'time-off'] as const,
+  reminders: ['agenda', 'reminders'] as const,
+  reminderSettings: ['agenda', 'reminder-settings'] as const,
 }
 
 export function useSettings() {
@@ -104,6 +117,71 @@ export function useCatalogAction<V>(
     },
     onError: (error) => toast.error(options.error ?? 'No se guardaron los cambios', toAppError(error).message),
   })
+}
+
+export const useServiceCategories = () => {
+  const g = useGateway()
+  return useQuery({
+    queryKey: queryKeys.serviceCategories,
+    queryFn: () => g.catalog.serviceCategories(),
+    staleTime: 5 * 60_000,
+  })
+}
+export const useVersions = (target: VersionedTarget, id: string | null) => {
+  const g = useGateway()
+  return useQuery({
+    queryKey: queryKeys.versions(target, id ?? '—'),
+    queryFn: () => g.catalog.versions(target, id!),
+    enabled: id !== null,
+  })
+}
+export const usePatients = () => {
+  const g = useGateway()
+  return useQuery({ queryKey: queryKeys.patients, queryFn: () => g.patients.list() })
+}
+export const usePatient = (id: string) => {
+  const g = useGateway()
+  return useQuery({ queryKey: queryKeys.patient(id), queryFn: () => g.patients.get(id) })
+}
+export const usePatientAppointments = (id: string) => {
+  const g = useGateway()
+  return useQuery({ queryKey: queryKeys.patientAppointments(id), queryFn: () => g.patients.appointments(id) })
+}
+export const useAppointments = (range: InstantRange) => {
+  const g = useGateway()
+  return useQuery({
+    queryKey: queryKeys.appointments(range),
+    queryFn: () => g.agenda.appointments(range),
+    placeholderData: (previous) => previous,
+  })
+}
+export const useAppointmentEvents = (id: string | null) => {
+  const g = useGateway()
+  return useQuery({
+    queryKey: queryKeys.appointmentEvents(id ?? '—'),
+    queryFn: () => g.agenda.events(id!),
+    enabled: id !== null,
+  })
+}
+export const useSchedules = () => {
+  const g = useGateway()
+  return useQuery({ queryKey: queryKeys.schedules, queryFn: () => g.agenda.schedules() })
+}
+export const useTimeOff = () => {
+  const g = useGateway()
+  return useQuery({ queryKey: queryKeys.timeOff, queryFn: () => g.agenda.timeOff() })
+}
+export const useReminders = (range: InstantRange) => {
+  const g = useGateway()
+  return useQuery({
+    queryKey: [...queryKeys.reminders, range.from, range.to],
+    queryFn: () => g.agenda.reminders(range),
+    refetchInterval: 60_000,
+  })
+}
+export const useReminderSettings = () => {
+  const g = useGateway()
+  return useQuery({ queryKey: queryKeys.reminderSettings, queryFn: () => g.agenda.reminderSettings() })
 }
 
 export const useImportRuns = () => {

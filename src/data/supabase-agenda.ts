@@ -1,0 +1,372 @@
+import type { SupabaseClient } from '@supabase/supabase-js'
+import type {
+  Appointment,
+  AppointmentEvent,
+  Patient,
+  PatientInput,
+  Reminder,
+  ReminderSettings,
+  ScheduleBlock,
+  ScheduleBlockInput,
+  TimeOff,
+  TimeOffInput,
+} from '@/types/domain'
+import { AppError, toAppError } from './errors'
+import type { AgendaGateway, PatientsGateway } from './gateway'
+
+type Row = Record<string, unknown>
+
+async function run<T>(promise: PromiseLike<{ data: T | null; error: unknown }>): Promise<T> {
+  let result: { data: T | null; error: unknown }
+  try {
+    result = await promise
+  } catch (error) {
+    throw toAppError(error)
+  }
+  if (result.error) throw toAppError(result.error)
+  if (result.data === null) throw new AppError('not_found', 'No se encontró el registro solicitado.')
+  return result.data
+}
+
+/** RPC que puede devolver null/void legítimamente. */
+async function call(promise: PromiseLike<{ data: unknown; error: unknown }>): Promise<unknown> {
+  let result: { data: unknown; error: unknown }
+  try {
+    result = await promise
+  } catch (error) {
+    throw toAppError(error)
+  }
+  if (result.error) throw toAppError(result.error)
+  return result.data
+}
+
+async function removeRow(client: SupabaseClient, table: string, id: string) {
+  const result = await client.from(table).delete({ count: 'exact' }).eq('id', id)
+  if (result.error) throw toAppError(result.error)
+  if (result.count === 0) throw new AppError('not_found', 'No se encontró el registro a eliminar.')
+}
+
+const str = (v: unknown) => (v === null || v === undefined ? null : String(v))
+const hhmm = (v: unknown) => (v === null || v === undefined ? null : String(v).slice(0, 5))
+
+export const patientFromRow = (r: Row): Patient => ({
+  id: r.id as string,
+  code: r.code as string,
+  fullName: r.full_name as string,
+  phone: str(r.phone),
+  phoneAlt: str(r.phone_alt),
+  email: str(r.email),
+  nationalId: str(r.national_id),
+  birthDate: str(r.birth_date),
+  address: str(r.address),
+  notes: str(r.notes),
+  whatsappConsent: r.whatsapp_consent as boolean,
+  isActive: r.is_active as boolean,
+  createdAt: r.created_at as string,
+})
+
+const patientToRow = (i: PatientInput): Row => ({
+  full_name: i.fullName,
+  phone: i.phone,
+  phone_alt: i.phoneAlt,
+  email: i.email,
+  national_id: i.nationalId,
+  birth_date: i.birthDate,
+  address: i.address,
+  notes: i.notes,
+  whatsapp_consent: i.whatsappConsent,
+  is_active: i.isActive,
+})
+
+export const APPOINTMENT_SELECT =
+  '*, branches(name), staff_members(full_name), services(name), patients(full_name, code, phone, whatsapp_consent)'
+
+export const appointmentFromRow = (r: Row): Appointment => {
+  const patient = (r.patients as Row | null) ?? {}
+  return {
+    id: r.id as string,
+    branchId: r.branch_id as string,
+    branchName: ((r.branches as Row | null)?.name as string) ?? '—',
+    staffId: r.staff_id as string,
+    staffName: ((r.staff_members as Row | null)?.full_name as string) ?? '—',
+    patientId: r.patient_id as string,
+    patientName: (patient.full_name as string) ?? '—',
+    patientCode: (patient.code as string) ?? '',
+    patientPhone: str(patient.phone),
+    whatsappConsent: (patient.whatsapp_consent as boolean) ?? false,
+    serviceId: r.service_id as string,
+    serviceName: ((r.services as Row | null)?.name as string) ?? '—',
+    startsAt: new Date(r.starts_at as string).toISOString(),
+    endsAt: new Date(r.ends_at as string).toISOString(),
+    status: r.status as Appointment['status'],
+    channel: r.channel as Appointment['channel'],
+    notes: str(r.notes),
+    outsideSchedule: r.outside_schedule as boolean,
+    statusReason: str(r.status_reason),
+    version: r.version as number,
+  }
+}
+
+const scheduleFromRow = (r: Row): ScheduleBlock => ({
+  id: r.id as string,
+  staffId: r.staff_id as string,
+  branchId: r.branch_id as string,
+  weekday: r.weekday as number,
+  startTime: hhmm(r.start_time) ?? '00:00',
+  endTime: hhmm(r.end_time) ?? '00:00',
+  breakStart: hhmm(r.break_start),
+  breakEnd: hhmm(r.break_end),
+})
+
+const scheduleToRow = (i: ScheduleBlockInput): Row => ({
+  staff_id: i.staffId,
+  branch_id: i.branchId,
+  weekday: i.weekday,
+  start_time: i.startTime,
+  end_time: i.endTime,
+  break_start: i.breakStart,
+  break_end: i.breakEnd,
+})
+
+const timeOffFromRow = (r: Row): TimeOff => ({
+  id: r.id as string,
+  staffId: r.staff_id as string,
+  startsAt: new Date(r.starts_at as string).toISOString(),
+  endsAt: new Date(r.ends_at as string).toISOString(),
+  kind: r.kind as TimeOff['kind'],
+  notes: str(r.notes),
+})
+
+const timeOffToRow = (i: TimeOffInput): Row => ({
+  staff_id: i.staffId,
+  starts_at: i.startsAt,
+  ends_at: i.endsAt,
+  kind: i.kind,
+  notes: i.notes,
+})
+
+const settingsFromRow = (r: Row): ReminderSettings => ({
+  enabled: r.enabled as boolean,
+  offsetsMinutes: ((r.offsets_minutes as number[]) ?? []).map(Number),
+  whatsappTemplate: r.whatsapp_template as string,
+  countryCode: r.country_code as string,
+})
+
+async function save(client: SupabaseClient, table: string, id: string | null, row: Row): Promise<string> {
+  const query = id
+    ? client.from(table).update(row).eq('id', id).select('id').single()
+    : client.from(table).insert(row).select('id').single()
+  return ((await run<Row>(query)).id as string) ?? ''
+}
+
+export function createSupabasePatients(client: SupabaseClient): PatientsGateway {
+  return {
+    async list() {
+      const rows = await run<Row[]>(client.from('patients').select('*').order('full_name'))
+      return rows.map(patientFromRow)
+    },
+    async get(id) {
+      return patientFromRow(await run<Row>(client.from('patients').select('*').eq('id', id).single()))
+    },
+    async save(id, input) {
+      return save(client, 'patients', id, patientToRow(input))
+    },
+    async appointments(patientId) {
+      const rows = await run<Row[]>(
+        client
+          .from('appointments')
+          .select(APPOINTMENT_SELECT)
+          .eq('patient_id', patientId)
+          .order('starts_at', { ascending: false }),
+      )
+      return rows.map(appointmentFromRow)
+    },
+  }
+}
+
+export function createSupabaseAgenda(client: SupabaseClient): AgendaGateway {
+  return {
+    async appointments(range) {
+      const rows = await run<Row[]>(
+        client
+          .from('appointments')
+          .select(APPOINTMENT_SELECT)
+          .lt('starts_at', range.to)
+          .gt('ends_at', range.from)
+          .order('starts_at'),
+      )
+      return rows.map(appointmentFromRow)
+    },
+    async appointment(id) {
+      return appointmentFromRow(
+        await run<Row>(client.from('appointments').select(APPOINTMENT_SELECT).eq('id', id).single()),
+      )
+    },
+    async events(appointmentId) {
+      const rows = await run<Row[]>(
+        client
+          .from('appointment_events')
+          .select('id, appointment_id, event, from_status, to_status, reason, details, created_at')
+          .eq('appointment_id', appointmentId)
+          .order('id'),
+      )
+      return rows.map(
+        (r): AppointmentEvent => ({
+          id: Number(r.id),
+          appointmentId: r.appointment_id as string,
+          event: r.event as AppointmentEvent['event'],
+          fromStatus: (r.from_status as AppointmentEvent['fromStatus']) ?? null,
+          toStatus: (r.to_status as AppointmentEvent['toStatus']) ?? null,
+          reason: str(r.reason),
+          details: (r.details as Record<string, unknown>) ?? {},
+          createdAt: r.created_at as string,
+        }),
+      )
+    },
+    async check(q) {
+      const rows = (await call(
+        client.rpc('appointment_issues', {
+          p_staff_id: q.staffId,
+          p_branch_id: q.branchId,
+          p_service_id: q.serviceId,
+          p_patient_id: q.patientId,
+          p_starts_at: q.startsAt,
+          p_ends_at: q.endsAt,
+          p_exclude_id: q.excludeId ?? null,
+        }),
+      )) as Row[] | null
+      return (rows ?? []).map((r) => ({
+        code: r.code as string,
+        message: r.message as string,
+        blocking: r.blocking as boolean,
+      }))
+    },
+    async schedule(input) {
+      const id = await call(
+        client.rpc('schedule_appointment', {
+          p_patient_id: input.patientId,
+          p_service_id: input.serviceId,
+          p_staff_id: input.staffId,
+          p_branch_id: input.branchId,
+          p_starts_at: input.startsAt,
+          p_duration_minutes: input.durationMinutes,
+          p_channel: input.channel,
+          p_notes: input.notes,
+          p_force: input.force,
+          p_request_id: input.requestId,
+        }),
+      )
+      return id as string
+    },
+    async reschedule(id, version, input) {
+      return Number(
+        await call(
+          client.rpc('reschedule_appointment', {
+            p_id: id,
+            p_expected_version: version,
+            p_starts_at: input.startsAt,
+            p_staff_id: input.staffId,
+            p_branch_id: input.branchId,
+            p_duration_minutes: input.durationMinutes,
+            p_reason: input.reason,
+            p_force: input.force,
+          }),
+        ),
+      )
+    },
+    async setStatus(id, version, status, reason) {
+      return Number(
+        await call(
+          client.rpc('set_appointment_status', {
+            p_id: id,
+            p_expected_version: version,
+            p_status: status,
+            p_reason: reason,
+          }),
+        ),
+      )
+    },
+    async updateDetails(id, version, channel, notes) {
+      return Number(
+        await call(
+          client.rpc('update_appointment_details', {
+            p_id: id,
+            p_expected_version: version,
+            p_channel: channel,
+            p_notes: notes,
+          }),
+        ),
+      )
+    },
+    async schedules() {
+      const rows = await run<Row[]>(
+        client.from('staff_schedules').select('*').order('staff_id').order('weekday').order('start_time'),
+      )
+      return rows.map(scheduleFromRow)
+    },
+    async saveSchedule(id, input) {
+      return save(client, 'staff_schedules', id, scheduleToRow(input))
+    },
+    async removeSchedule(id) {
+      await removeRow(client, 'staff_schedules', id)
+    },
+    async timeOff(range) {
+      let query = client.from('staff_time_off').select('*').order('starts_at')
+      if (range) query = query.lt('starts_at', range.to).gt('ends_at', range.from)
+      return (await run<Row[]>(query)).map(timeOffFromRow)
+    },
+    async saveTimeOff(id, input) {
+      return save(client, 'staff_time_off', id, timeOffToRow(input))
+    },
+    async removeTimeOff(id) {
+      await removeRow(client, 'staff_time_off', id)
+    },
+    async reminders(range) {
+      const rows = await run<Row[]>(
+        client
+          .from('appointment_reminders')
+          .select(`id, appointment_id, offset_minutes, due_at, status, channel, handled_at, appointments(${APPOINTMENT_SELECT})`)
+          .neq('status', 'anulado')
+          .gte('due_at', range.from)
+          .lt('due_at', range.to)
+          .order('due_at'),
+      )
+      return rows
+        .filter((r) => r.appointments)
+        .map(
+          (r): Reminder => ({
+            id: r.id as string,
+            appointmentId: r.appointment_id as string,
+            offsetMinutes: r.offset_minutes as number,
+            dueAt: new Date(r.due_at as string).toISOString(),
+            status: r.status as Reminder['status'],
+            channel: (r.channel as Reminder['channel']) ?? null,
+            handledAt: str(r.handled_at),
+            appointment: appointmentFromRow(r.appointments as Row),
+          }),
+        )
+    },
+    async setReminderStatus(id, status, channel) {
+      await call(client.rpc('set_reminder_status', { p_id: id, p_status: status, p_channel: channel }))
+    },
+    async reminderSettings() {
+      return settingsFromRow(await run<Row>(client.from('reminder_settings').select('*').eq('id', 1).single()))
+    },
+    async updateReminderSettings(input) {
+      const row = await run<Row>(
+        client
+          .from('reminder_settings')
+          .update({
+            enabled: input.enabled,
+            offsets_minutes: input.offsetsMinutes,
+            whatsapp_template: input.whatsappTemplate,
+            country_code: input.countryCode,
+          })
+          .eq('id', 1)
+          .select('*')
+          .single(),
+      )
+      return settingsFromRow(row)
+    },
+  }
+}

@@ -17,6 +17,14 @@ import type {
 import { pickCurrentPrice } from './current-price'
 import { AppError, toAppError } from './errors'
 import type { CrudRepository, DataGateway } from './gateway'
+import { createSupabaseAgenda, createSupabasePatients } from './supabase-agenda'
+
+/** Tabla, columna de referencia y columna de valor de cada historial con vigencias. */
+const VERSIONED = {
+  item: { table: 'item_prices', key: 'item_id', value: 'sale_price' },
+  service: { table: 'service_prices', key: 'service_id', value: 'price' },
+  salary: { table: 'staff_compensation', key: 'staff_id', value: 'monthly_base_salary' },
+} as const
 
 type Row = Record<string, unknown>
 
@@ -166,7 +174,35 @@ export function createSupabaseGateway(config: SupabaseClientConfig): DataGateway
         const value = await run<boolean>(client.rpc('is_admin'))
         return value === true
       },
+      async requestPasswordReset(email, redirectTo) {
+        const { error } = await client.auth.resetPasswordForEmail(email, { redirectTo })
+        if (error) throw toAppError(error)
+      },
+      async updatePassword(newPassword) {
+        const { error } = await client.auth.updateUser({ password: newPassword })
+        if (error) {
+          if (/should be different/i.test(error.message)) {
+            throw new AppError('invalid', 'La nueva contraseña debe ser distinta de la anterior.', error.message)
+          }
+          if (/password/i.test(error.message) && /(least|weak|short|character)/i.test(error.message)) {
+            throw new AppError('invalid', 'La contraseña no cumple los requisitos mínimos.', error.message)
+          }
+          throw toAppError(error)
+        }
+      },
+      async signOutOthers() {
+        const { error } = await client.auth.signOut({ scope: 'others' })
+        if (error) throw toAppError(error)
+      },
+      onPasswordRecovery(listener) {
+        const { data } = client.auth.onAuthStateChange((event) => {
+          if (event === 'PASSWORD_RECOVERY') listener()
+        })
+        return () => data.subscription.unsubscribe()
+      },
     },
+    patients: createSupabasePatients(client),
+    agenda: createSupabaseAgenda(client),
     settings: {
       async get() {
         return settingsFromRow(await run<Row>(client.from('clinic_settings').select('*').eq('id', 1).single()))
@@ -207,7 +243,7 @@ export function createSupabaseGateway(config: SupabaseClientConfig): DataGateway
           client
             .from('staff_members')
             .select(
-              'id, full_name, role_title, is_technician, is_active, source_key, staff_compensation(valid_from, monthly_base_salary)',
+              'id, full_name, role_title, is_technician, is_active, phone, hire_date, source_key, staff_compensation(valid_from, monthly_base_salary)',
             )
             .order('full_name'),
         )
@@ -219,6 +255,8 @@ export function createSupabaseGateway(config: SupabaseClientConfig): DataGateway
             roleTitle: (r.role_title as string | null) ?? null,
             isTechnician: r.is_technician as boolean,
             isActive: r.is_active as boolean,
+            phone: (r.phone as string | null) ?? null,
+            hireDate: (r.hire_date as string | null) ?? null,
             hasBaseSalary: pickCurrentPrice(comp, (c) => c.monthly_base_salary, today) !== null,
             fromInitialLoad: r.source_key !== null,
             sourceKey: (r.source_key as string | null) ?? null,
@@ -231,14 +269,17 @@ export function createSupabaseGateway(config: SupabaseClientConfig): DataGateway
           client
             .from('services')
             .select(
-              'id, name, duration_minutes, is_active, source_key, service_categories(name), service_prices(valid_from, price)',
+              'id, name, description, category_id, duration_minutes, is_active, source_key, service_categories(name), service_prices(valid_from, price), service_staff(staff_id)',
             )
             .order('name'),
         )
         return rows.map((r) => ({
           id: r.id as string,
           name: r.name as string,
+          categoryId: (r.category_id as string | null) ?? null,
           categoryName: (r.service_categories as { name: string } | null)?.name ?? null,
+          description: (r.description as string | null) ?? null,
+          staffIds: ((r.service_staff as { staff_id: string }[]) ?? []).map((x) => x.staff_id),
           durationMinutes: (r.duration_minutes as number | null) ?? null,
           currentPrice: pickCurrentPrice(
             (r.service_prices as { valid_from: string; price: string }[]) ?? [],
@@ -309,30 +350,90 @@ export function createSupabaseGateway(config: SupabaseClientConfig): DataGateway
         }
         return save(client, 'items', id, row)
       },
-      async setItemPrice(itemId, price) {
+      async setItemPrice(itemId, price, validFrom) {
         await run(
           client
             .from('item_prices')
             .upsert(
-              { item_id: itemId, valid_from: clinicDateKey(), sale_price: price },
+              { item_id: itemId, valid_from: validFrom ?? clinicDateKey(), sale_price: price },
               { onConflict: 'item_id,valid_from' },
             )
             .select('id'),
         )
       },
       async saveService(id, input) {
-        return save(client, 'services', id, {
+        const row: Record<string, unknown> = {
           name: input.name,
           duration_minutes: input.durationMinutes,
           is_active: input.isActive,
-        })
+        }
+        if (input.categoryId !== undefined) row.category_id = input.categoryId
+        if (input.description !== undefined) row.description = input.description
+        return save(client, 'services', id, row)
       },
-      async setServicePrice(serviceId, price) {
+      async serviceCategories() {
+        const rows = await run<Row[]>(
+          client.from('service_categories').select('id, name').eq('is_active', true).order('sort_order').order('name'),
+        )
+        return rows.map((r) => ({ id: r.id as string, name: r.name as string }))
+      },
+      async setServiceStaff(serviceId, staffIds) {
+        const current = await run<Row[]>(client.from('service_staff').select('staff_id').eq('service_id', serviceId))
+        const have = new Set(current.map((r) => r.staff_id as string))
+        const want = new Set(staffIds)
+        const toRemove = [...have].filter((id) => !want.has(id))
+        const toAdd = [...want].filter((id) => !have.has(id))
+        if (toAdd.length) {
+          await run(
+            client
+              .from('service_staff')
+              .upsert(
+                toAdd.map((staff_id) => ({ service_id: serviceId, staff_id })),
+                { onConflict: 'service_id,staff_id', ignoreDuplicates: true },
+              )
+              .select('staff_id'),
+          )
+        }
+        if (toRemove.length) {
+          const result = await client
+            .from('service_staff')
+            .delete()
+            .eq('service_id', serviceId)
+            .in('staff_id', toRemove)
+          if (result.error) throw toAppError(result.error)
+        }
+      },
+      async versions(target, id) {
+        const t = VERSIONED[target]
+        const rows = await run<Row[]>(
+          client
+            .from(t.table)
+            .select(`valid_from, ${t.value}, notes`)
+            .eq(t.key, id)
+            .order('valid_from', { ascending: false }),
+        )
+        return rows.map((r) => ({
+          validFrom: r.valid_from as string,
+          value: r[t.value] === null ? null : String(r[t.value]),
+          notes: (r.notes as string | null) ?? null,
+        }))
+      },
+      async removeVersion(target, id, validFrom) {
+        const t = VERSIONED[target]
+        const result = await client
+          .from(t.table)
+          .delete({ count: 'exact' })
+          .eq(t.key, id)
+          .eq('valid_from', validFrom)
+        if (result.error) throw toAppError(result.error)
+        if (result.count === 0) throw new AppError('not_found', 'No se encontró la vigencia a eliminar.')
+      },
+      async setServicePrice(serviceId, price, validFrom) {
         await run(
           client
             .from('service_prices')
             .upsert(
-              { service_id: serviceId, valid_from: clinicDateKey(), price },
+              { service_id: serviceId, valid_from: validFrom ?? clinicDateKey(), price },
               { onConflict: 'service_id,valid_from' },
             )
             .select('id'),
@@ -344,6 +445,8 @@ export function createSupabaseGateway(config: SupabaseClientConfig): DataGateway
           role_title: input.roleTitle,
           is_technician: input.isTechnician,
           is_active: input.isActive,
+          ...(input.phone !== undefined ? { phone: input.phone } : {}),
+          ...(input.hireDate !== undefined ? { hire_date: input.hireDate } : {}),
         })
       },
       async compensation(staffId) {
@@ -372,7 +475,7 @@ export function createSupabaseGateway(config: SupabaseClientConfig): DataGateway
             .upsert(
               {
                 staff_id: staffId,
-                valid_from: clinicDateKey(),
+                valid_from: input.validFrom ?? clinicDateKey(),
                 monthly_base_salary: input.monthlyBaseSalary,
                 salary_day_divisor: input.salaryDayDivisor,
               },
@@ -386,7 +489,7 @@ export function createSupabaseGateway(config: SupabaseClientConfig): DataGateway
           client
             .from('commission_rules')
             .select(
-              'id, name, applies_to, rate, service_id, valid_from, valid_to, notes, is_active, source_key, services(name)',
+              'id, name, applies_to, rate, service_id, staff_id, valid_from, valid_to, notes, is_active, source_key, services(name), staff_members(full_name)',
             )
             .order('applies_to')
             .order('name'),
@@ -399,6 +502,8 @@ export function createSupabaseGateway(config: SupabaseClientConfig): DataGateway
             rate: String(r.rate),
             serviceId: (r.service_id as string | null) ?? null,
             serviceName: (r.services as { name: string } | null)?.name ?? null,
+            staffId: (r.staff_id as string | null) ?? null,
+            staffName: (r.staff_members as { full_name: string } | null)?.full_name ?? null,
             validFrom: r.valid_from as string,
             validTo: (r.valid_to as string | null) ?? null,
             notes: (r.notes as string | null) ?? null,
@@ -414,10 +519,23 @@ export function createSupabaseGateway(config: SupabaseClientConfig): DataGateway
           applies_to: input.appliesTo,
           rate: input.rate,
           service_id: input.appliesTo === 'servicio' ? input.serviceId : null,
+          ...(input.staffId !== undefined ? { staff_id: input.staffId } : {}),
           valid_from: input.validFrom,
+          ...(input.validTo !== undefined ? { valid_to: input.validTo } : {}),
           notes: input.notes,
           is_active: input.isActive,
         })
+      },
+      async newCommissionVersion(id, validFrom, rate, notes) {
+        const newId = await run<string>(
+          client.rpc('new_commission_rule_version', {
+            p_id: id,
+            p_valid_from: validFrom,
+            p_rate: rate,
+            p_notes: notes,
+          }),
+        )
+        return newId
       },
       async reviewFlags() {
         const rows = await run<Row[]>(

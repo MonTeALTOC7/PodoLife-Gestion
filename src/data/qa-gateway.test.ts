@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
+import { clinicInstant } from '@/lib/clinic-time'
+import { addDays, clinicDateKey, startOfWeek } from '@/lib/format'
 import { AppError } from './errors'
 import { QA_CREDENTIALS, QA_NO_ACCESS_EMAIL, createQaGateway } from './qa-gateway'
 
@@ -51,7 +53,7 @@ describe('fuente QA (ficticia)', () => {
       appliesTo: 'servicio',
       rate: 0.4,
       serviceId: null,
-      validFrom: '2026-12-20',
+      validFrom: clinicDateKey(),
       notes: null,
       isActive: true,
     })
@@ -67,5 +69,133 @@ describe('fuente QA (ficticia)', () => {
     expect(await open()).toContain('activation')
     await g.catalog.saveCommissionRule(team.id, { ...input, isActive: true })
     expect(await open()).not.toContain('activation')
+  })
+
+  it('las vigencias en curso o cerradas no se modifican; las futuras sí', async () => {
+    const g = createQaGateway()
+    const today = clinicDateKey()
+    await expect(g.catalog.setItemPrice('qa-i1', 80, addDays(today, -1))).rejects.toMatchObject({ kind: 'invalid' })
+    await expect(g.catalog.removeVersion('item', 'qa-i1', '2026-06-15')).rejects.toThrow(/historial/)
+    const future = addDays(today, 10)
+    await g.catalog.setItemPrice('qa-i1', 82, future)
+    expect((await g.catalog.versions('item', 'qa-i1')).map((v) => v.validFrom)).toEqual([future, '2026-06-15'])
+    // El precio vigente sigue siendo el actual hasta que llegue la fecha.
+    expect((await g.catalog.items()).find((i) => i.id === 'qa-i1')?.currentPrice).toBe('75.00')
+    await g.catalog.removeVersion('item', 'qa-i1', future)
+    expect(await g.catalog.versions('item', 'qa-i1')).toHaveLength(1)
+  })
+  it('una regla vigente no cambia su porcentaje: se registra una nueva vigencia', async () => {
+    const g = createQaGateway()
+    const rule = (await g.catalog.commissionRules()).find((r) => r.id === 'qa-r1')!
+    const input = { ...rule, rate: 0.12 }
+    await expect(g.catalog.saveCommissionRule(rule.id, input)).rejects.toThrow(/nueva vigencia/)
+    const from = addDays(clinicDateKey(), 1)
+    const id = await g.catalog.newCommissionVersion(rule.id, from, 0.12, null)
+    const rules = await g.catalog.commissionRules()
+    expect(rules.find((r) => r.id === rule.id)?.validTo).toBe(clinicDateKey())
+    expect(rules.find((r) => r.id === id)).toMatchObject({ rate: '0.12', validFrom: from, validTo: null })
+  })
+})
+
+describe('agenda QA (réplica de las reglas de PostgreSQL)', () => {
+  // Un lunes a más de una semana (sin citas demo): jornada demo 08:00–17:00 con descanso 12:00–13:00.
+  const monday = () => addDays(startOfWeek(addDays(clinicDateKey(), 7)), 7)
+  const base = () => ({
+    patientId: 'qa-pt2',
+    serviceId: 'qa-sv1',
+    staffId: 'qa-s1',
+    branchId: 'qa-b1',
+    durationMinutes: null,
+    channel: 'telefono' as const,
+    notes: null,
+    force: false,
+  })
+
+  it('agenda, es idempotente y evita solapamientos', async () => {
+    const g = createQaGateway()
+    const startsAt = clinicInstant(monday(), '09:00')
+    const id = await g.agenda.schedule({ ...base(), startsAt, requestId: 'req-1' })
+    expect(await g.agenda.schedule({ ...base(), startsAt, requestId: 'req-1' })).toBe(id)
+    const appt = await g.agenda.appointment(id)
+    expect(appt).toMatchObject({ status: 'programada', version: 1, staffName: 'Técnico Demo A' })
+    expect(new Date(appt.endsAt).getTime() - new Date(appt.startsAt).getTime()).toBe(45 * 60_000)
+    await expect(
+      g.agenda.schedule({ ...base(), patientId: 'qa-pt3', startsAt: clinicInstant(monday(), '09:30'), requestId: 'req-2' }),
+    ).rejects.toMatchObject({ kind: 'conflict' })
+    // Contigua: permitida.
+    await g.agenda.schedule({
+      ...base(),
+      patientId: 'qa-pt3',
+      startsAt: clinicInstant(monday(), '09:45'),
+      requestId: 'req-3',
+    })
+    const reminders = await g.agenda.reminders({ from: clinicInstant(addDays(monday(), -2), '00:00'), to: startsAt })
+    expect(reminders.filter((r) => r.appointmentId === id).map((r) => r.offsetMinutes)).toEqual([1440, 120])
+  })
+  it('descanso exige confirmación; sin duración, no habilitado o en el pasado se rechaza', async () => {
+    const g = createQaGateway()
+    const noon = clinicInstant(monday(), '12:00')
+    await expect(g.agenda.schedule({ ...base(), startsAt: noon, requestId: 'r1' })).rejects.toMatchObject({
+      kind: 'needs_confirmation',
+    })
+    const forced = await g.agenda.schedule({ ...base(), startsAt: noon, requestId: 'r2', force: true })
+    expect((await g.agenda.appointment(forced)).outsideSchedule).toBe(true)
+    await expect(
+      g.agenda.schedule({ ...base(), serviceId: 'qa-sv2', startsAt: clinicInstant(monday(), '15:00'), requestId: 'r3' }),
+    ).rejects.toThrow(/duración/)
+    await expect(
+      g.agenda.schedule({ ...base(), staffId: 'qa-s3', startsAt: clinicInstant(monday(), '15:00'), requestId: 'r4' }),
+    ).rejects.toThrow(/técnico/)
+    await expect(
+      g.agenda.schedule({ ...base(), startsAt: clinicInstant(addDays(clinicDateKey(), -2), '09:00'), requestId: 'r5' }),
+    ).rejects.toThrow(/pasado/)
+  })
+  it('controla versiones, transiciones, cancelación con motivo e historial', async () => {
+    const g = createQaGateway()
+    const id = await g.agenda.schedule({ ...base(), startsAt: clinicInstant(monday(), '10:00'), requestId: 'v1' })
+    const v2 = await g.agenda.setStatus(id, 1, 'confirmada', null)
+    expect(v2).toBe(2)
+    await expect(g.agenda.setStatus(id, 1, 'cancelada', 'x')).rejects.toMatchObject({ kind: 'conflict' })
+    await expect(g.agenda.setStatus(id, v2, 'finalizada', null)).rejects.toThrow(/no permitido/)
+    await expect(g.agenda.setStatus(id, v2, 'cancelada', ' ')).rejects.toThrow(/motivo/)
+    const v3 = await g.agenda.reschedule(id, v2, {
+      startsAt: clinicInstant(monday(), '14:00'),
+      staffId: 'qa-s1',
+      branchId: 'qa-b1',
+      durationMinutes: 30,
+      reason: 'Pedido del paciente',
+      force: false,
+    })
+    expect((await g.agenda.appointment(id)).status).toBe('programada')
+    await g.agenda.setStatus(id, v3, 'cancelada', 'Motivo ficticio')
+    const events = (await g.agenda.events(id)).map((e) => e.event)
+    expect(events).toEqual(['creada', 'confirmada', 'reprogramada', 'cancelada'])
+    const reminders = await g.agenda.reminders({ from: '2000-01-01T00:00:00Z', to: '2100-01-01T00:00:00Z' })
+    expect(reminders.some((r) => r.appointmentId === id)).toBe(false)
+    // El horario quedó libre.
+    await g.agenda.schedule({ ...base(), patientId: 'qa-pt3', startsAt: clinicInstant(monday(), '14:00'), requestId: 'v2' })
+  })
+  it('valida y busca pacientes', async () => {
+    const g = createQaGateway()
+    const id = await g.patients.save(null, {
+      fullName: '  Paciente   Nueva ',
+      phone: '8888-9999',
+      phoneAlt: null,
+      email: null,
+      nationalId: 'abc-123',
+      birthDate: null,
+      address: null,
+      notes: null,
+      whatsappConsent: true,
+      isActive: true,
+    })
+    const p = await g.patients.get(id)
+    expect(p).toMatchObject({ fullName: 'Paciente Nueva', nationalId: 'ABC-123', code: 'P-000007' })
+    await expect(
+      g.patients.save(null, { ...p, nationalId: 'ABC-123', fullName: 'Otra persona' }),
+    ).rejects.toMatchObject({ kind: 'duplicate' })
+    await expect(
+      g.patients.save(id, { ...p, birthDate: addDays(clinicDateKey(), 1) }),
+    ).rejects.toThrow(/futura/)
   })
 })

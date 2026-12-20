@@ -1,4 +1,23 @@
 import type {
+  Appointment,
+  AppointmentChannel,
+  AppointmentEvent,
+  AppointmentStatus,
+  AvailabilityIssue,
+  AvailabilityQuery,
+  EffectiveVersion,
+  Patient,
+  PatientInput,
+  Reminder,
+  ReminderSettings,
+  RescheduleInput,
+  ScheduleAppointmentInput,
+  ScheduleBlock,
+  ScheduleBlockInput,
+  ServiceCategory,
+  TimeOff,
+  TimeOffInput,
+  VersionedTarget,
   Branch,
   BranchInput,
   ClinicSettings,
@@ -42,6 +61,53 @@ export interface AuthGateway {
   signOut(): Promise<void>
   /** Verdadero si el usuario autenticado está autorizado (public.app_admins). */
   isAdmin(): Promise<boolean>
+  /** Envía el enlace de recuperación; `redirectTo` es la ruta /restablecer de la aplicación. */
+  requestPasswordReset(email: string, redirectTo: string): Promise<void>
+  /** Cambia la contraseña del usuario autenticado (o en sesión de recuperación). */
+  updatePassword(newPassword: string): Promise<void>
+  /** Cierra la sesión en los demás dispositivos y conserva la actual. */
+  signOutOthers(): Promise<void>
+  /** Notifica cuando se abre un enlace de recuperación de contraseña. */
+  onPasswordRecovery(listener: () => void): () => void
+}
+
+/** Rango de instantes ISO [from, to). */
+export interface InstantRange {
+  from: string
+  to: string
+}
+
+export interface PatientsGateway {
+  list(): Promise<Patient[]>
+  get(id: string): Promise<Patient>
+  /** Alta (id null) o edición; devuelve el id. */
+  save(id: string | null, input: PatientInput): Promise<string>
+  /** Historial de citas del paciente (más recientes primero). */
+  appointments(patientId: string): Promise<Appointment[]>
+}
+
+export interface AgendaGateway {
+  appointments(range: InstantRange): Promise<Appointment[]>
+  appointment(id: string): Promise<Appointment>
+  events(appointmentId: string): Promise<AppointmentEvent[]>
+  /** Avisos de disponibilidad calculados por PostgreSQL. */
+  check(query: AvailabilityQuery): Promise<AvailabilityIssue[]>
+  schedule(input: ScheduleAppointmentInput): Promise<string>
+  /** Devuelven la nueva versión de la cita. */
+  reschedule(id: string, version: number, input: RescheduleInput): Promise<number>
+  setStatus(id: string, version: number, status: AppointmentStatus, reason: string | null): Promise<number>
+  updateDetails(id: string, version: number, channel: AppointmentChannel, notes: string | null): Promise<number>
+  schedules(): Promise<ScheduleBlock[]>
+  saveSchedule(id: string | null, input: ScheduleBlockInput): Promise<string>
+  removeSchedule(id: string): Promise<void>
+  timeOff(range?: InstantRange): Promise<TimeOff[]>
+  saveTimeOff(id: string | null, input: TimeOffInput): Promise<string>
+  removeTimeOff(id: string): Promise<void>
+  /** Recordatorios pendientes con vencimiento anterior a `until`, y los atendidos en el rango. */
+  reminders(range: InstantRange): Promise<Reminder[]>
+  setReminderStatus(id: string, status: 'enviado' | 'descartado', channel: 'whatsapp' | 'llamada' | 'otro' | null): Promise<void>
+  reminderSettings(): Promise<ReminderSettings>
+  updateReminderSettings(input: ReminderSettings): Promise<ReminderSettings>
 }
 
 export interface DataGateway {
@@ -54,6 +120,8 @@ export interface DataGateway {
   readonly branches: CrudRepository<Branch, BranchInput>
   readonly warehouses: CrudRepository<Warehouse, WarehouseInput>
   readonly paymentMethods: CrudRepository<PaymentMethod, PaymentMethodInput>
+  readonly patients: PatientsGateway
+  readonly agenda: AgendaGateway
   readonly catalog: {
     staff(): Promise<StaffMember[]>
     services(): Promise<ServiceRow[]>
@@ -62,15 +130,27 @@ export interface DataGateway {
     importRuns(): Promise<ImportRun[]>
     /** Alta (id null) o edición; devuelve el id. */
     saveItem(id: string | null, input: ItemInput): Promise<string>
-    /** Registra el precio de venta vigente desde hoy (nueva versión; no borra el historial). */
-    setItemPrice(itemId: string, price: number): Promise<void>
+    /**
+     * Registra un precio de venta vigente desde `validFrom` (hoy por defecto; nunca en el pasado).
+     * Crea una versión nueva; las vigencias en curso o cerradas no se modifican.
+     */
+    setItemPrice(itemId: string, price: number, validFrom?: string): Promise<void>
     saveService(id: string | null, input: ServiceInput): Promise<string>
-    setServicePrice(serviceId: string, price: number): Promise<void>
+    setServicePrice(serviceId: string, price: number, validFrom?: string): Promise<void>
+    serviceCategories(): Promise<ServiceCategory[]>
+    /** Reemplaza los técnicos habilitados del servicio. */
+    setServiceStaff(serviceId: string, staffIds: string[]): Promise<void>
+    /** Historial de vigencias (más reciente primero). */
+    versions(target: VersionedTarget, id: string): Promise<EffectiveVersion[]>
+    /** Elimina una vigencia futura (las vigentes o cerradas están protegidas por la base de datos). */
+    removeVersion(target: VersionedTarget, id: string, validFrom: string): Promise<void>
     saveStaff(id: string | null, input: StaffInput): Promise<string>
     compensation(staffId: string): Promise<Compensation | null>
     setCompensation(staffId: string, input: CompensationInput): Promise<void>
     commissionRules(): Promise<CommissionRule[]>
     saveCommissionRule(id: string | null, input: CommissionRuleInput): Promise<void>
+    /** Cierra la regla el día anterior y crea su continuación con el nuevo porcentaje. */
+    newCommissionVersion(id: string, validFrom: string, rate: number, notes: string | null): Promise<string>
     reviewFlags(): Promise<ReviewFlag[]>
     resolveReviewFlag(id: string, resolution: 'confirmado' | 'descartado'): Promise<void>
   }

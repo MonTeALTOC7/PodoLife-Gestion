@@ -7,6 +7,10 @@ export type AppErrorKind =
   | 'in_use'
   | 'invalid'
   | 'not_found'
+  /** Conflicto de concurrencia: otra persona o dispositivo cambió o reservó lo mismo. */
+  | 'conflict'
+  /** La operación es posible pero exige confirmación explícita (p. ej. sobreturno). */
+  | 'needs_confirmation'
   | 'unknown'
 
 export class AppError extends Error {
@@ -25,8 +29,14 @@ interface PgLikeError {
   code?: string
   message?: string
   details?: string | null
+  hint?: string | null
   status?: number
   name?: string
+}
+
+/** Mensajes de PostgreSQL generados por el motor (no redactados para el usuario). */
+function isTechnical(message: string): boolean {
+  return !message || /violates|constraint|relation|column|syntax|conflicting key/i.test(message)
 }
 
 /** Traduce errores de PostgREST/PostgreSQL/Auth a AppError. */
@@ -40,6 +50,19 @@ export function toAppError(error: unknown): AppError {
   }
 
   switch (e.code) {
+    case '23P01':
+      return new AppError(
+        'conflict',
+        isTechnical(message) ? 'El horario se superpone con otro registro. Actualice y elija otro horario.' : message,
+        message,
+      )
+    case 'P0001':
+      // Reglas de negocio de PostgreSQL: su mensaje ya está redactado para el usuario.
+      if (e.hint === 'agenda_version') return new AppError('conflict', message, message)
+      if (e.hint === 'agenda_requiere_confirmacion') return new AppError('needs_confirmation', message, message)
+      return new AppError('invalid', message || 'La operación no cumple las reglas de la clínica.', message)
+    case 'P0002':
+      return new AppError('not_found', message || 'No se encontró el registro solicitado.', message)
     case '23505':
       return new AppError('duplicate', 'Ya existe un registro con ese código o nombre.', message)
     case '23503':
@@ -49,6 +72,8 @@ export function toAppError(error: unknown): AppError {
         message,
       )
     case '23514':
+      if (!isTechnical(message)) return new AppError('invalid', message, message)
+      return new AppError('invalid', 'Algún dato no cumple las reglas de validación.', message)
     case '23502':
     case '22P02':
     case '22001':
