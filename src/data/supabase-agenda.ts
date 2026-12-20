@@ -325,7 +325,9 @@ export function createSupabaseAgenda(client: SupabaseClient): AgendaGateway {
       const rows = await run<Row[]>(
         client
           .from('appointment_reminders')
-          .select(`id, appointment_id, offset_minutes, due_at, status, channel, handled_at, appointments(${APPOINTMENT_SELECT})`)
+          .select(
+            `id, appointment_id, offset_minutes, due_at, status, channel, handled_at, appointments(${APPOINTMENT_SELECT})`,
+          )
           .neq('status', 'anulado')
           .gte('due_at', range.from)
           .lt('due_at', range.to)

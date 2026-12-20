@@ -22,6 +22,8 @@ describe('mensajes de WhatsApp para envío manual', () => {
     expect(whatsappNumber(null, '505')).toBeNull()
   })
   it('genera el enlace wa.me con el texto codificado', () => {
-    expect(whatsappLink('8888-0001', '505', 'Hola & adiós')).toBe('https://wa.me/50588880001?text=Hola%20%26%20adi%C3%B3s')
+    expect(whatsappLink('8888-0001', '505', 'Hola & adiós')).toBe(
+      'https://wa.me/50588880001?text=Hola%20%26%20adi%C3%B3s',
+    )
   })
 })

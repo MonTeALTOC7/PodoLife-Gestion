@@ -105,7 +105,11 @@ export interface AgendaGateway {
   removeTimeOff(id: string): Promise<void>
   /** Recordatorios pendientes con vencimiento anterior a `until`, y los atendidos en el rango. */
   reminders(range: InstantRange): Promise<Reminder[]>
-  setReminderStatus(id: string, status: 'enviado' | 'descartado', channel: 'whatsapp' | 'llamada' | 'otro' | null): Promise<void>
+  setReminderStatus(
+    id: string,
+    status: 'enviado' | 'descartado',
+    channel: 'whatsapp' | 'llamada' | 'otro' | null,
+  ): Promise<void>
   reminderSettings(): Promise<ReminderSettings>
   updateReminderSettings(input: ReminderSettings): Promise<ReminderSettings>
 }

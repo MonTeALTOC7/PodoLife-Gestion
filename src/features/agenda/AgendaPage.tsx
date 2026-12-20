@@ -84,9 +84,7 @@ export function AgendaPage() {
       (!staffFilter || a.staffId === staffFilter) &&
       (showClosed || ACTIVE.has(a.status)),
   )
-  const selected = selectedId
-    ? ((appointments.data ?? []).find((a) => a.id === selectedId) ?? null)
-    : null
+  const selected = selectedId ? ((appointments.data ?? []).find((a) => a.id === selectedId) ?? null) : null
   const loading = appointments.isPending || staff.isPending || schedules.isPending
 
   const counts = {
@@ -104,7 +102,13 @@ export function AgendaPage() {
         actions={
           <Button
             icon={<CalendarPlus className="size-4" />}
-            onClick={() => setDraft({ branchId: branchFilter || null, staffId: staffFilter || null, dateKey: date >= today ? date : today })}
+            onClick={() =>
+              setDraft({
+                branchId: branchFilter || null,
+                staffId: staffFilter || null,
+                dateKey: date >= today ? date : today,
+              })
+            }
           >
             Nueva cita
           </Button>
@@ -364,7 +368,13 @@ function DayView({
   }
 
   return (
-    <div className="overflow-x-auto" data-testid="agenda-day" tabIndex={0} role="region" aria-label="Agenda del día por técnico">
+    <div
+      className="overflow-x-auto"
+      data-testid="agenda-day"
+      tabIndex={0}
+      role="region"
+      aria-label="Agenda del día por técnico"
+    >
       <div
         className="grid min-w-[36rem]"
         style={{ gridTemplateColumns: `3.5rem repeat(${technicians.length}, minmax(11rem, 1fr))` }}
@@ -395,9 +405,14 @@ function DayView({
         {technicians.map((t) => {
           const windows = windowsByTech.get(t.id) ?? []
           const mine = dayAppts.filter((a) => a.staffId === t.id)
-          const placed = layoutLanes(mine, (a) => minuteOf(a.startsAt), (a) => minuteOf(a.endsAt) || 1440)
+          const placed = layoutLanes(
+            mine,
+            (a) => minuteOf(a.startsAt),
+            (a) => minuteOf(a.endsAt) || 1440,
+          )
           const absences = timeOff.filter(
-            (x) => x.staffId === t.id && new Date(x.startsAt).getTime() < dayEnd && new Date(x.endsAt).getTime() > dayStart,
+            (x) =>
+              x.staffId === t.id && new Date(x.startsAt).getTime() < dayEnd && new Date(x.endsAt).getTime() > dayStart,
           )
           const pick = (e: MouseEvent<HTMLButtonElement>) => {
             const rect = e.currentTarget.getBoundingClientRect()
@@ -423,7 +438,10 @@ function DayView({
               {/* Jornada (fondo claro) y descanso */}
               {windows.map((w, i) => (
                 <div key={i} aria-hidden>
-                  <div className="absolute inset-x-0 bg-surface" style={{ top: top(w.start), height: top(w.end) - top(w.start) }} />
+                  <div
+                    className="absolute inset-x-0 bg-surface"
+                    style={{ top: top(w.start), height: top(w.end) - top(w.start) }}
+                  />
                   {w.breakStart !== null && w.breakEnd !== null && (
                     <div
                       className="absolute inset-x-0 bg-hatch"
@@ -505,7 +523,8 @@ function DayView({
   )
 }
 
-const fmt = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(Math.round(m % 60)).padStart(2, '0')}`
+const fmt = (m: number) =>
+  `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(Math.round(m % 60)).padStart(2, '0')}`
 
 // ───────────────────────────────────────────────────────────── Vista semanal
 function WeekView({
@@ -527,7 +546,13 @@ function WeekView({
   const px = 48
   const top = (m: number) => ((m - startHour * 60) / 60) * px
   return (
-    <div className="overflow-x-auto" data-testid="agenda-week" tabIndex={0} role="region" aria-label="Agenda de la semana">
+    <div
+      className="overflow-x-auto"
+      data-testid="agenda-week"
+      tabIndex={0}
+      role="region"
+      aria-label="Agenda de la semana"
+    >
       <div className="grid min-w-[48rem]" style={{ gridTemplateColumns: '3.5rem repeat(7, minmax(6rem, 1fr))' }}>
         <div className="border-b border-line" />
         {days.map((d) => (
@@ -535,11 +560,16 @@ function WeekView({
             key={d}
             type="button"
             onClick={() => onPickDay(d)}
-            className={cn('border-b border-l border-line px-2 py-2 text-center hover:bg-teal-50/60', d === today && 'bg-teal-50')}
+            className={cn(
+              'border-b border-l border-line px-2 py-2 text-center hover:bg-teal-50/60',
+              d === today && 'bg-teal-50',
+            )}
             aria-label={`Ver ${formatDateKey(d, { weekday: 'long', day: 'numeric', month: 'long' })}`}
           >
             <span className="block text-xs text-ink-500 uppercase">{formatDateKey(d, { weekday: 'short' })}</span>
-            <span className={cn('block font-display text-lg font-semibold', d === today ? 'text-teal-700' : 'text-ink-900')}>
+            <span
+              className={cn('block font-display text-lg font-semibold', d === today ? 'text-teal-700' : 'text-ink-900')}
+            >
               {formatDateKey(d, { day: 'numeric' })}
             </span>
             <span className="block text-xs text-ink-500">
@@ -555,7 +585,11 @@ function WeekView({
           ))}
         </div>
         {days.map((d) => {
-          const placed = layoutLanes(byDay.get(d) ?? [], (a) => minuteOf(a.startsAt), (a) => minuteOf(a.endsAt) || 1440)
+          const placed = layoutLanes(
+            byDay.get(d) ?? [],
+            (a) => minuteOf(a.startsAt),
+            (a) => minuteOf(a.endsAt) || 1440,
+          )
           return (
             <div
               key={d}
@@ -656,7 +690,10 @@ function MonthView({
               {items.slice(0, 3).map((a) => (
                 <span
                   key={a.id}
-                  className={cn('hidden truncate rounded border-l-4 px-1 text-[11px] text-ink-900 md:block', STATUS_BLOCK[a.status])}
+                  className={cn(
+                    'hidden truncate rounded border-l-4 px-1 text-[11px] text-ink-900 md:block',
+                    STATUS_BLOCK[a.status],
+                  )}
                 >
                   {clinicTime(a.startsAt)} {a.patientName}
                 </span>

@@ -130,9 +130,7 @@ export function syncReminders(agenda: QaAgendaState, appt: QaAppointment, now = 
       })
     }
   }
-  pending
-    .filter((r) => !settings.offsetsMinutes.includes(r.offsetMinutes))
-    .forEach((r) => (r.status = 'anulado'))
+  pending.filter((r) => !settings.offsetsMinutes.includes(r.offsetMinutes)).forEach((r) => (r.status = 'anulado'))
 }
 
 function randomId() {
@@ -231,10 +229,7 @@ export function createQaPatientsAndAgenda(
   }
 
   /** Réplica de `_assert_appointment_available`. */
-  function assertAvailable(
-    q: Parameters<typeof appointmentIssues>[1],
-    force: boolean,
-  ): boolean {
+  function assertAvailable(q: Parameters<typeof appointmentIssues>[1], force: boolean): boolean {
     const issues = appointmentIssues(context(), q)
     const blocking = issues.filter((i) => i.blocking)
     if (blocking.length) {
@@ -412,7 +407,12 @@ export function createQaPatientsAndAgenda(
         },
         input.force,
       )
-      const before = { starts_at: appt.startsAt, ends_at: appt.endsAt, staff_id: appt.staffId, branch_id: appt.branchId }
+      const before = {
+        starts_at: appt.startsAt,
+        ends_at: appt.endsAt,
+        staff_id: appt.staffId,
+        branch_id: appt.branchId,
+      }
       const fromStatus = appt.status
       Object.assign(appt, {
         startsAt: new Date(input.startsAt).toISOString(),
@@ -524,7 +524,8 @@ export function createQaPatientsAndAgenda(
     },
     async saveTimeOff(id, input) {
       await io.guard()
-      if (input.endsAt <= input.startsAt) throw new AppError('invalid', 'Algún dato no cumple las reglas de validación.')
+      if (input.endsAt <= input.startsAt)
+        throw new AppError('invalid', 'Algún dato no cumple las reglas de validación.')
       const a = ag()
       if (id) {
         const row = a.timeOff.find((t) => t.id === id)

@@ -67,7 +67,12 @@ export function AppointmentDetail({
       }
     >
       {appointment && (
-        <DetailBody key={`${appointment.id}-${appointment.version}`} a={appointment} onReschedule={onReschedule} onClose={onClose} />
+        <DetailBody
+          key={`${appointment.id}-${appointment.version}`}
+          a={appointment}
+          onReschedule={onReschedule}
+          onClose={onClose}
+        />
       )}
     </Dialog>
   )
@@ -110,7 +115,10 @@ function DetailBody({
       await refresh()
     } catch (error) {
       const err = toAppError(error)
-      toast.error(err.kind === 'conflict' ? 'La cita cambió en otro dispositivo' : 'No se aplicó el cambio', err.message)
+      toast.error(
+        err.kind === 'conflict' ? 'La cita cambió en otro dispositivo' : 'No se aplicó el cambio',
+        err.message,
+      )
       if (err.kind === 'conflict') await refresh()
     } finally {
       setBusy(null)
@@ -120,42 +128,47 @@ function DetailBody({
   const setStatus = (to: AppointmentStatus, why: string | null, success: string) =>
     run(to, () => g.agenda.setStatus(a.id, a.version, to, why), success)
 
-  const actions: { to: AppointmentStatus; label: string; icon: React.ReactNode; onClick: () => void; primary?: boolean }[] =
-    [
-      {
-        to: 'confirmada',
-        label: 'Confirmar',
-        icon: <CheckCheck className="size-4" />,
-        onClick: () => setStatus('confirmada', null, 'Cita confirmada'),
-        primary: a.status === 'programada',
-      },
-      {
-        to: 'en_atencion',
-        label: 'Iniciar atención',
-        icon: <Play className="size-4" />,
-        onClick: () => setStatus('en_atencion', null, 'Atención iniciada'),
-        primary: a.status === 'confirmada',
-      },
-      {
-        to: 'finalizada',
-        label: 'Finalizar',
-        icon: <CircleCheck className="size-4" />,
-        onClick: () => setStatus('finalizada', null, 'Atención finalizada'),
-        primary: true,
-      },
-      {
-        to: 'no_asistio',
-        label: 'No asistió',
-        icon: <UserX className="size-4" />,
-        onClick: () => setPending('no_asistio'),
-      },
-      {
-        to: 'cancelada',
-        label: 'Cancelar cita',
-        icon: <CircleSlash className="size-4" />,
-        onClick: () => setPending('cancelada'),
-      },
-    ]
+  const actions: {
+    to: AppointmentStatus
+    label: string
+    icon: React.ReactNode
+    onClick: () => void
+    primary?: boolean
+  }[] = [
+    {
+      to: 'confirmada',
+      label: 'Confirmar',
+      icon: <CheckCheck className="size-4" />,
+      onClick: () => setStatus('confirmada', null, 'Cita confirmada'),
+      primary: a.status === 'programada',
+    },
+    {
+      to: 'en_atencion',
+      label: 'Iniciar atención',
+      icon: <Play className="size-4" />,
+      onClick: () => setStatus('en_atencion', null, 'Atención iniciada'),
+      primary: a.status === 'confirmada',
+    },
+    {
+      to: 'finalizada',
+      label: 'Finalizar',
+      icon: <CircleCheck className="size-4" />,
+      onClick: () => setStatus('finalizada', null, 'Atención finalizada'),
+      primary: true,
+    },
+    {
+      to: 'no_asistio',
+      label: 'No asistió',
+      icon: <UserX className="size-4" />,
+      onClick: () => setPending('no_asistio'),
+    },
+    {
+      to: 'cancelada',
+      label: 'Cancelar cita',
+      icon: <CircleSlash className="size-4" />,
+      onClick: () => setPending('cancelada'),
+    },
+  ]
   const available = actions.filter((x) => blocker(x.to) === null)
   const waitingHint = (['en_atencion', 'no_asistio'] as const)
     .map((to) => ({ to, why: blocker(to) }))
@@ -207,7 +220,9 @@ function DetailBody({
               <Button
                 key={x.to}
                 size="sm"
-                variant={x.primary ? 'accent' : x.to === 'cancelada' || x.to === 'no_asistio' ? 'secondary' : 'secondary'}
+                variant={
+                  x.primary ? 'accent' : x.to === 'cancelada' || x.to === 'no_asistio' ? 'secondary' : 'secondary'
+                }
                 icon={x.icon}
                 loading={busy === x.to}
                 disabled={busy !== null}
@@ -298,7 +313,11 @@ function DetailBody({
               size="sm"
               loading={busy === 'editar'}
               onClick={() =>
-                run('editar', () => g.agenda.updateDetails(a.id, a.version, channel, notes.trim() || null), 'Cita actualizada')
+                run(
+                  'editar',
+                  () => g.agenda.updateDetails(a.id, a.version, channel, notes.trim() || null),
+                  'Cita actualizada',
+                )
               }
             >
               Guardar
@@ -353,7 +372,11 @@ export function WhatsAppPrep({ a, compact = false }: { a: Appointment; compact?:
     }
   }
   return (
-    <div className={compact ? 'flex flex-wrap gap-2' : 'flex flex-col gap-2 rounded-xl border border-teal-100 bg-teal-50/40 p-4'}>
+    <div
+      className={
+        compact ? 'flex flex-wrap gap-2' : 'flex flex-col gap-2 rounded-xl border border-teal-100 bg-teal-50/40 p-4'
+      }
+    >
       {!compact && (
         <>
           <p className="flex items-center gap-1.5 text-sm font-semibold text-ink-800">

@@ -33,7 +33,11 @@ describe('calendario de agenda', () => {
 describe('carriles de citas superpuestas', () => {
   const ev = (s: number, e: number) => ({ s, e })
   it('asigna carriles solo dentro de cada grupo superpuesto', () => {
-    const placed = layoutLanes([ev(0, 60), ev(30, 90), ev(60, 120), ev(200, 230)], (x) => x.s, (x) => x.e)
+    const placed = layoutLanes(
+      [ev(0, 60), ev(30, 90), ev(60, 120), ev(200, 230)],
+      (x) => x.s,
+      (x) => x.e,
+    )
     const by = (s: number) => placed.find((p) => p.item.s === s)!
     expect(by(0)).toMatchObject({ lane: 0, lanes: 2 })
     expect(by(30)).toMatchObject({ lane: 1, lanes: 2 })

@@ -19,9 +19,7 @@ export const TEMPLATE_PLACEHOLDERS = [
 export type TemplateVars = Record<(typeof TEMPLATE_PLACEHOLDERS)[number], string>
 
 export function fillTemplate(template: string, vars: TemplateVars): string {
-  return template.replace(/\{(\w+)\}/g, (match, key: string) =>
-    key in vars ? vars[key as keyof TemplateVars] : match,
-  )
+  return template.replace(/\{(\w+)\}/g, (match, key: string) => (key in vars ? vars[key as keyof TemplateVars] : match))
 }
 
 export function appointmentVars(

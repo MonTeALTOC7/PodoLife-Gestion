@@ -25,13 +25,10 @@ export function PatientEditor({
   onSaved?: (id: string) => void
 }) {
   const formId = useId()
-  const save = useCatalogAction(
-    (g, v: { id: string | null; input: PatientInput }) => g.patients.save(v.id, v.input),
-    {
-      success: patient ? 'Paciente actualizado' : 'Paciente registrado',
-      invalidate: [queryKeys.patients, queryKeys.agenda],
-    },
-  )
+  const save = useCatalogAction((g, v: { id: string | null; input: PatientInput }) => g.patients.save(v.id, v.input), {
+    success: patient ? 'Paciente actualizado' : 'Paciente registrado',
+    invalidate: [queryKeys.patients, queryKeys.agenda],
+  })
   return (
     <Dialog
       open={open}

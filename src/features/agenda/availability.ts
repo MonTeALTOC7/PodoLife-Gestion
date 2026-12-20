@@ -54,7 +54,8 @@ export function appointmentIssues(ctx: AvailabilityContext, q: AvailabilityQuery
     out.push(issue('no_tecnico', 'La persona seleccionada no está marcada como técnico.', true))
 
   const service = ctx.services.find((x) => x.id === q.serviceId)
-  if (!service || !service.isActive) out.push(issue('servicio_inactivo', 'El servicio no existe o está inactivo.', true))
+  if (!service || !service.isActive)
+    out.push(issue('servicio_inactivo', 'El servicio no existe o está inactivo.', true))
   else if (!service.staffIds.includes(q.staffId))
     out.push(
       issue(
@@ -69,7 +70,8 @@ export function appointmentIssues(ctx: AvailabilityContext, q: AvailabilityQuery
 
   if (q.patientId) {
     const patient = ctx.patients.find((x) => x.id === q.patientId)
-    if (!patient || !patient.isActive) out.push(issue('paciente_inactivo', 'El paciente no existe o está inactivo.', true))
+    if (!patient || !patient.isActive)
+      out.push(issue('paciente_inactivo', 'El paciente no existe o está inactivo.', true))
   }
 
   if (ctx.timeOff.some((t) => t.staffId === q.staffId && overlaps(ms(t.startsAt), ms(t.endsAt), start, end))) {

@@ -60,9 +60,7 @@ describe('disponibilidad (réplica de appointment_issues)', () => {
     expect(codes(ctx(), query('10:00', '09:00'))).toEqual(['intervalo'])
   })
   it('bloquea técnico no habilitado, no técnico, servicio o sucursal inactivos', () => {
-    expect(codes(ctx(), query('09:00', '09:30', { staffId: 'r1' }))).toEqual(
-      expect.arrayContaining(['no_tecnico']),
-    )
+    expect(codes(ctx(), query('09:00', '09:30', { staffId: 'r1' }))).toEqual(expect.arrayContaining(['no_tecnico']))
     const c = ctx({ services: [{ id: 's1', isActive: true, staffIds: [] }] })
     expect(codes(c, query('09:00', '09:30'))).toContain('no_habilitado')
     const inactive = ctx({ branches: [{ id: 'b1', isActive: false }] })
@@ -99,7 +97,14 @@ describe('disponibilidad (réplica de appointment_issues)', () => {
   it('paciente con otra cita es aviso, no bloqueo', () => {
     const c = ctx({
       appointments: [
-        { id: 'a1', staffId: 'otro', patientId: 'p1', startsAt: at('09:00'), endsAt: at('10:00'), status: 'programada' },
+        {
+          id: 'a1',
+          staffId: 'otro',
+          patientId: 'p1',
+          startsAt: at('09:00'),
+          endsAt: at('10:00'),
+          status: 'programada',
+        },
       ],
     })
     expect(appointmentIssues(c, query('09:30', '10:00'))).toEqual([

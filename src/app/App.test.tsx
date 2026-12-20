@@ -40,10 +40,12 @@ describe('App', () => {
     await login()
     expect(await screen.findByRole('heading', { name: 'Indicadores' })).toBeInTheDocument()
     await waitFor(() => expect(screen.getByTestId('setup-progress')).toHaveTextContent('9/10'))
-    // Ningún indicador muestra cifras inventadas.
-    for (const id of ['citas', 'ventas', 'gastos', 'stock', 'comisiones']) {
+    // Los módulos de fases futuras no muestran cifras inventadas.
+    for (const id of ['ventas', 'gastos', 'stock', 'comisiones']) {
       expect(within(screen.getByTestId(`indicador-${id}`)).getByText('Sin datos')).toBeInTheDocument()
     }
+    // La agenda (fase 2) se calcula con las citas registradas (demo: 3 citas activas hoy).
+    await waitFor(() => expect(screen.getByTestId('indicador-citas')).toHaveTextContent(/Citas agendadas.*3/))
   })
 
   it('bloquea cuentas autenticadas sin autorización', async () => {

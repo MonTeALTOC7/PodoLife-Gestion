@@ -420,11 +420,7 @@ export function createSupabaseGateway(config: SupabaseClientConfig): DataGateway
       },
       async removeVersion(target, id, validFrom) {
         const t = VERSIONED[target]
-        const result = await client
-          .from(t.table)
-          .delete({ count: 'exact' })
-          .eq(t.key, id)
-          .eq('valid_from', validFrom)
+        const result = await client.from(t.table).delete({ count: 'exact' }).eq(t.key, id).eq('valid_from', validFrom)
         if (result.error) throw toAppError(result.error)
         if (result.count === 0) throw new AppError('not_found', 'No se encontró la vigencia a eliminar.')
       },

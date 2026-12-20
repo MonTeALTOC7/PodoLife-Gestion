@@ -90,7 +90,11 @@ function RemindersForm({ initial }: { initial: ReminderSettings }) {
               className="flex items-center gap-1 rounded-full bg-teal-50 py-0.5 pr-1 pl-3 text-sm text-teal-800 ring-1 ring-teal-200"
             >
               {offsetLabel(m)}
-              <IconButton label={`Quitar ${offsetLabel(m)}`} size="sm" onClick={() => setOffsets(offsets.filter((x) => x !== m))}>
+              <IconButton
+                label={`Quitar ${offsetLabel(m)}`}
+                size="sm"
+                onClick={() => setOffsets(offsets.filter((x) => x !== m))}
+              >
                 <X className="size-3.5" />
               </IconButton>
             </li>
@@ -104,7 +108,12 @@ function RemindersForm({ initial }: { initial: ReminderSettings }) {
             onChange={(e) => setAmount(e.target.value.replace(/\D/g, ''))}
             containerClassName="w-24"
           />
-          <SelectField label="Unidad" value={unit} onChange={(e) => setUnit(Number(e.target.value))} containerClassName="w-32">
+          <SelectField
+            label="Unidad"
+            value={unit}
+            onChange={(e) => setUnit(Number(e.target.value))}
+            containerClassName="w-32"
+          >
             {UNITS.map((u) => (
               <option key={u.value} value={u.value}>
                 {u.label}

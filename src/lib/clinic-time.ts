@@ -10,7 +10,8 @@ const pad = (n: number) => String(n).padStart(2, '0')
 /** "HH:MM" o "HH:MM:SS" → minutos desde la medianoche. */
 export function timeToMinutes(time: string): number {
   const [h, m, s] = time.split(':').map(Number)
-  if (h === undefined || m === undefined || Number.isNaN(h) || Number.isNaN(m)) throw new Error(`Hora inválida: ${time}`)
+  if (h === undefined || m === undefined || Number.isNaN(h) || Number.isNaN(m))
+    throw new Error(`Hora inválida: ${time}`)
   const total = h * 60 + m + (s ? s / 60 : 0)
   // 23:59:59 representa el fin del día.
   return total >= 1439.9 ? 1440 : total

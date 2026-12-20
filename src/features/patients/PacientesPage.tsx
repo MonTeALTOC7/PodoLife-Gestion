@@ -37,11 +37,7 @@ const columns: Column<Patient>[] = [
     key: 'phone',
     header: 'Teléfono',
     cell: (p) =>
-      p.phone ? (
-        <span className="tabular-nums">{p.phone}</span>
-      ) : (
-        <span className="text-ink-500">Sin teléfono</span>
-      ),
+      p.phone ? <span className="tabular-nums">{p.phone}</span> : <span className="text-ink-500">Sin teléfono</span>,
   },
   {
     key: 'whatsapp',

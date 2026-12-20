@@ -1,4 +1,4 @@
-import { Pencil, Percent, Plus } from 'lucide-react'
+import { CalendarPlus, Pencil, Percent, Plus } from 'lucide-react'
 import { useId, useState, type FormEvent } from 'react'
 import { Alert } from '@/components/ui/Alert'
 import { Badge } from '@/components/ui/Badge'
@@ -9,8 +9,8 @@ import { Dialog } from '@/components/ui/Dialog'
 import { EmptyState } from '@/components/ui/EmptyState'
 import { InputField, SelectField, Switch, TextareaField } from '@/components/ui/Field'
 import { QueryState } from '@/components/ui/QueryState'
-import { queryKeys, useCatalogAction, useCommissionRules, useServices } from '@/data/queries'
-import { clinicDateKey, formatDateKey } from '@/lib/format'
+import { queryKeys, useCatalogAction, useCommissionRules, useServices, useStaff } from '@/data/queries'
+import { addDays, clinicDateKey, formatDateKey } from '@/lib/format'
 import type { CommissionRule, CommissionRuleInput, CommissionTarget } from '@/types/domain'
 import { ActiveBadge } from '../catalogs/StatusBadge'
 import { FlagHint } from '../catalogs/review'
@@ -22,6 +22,21 @@ const TARGET_LABEL: Record<CommissionTarget, string> = {
   servicio: 'Servicios',
   producto: 'Venta de productos',
   equipo: 'Equipo',
+}
+
+const DATE = { day: '2-digit', month: 'short', year: 'numeric' } as const
+
+/** Vigente, programada o cerrada respecto de hoy (zona de la clínica). */
+function vigencia(r: CommissionRule, today: string): 'programada' | 'cerrada' | 'vigente' {
+  if (r.validFrom > today) return 'programada'
+  if (r.validTo && r.validTo < today) return 'cerrada'
+  return 'vigente'
+}
+
+function VigenciaHint({ rule }: { rule: CommissionRule }) {
+  const state = vigencia(rule, clinicDateKey())
+  if (state === 'vigente') return null
+  return <span className="text-xs text-ink-500">{state === 'programada' ? 'Programada' : 'Histórica'}</span>
 }
 
 const columns: Column<CommissionRule>[] = [
@@ -43,7 +58,12 @@ const columns: Column<CommissionRule>[] = [
   {
     key: 'target',
     header: 'Aplica a',
-    cell: (r) => (r.serviceName ? `Servicio: ${r.serviceName}` : TARGET_LABEL[r.appliesTo]),
+    cell: (r) => (
+      <span className="flex flex-col">
+        <span>{r.serviceName ? `Servicio: ${r.serviceName}` : TARGET_LABEL[r.appliesTo]}</span>
+        <span className="text-xs text-ink-500">{r.staffName ? `Solo ${r.staffName}` : 'Todo el personal'}</span>
+      </span>
+    ),
   },
   {
     key: 'rate',
@@ -53,8 +73,17 @@ const columns: Column<CommissionRule>[] = [
   },
   {
     key: 'from',
-    header: 'Vigente desde',
-    cell: (r) => formatDateKey(r.validFrom, { day: '2-digit', month: 'short', year: 'numeric' }),
+    header: 'Vigencia',
+    cell: (r) => (
+      <span className="flex flex-col">
+        <span>
+          {r.validTo ? '' : 'Desde '}
+          {formatDateKey(r.validFrom, DATE)}
+          {r.validTo && ` – ${formatDateKey(r.validTo, DATE)}`}
+        </span>
+        <VigenciaHint rule={r} />
+      </span>
+    ),
   },
   { key: 'status', header: 'Estado', cell: (r) => <ActiveBadge active={r.isActive} /> },
 ]
@@ -64,6 +93,7 @@ export function CommissionSection() {
   const flags = useOpenFlags()
   const formId = useId()
   const [editing, setEditing] = useState<CommissionRule | 'new' | null>(null)
+  const [versioning, setVersioning] = useState<CommissionRule | null>(null)
   const save = useCatalogAction(
     (g, v: { id: string | null; input: CommissionRuleInput }) => g.catalog.saveCommissionRule(v.id, v.input),
     { success: 'Regla de comisión guardada', invalidate: [queryKeys.commissionRules, queryKeys.reviewFlags] },
@@ -108,9 +138,16 @@ export function CommissionSection() {
                 getRowKey={(r) => r.id}
                 caption="Reglas de comisión"
                 actions={(r) => (
-                  <IconButton label={`Editar ${r.name}`} size="sm" onClick={() => setEditing(r)}>
-                    <Pencil className="size-4" />
-                  </IconButton>
+                  <>
+                    {r.validFrom <= clinicDateKey() && !(r.validTo && r.validTo < clinicDateKey()) && (
+                      <IconButton label={`Nueva vigencia de ${r.name}`} size="sm" onClick={() => setVersioning(r)}>
+                        <CalendarPlus className="size-4" />
+                      </IconButton>
+                    )}
+                    <IconButton label={`Editar ${r.name}`} size="sm" onClick={() => setEditing(r)}>
+                      <Pencil className="size-4" />
+                    </IconButton>
+                  </>
                 )}
               />
             )
@@ -119,7 +156,8 @@ export function CommissionSection() {
       </Card>
       <Alert tone="info">
         Los porcentajes no están fijados en el código: provienen de la fuente verificada o de lo que se registre aquí.
-        Las normas laborales y fiscales se validan antes de automatizar la planilla.
+        Una regla que ya estuvo vigente conserva su porcentaje: para cambiarlo registre una nueva vigencia, que cierra
+        la anterior el día previo. Las normas laborales y fiscales se validan antes de automatizar la planilla.
       </Alert>
 
       <Dialog
@@ -146,7 +184,109 @@ export function CommissionSection() {
           />
         )}
       </Dialog>
+      <NewVersionDialog rule={versioning} onClose={() => setVersioning(null)} />
     </div>
+  )
+}
+
+function NewVersionDialog({ rule, onClose }: { rule: CommissionRule | null; onClose: () => void }) {
+  const formId = useId()
+  const create = useCatalogAction(
+    (g, v: { id: string; validFrom: string; rate: number; notes: string | null }) =>
+      g.catalog.newCommissionVersion(v.id, v.validFrom, v.rate, v.notes),
+    { success: 'Nueva vigencia registrada', invalidate: [queryKeys.commissionRules] },
+  )
+  return (
+    <Dialog
+      open={rule !== null}
+      onClose={onClose}
+      title={rule ? `Nueva vigencia: ${rule.name}` : 'Nueva vigencia'}
+      description="La regla actual se cierra el día anterior al inicio de la nueva; el historial se conserva."
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose}>
+            Cancelar
+          </Button>
+          <Button type="submit" form={formId} loading={create.isPending}>
+            Registrar vigencia
+          </Button>
+        </>
+      }
+    >
+      {rule && (
+        <NewVersionForm
+          key={rule.id}
+          rule={rule}
+          formId={formId}
+          onValid={(v) => create.mutate({ id: rule.id, ...v }, { onSuccess: onClose })}
+        />
+      )}
+    </Dialog>
+  )
+}
+
+function NewVersionForm({
+  rule,
+  formId,
+  onValid,
+}: {
+  rule: CommissionRule
+  formId: string
+  onValid: (v: { validFrom: string; rate: number; notes: string | null }) => void
+}) {
+  const today = clinicDateKey()
+  const min = rule.validFrom >= today ? addDays(rule.validFrom, 1) : today
+  const [v, setV] = useState({ ratePercent: percentFromRate(rule.rate), validFrom: min, notes: '' })
+  const [errors, setErrors] = useState<Record<string, string>>({})
+
+  function submit(e: FormEvent) {
+    e.preventDefault()
+    const next: Record<string, string> = {}
+    const pct = v.ratePercent.trim().replace(',', '.').replace(/\s*%$/, '')
+    if (!/^\d{1,3}(\.\d{1,4})?$/.test(pct) || Number(pct) > 100) next.ratePercent = 'Porcentaje entre 0 y 100.'
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(v.validFrom) || v.validFrom < min)
+      next.validFrom = `Debe comenzar el ${formatDateKey(min, DATE)} o después.`
+    setErrors(next)
+    if (Object.keys(next).length) return
+    onValid({
+      validFrom: v.validFrom,
+      rate: Math.round(Number(pct) * 10_000) / 1_000_000,
+      notes: v.notes.trim() || null,
+    })
+  }
+
+  return (
+    <form id={formId} onSubmit={submit} noValidate className="grid gap-4 sm:grid-cols-2">
+      <p className="text-sm text-ink-700 sm:col-span-2">
+        Porcentaje actual: <strong>{percentFromRate(rule.rate)} %</strong> desde {formatDateKey(rule.validFrom, DATE)}
+        {rule.staffName ? ` · ${rule.staffName}` : ''}.
+      </p>
+      <InputField
+        label="Nuevo porcentaje (%)"
+        required
+        autoFocus
+        inputMode="decimal"
+        value={v.ratePercent}
+        onChange={(e) => setV({ ...v, ratePercent: e.target.value })}
+        error={errors.ratePercent}
+      />
+      <InputField
+        label="Vigente desde"
+        type="date"
+        required
+        min={min}
+        value={v.validFrom}
+        onChange={(e) => setV({ ...v, validFrom: e.target.value })}
+        error={errors.validFrom}
+      />
+      <TextareaField
+        label="Motivo o notas"
+        value={v.notes}
+        maxLength={500}
+        onChange={(e) => setV({ ...v, notes: e.target.value })}
+        containerClassName="sm:col-span-2"
+      />
+    </form>
   )
 }
 
@@ -160,12 +300,18 @@ function CommissionForm({
   onValid: (input: CommissionRuleInput) => void
 }) {
   const services = useServices()
+  const staff = useStaff()
+  const today = clinicDateKey()
+  // Una regla que ya entró en vigencia es historial: solo se editan nombre, notas, estado y cierre.
+  const locked = row !== null && row.validFrom < today
   const [v, setV] = useState({
     name: row?.name ?? '',
     appliesTo: (row?.appliesTo ?? 'servicio') as CommissionTarget,
     ratePercent: row ? percentFromRate(row.rate) : '',
     serviceId: row?.serviceId ?? '',
+    staffId: row?.staffId ?? '',
     validFrom: row?.validFrom ?? clinicDateKey(),
+    validTo: row?.validTo ?? '',
     notes: row?.notes ?? '',
     isActive: row?.isActive ?? true,
   })
@@ -175,6 +321,8 @@ function CommissionForm({
     e.preventDefault()
     const parsed = commissionSchema.safeParse(v)
     if (!parsed.success) return setErrors(fieldErrors(parsed.error))
+    if (!locked && parsed.data.validFrom < today)
+      return setErrors({ validFrom: 'La vigencia debe comenzar hoy o en una fecha futura.' })
     setErrors({})
     onValid(parsed.data)
   }
@@ -190,9 +338,16 @@ function CommissionForm({
         error={errors.name}
         containerClassName="sm:col-span-2"
       />
+      {locked && (
+        <p className="rounded-lg bg-ink-50 px-3 py-2 text-xs text-ink-600 sm:col-span-2">
+          Esta regla ya estuvo vigente: porcentaje, destino, empleado e inicio forman parte del historial. Use «Nueva
+          vigencia» para cambiar el porcentaje.
+        </p>
+      )}
       <SelectField
         label="Aplica a"
         required
+        disabled={locked}
         value={v.appliesTo}
         onChange={(e) => setV({ ...v, appliesTo: e.target.value as CommissionTarget })}
       >
@@ -206,14 +361,33 @@ function CommissionForm({
         label="Porcentaje (%)"
         required
         inputMode="decimal"
+        disabled={locked}
         value={v.ratePercent}
         onChange={(e) => setV({ ...v, ratePercent: e.target.value })}
         error={errors.ratePercent}
         hint="Ej.: 20 para 20 %."
       />
+      <SelectField
+        label="Empleado"
+        disabled={locked}
+        value={v.staffId}
+        onChange={(e) => setV({ ...v, staffId: e.target.value })}
+        hint="Vacío = regla general para todo el personal."
+        containerClassName="sm:col-span-2"
+      >
+        <option value="">Todo el personal</option>
+        {(staff.data ?? [])
+          .filter((m) => m.isActive || m.id === v.staffId)
+          .map((m) => (
+            <option key={m.id} value={m.id}>
+              {m.fullName}
+            </option>
+          ))}
+      </SelectField>
       {v.appliesTo === 'servicio' && (
         <SelectField
           label="Servicio"
+          disabled={locked}
           value={v.serviceId}
           onChange={(e) => setV({ ...v, serviceId: e.target.value })}
           hint="Vacío = todos los servicios."
@@ -231,11 +405,22 @@ function CommissionForm({
         label="Vigente desde"
         type="date"
         required
+        disabled={locked}
+        min={locked ? undefined : today}
         value={v.validFrom}
         onChange={(e) => setV({ ...v, validFrom: e.target.value })}
         error={errors.validFrom}
       />
-      <div className="flex items-end">
+      <InputField
+        label="Vigente hasta"
+        type="date"
+        min={v.validFrom}
+        value={v.validTo}
+        onChange={(e) => setV({ ...v, validTo: e.target.value })}
+        error={errors.validTo}
+        hint="Vacío = sin fecha de cierre."
+      />
+      <div className="flex items-end sm:col-span-2">
         <Switch label="Activa" checked={v.isActive} onChange={(isActive) => setV({ ...v, isActive })} />
       </div>
       <TextareaField

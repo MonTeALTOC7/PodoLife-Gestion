@@ -243,7 +243,12 @@ export type AppointmentStatus = 'programada' | 'confirmada' | 'en_atencion' | 'f
 export type AppointmentChannel = 'presencial' | 'telefono' | 'whatsapp' | 'otro'
 
 /** Estados que ocupan el horario del técnico. */
-export const OCCUPYING_STATUSES: readonly AppointmentStatus[] = ['programada', 'confirmada', 'en_atencion', 'finalizada']
+export const OCCUPYING_STATUSES: readonly AppointmentStatus[] = [
+  'programada',
+  'confirmada',
+  'en_atencion',
+  'finalizada',
+]
 
 export interface Appointment {
   id: string

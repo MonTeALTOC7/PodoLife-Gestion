@@ -74,9 +74,18 @@ export const commissionSchema = z
       .transform((v) => v.replace(',', '.').replace(/\s*%$/, ''))
       .refine((v) => /^\d{1,3}(\.\d{1,4})?$/.test(v) && Number(v) <= 100, 'Porcentaje entre 0 y 100.'),
     serviceId: z.string().transform((v) => (v === '' ? null : v)),
+    staffId: z.string().transform((v) => (v === '' ? null : v)),
     validFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Fecha no válida.'),
+    validTo: z
+      .string()
+      .refine((v) => v === '' || /^\d{4}-\d{2}-\d{2}$/.test(v), 'Fecha no válida.')
+      .transform((v) => (v === '' ? null : v)),
     notes: optionalText(500),
     isActive: z.boolean(),
+  })
+  .refine((v) => v.validTo === null || v.validTo >= v.validFrom, {
+    path: ['validTo'],
+    message: 'El cierre no puede ser anterior al inicio.',
   })
   .transform(({ ratePercent, ...rest }) => ({
     ...rest,

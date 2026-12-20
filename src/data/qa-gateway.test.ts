@@ -120,7 +120,12 @@ describe('agenda QA (réplica de las reglas de PostgreSQL)', () => {
     expect(appt).toMatchObject({ status: 'programada', version: 1, staffName: 'Técnico Demo A' })
     expect(new Date(appt.endsAt).getTime() - new Date(appt.startsAt).getTime()).toBe(45 * 60_000)
     await expect(
-      g.agenda.schedule({ ...base(), patientId: 'qa-pt3', startsAt: clinicInstant(monday(), '09:30'), requestId: 'req-2' }),
+      g.agenda.schedule({
+        ...base(),
+        patientId: 'qa-pt3',
+        startsAt: clinicInstant(monday(), '09:30'),
+        requestId: 'req-2',
+      }),
     ).rejects.toMatchObject({ kind: 'conflict' })
     // Contigua: permitida.
     await g.agenda.schedule({
@@ -141,7 +146,12 @@ describe('agenda QA (réplica de las reglas de PostgreSQL)', () => {
     const forced = await g.agenda.schedule({ ...base(), startsAt: noon, requestId: 'r2', force: true })
     expect((await g.agenda.appointment(forced)).outsideSchedule).toBe(true)
     await expect(
-      g.agenda.schedule({ ...base(), serviceId: 'qa-sv2', startsAt: clinicInstant(monday(), '15:00'), requestId: 'r3' }),
+      g.agenda.schedule({
+        ...base(),
+        serviceId: 'qa-sv2',
+        startsAt: clinicInstant(monday(), '15:00'),
+        requestId: 'r3',
+      }),
     ).rejects.toThrow(/duración/)
     await expect(
       g.agenda.schedule({ ...base(), staffId: 'qa-s3', startsAt: clinicInstant(monday(), '15:00'), requestId: 'r4' }),
@@ -173,7 +183,12 @@ describe('agenda QA (réplica de las reglas de PostgreSQL)', () => {
     const reminders = await g.agenda.reminders({ from: '2000-01-01T00:00:00Z', to: '2100-01-01T00:00:00Z' })
     expect(reminders.some((r) => r.appointmentId === id)).toBe(false)
     // El horario quedó libre.
-    await g.agenda.schedule({ ...base(), patientId: 'qa-pt3', startsAt: clinicInstant(monday(), '14:00'), requestId: 'v2' })
+    await g.agenda.schedule({
+      ...base(),
+      patientId: 'qa-pt3',
+      startsAt: clinicInstant(monday(), '14:00'),
+      requestId: 'v2',
+    })
   })
   it('valida y busca pacientes', async () => {
     const g = createQaGateway()
@@ -194,8 +209,6 @@ describe('agenda QA (réplica de las reglas de PostgreSQL)', () => {
     await expect(
       g.patients.save(null, { ...p, nationalId: 'ABC-123', fullName: 'Otra persona' }),
     ).rejects.toMatchObject({ kind: 'duplicate' })
-    await expect(
-      g.patients.save(id, { ...p, birthDate: addDays(clinicDateKey(), 1) }),
-    ).rejects.toThrow(/futura/)
+    await expect(g.patients.save(id, { ...p, birthDate: addDays(clinicDateKey(), 1) })).rejects.toThrow(/futura/)
   })
 })

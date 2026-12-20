@@ -137,9 +137,7 @@ function AppointmentForm({
     dateKey: start?.dateKey ?? draft?.dateKey ?? clinicDateKey(),
     time: appointment ? clinicTime(appointment.startsAt) : (draft?.time ?? ''),
     /** null = duración del servicio. */
-    duration: (appointment ? String(durationMinutes(appointment.startsAt, appointment.endsAt)) : null) as
-      | string
-      | null,
+    duration: (appointment ? String(durationMinutes(appointment.startsAt, appointment.endsAt)) : null) as string | null,
     channel: (appointment?.channel ?? 'presencial') as AppointmentChannel,
     notes: appointment?.notes ?? '',
     reason: '',
@@ -287,230 +285,244 @@ function AppointmentForm({
 
   return (
     <>
-    <form id={formId} onSubmit={submit} noValidate className="grid gap-4 sm:grid-cols-2">
-      {/* Paciente */}
-      <fieldset className="flex flex-col gap-2 sm:col-span-2">
-        <legend className="mb-1.5 text-sm font-medium text-ink-800">
-          Paciente<span className="ml-0.5 text-rose-700" aria-hidden>*</span>
-        </legend>
-        {appointment ? (
-          <p className="text-sm text-ink-900">{appointment.patientName}</p>
-        ) : selectedPatient ? (
-          <div className="flex items-center justify-between gap-2 rounded-lg border border-teal-200 bg-teal-50/60 px-3 py-2">
-            <span className="text-sm">
-              <span className="font-medium text-ink-900">{selectedPatient.fullName}</span>{' '}
-              <span className="text-ink-500 tabular-nums">
-                {selectedPatient.code}
-                {selectedPatient.phone ? ` · ${selectedPatient.phone}` : ''}
-              </span>
+      <form id={formId} onSubmit={submit} noValidate className="grid gap-4 sm:grid-cols-2">
+        {/* Paciente */}
+        <fieldset className="flex flex-col gap-2 sm:col-span-2">
+          <legend className="mb-1.5 text-sm font-medium text-ink-800">
+            Paciente
+            <span className="ml-0.5 text-rose-700" aria-hidden>
+              *
             </span>
-            <Button size="sm" variant="ghost" onClick={() => set({ patientId: '' })}>
-              Cambiar
-            </Button>
-          </div>
-        ) : (
-          <>
-            <div className="flex gap-2">
-              <SearchInput
-                value={patientSearch}
-                onChange={setPatientSearch}
-                label="Buscar paciente"
-                placeholder="Nombre, teléfono o código…"
-                className="flex-1"
-              />
-              <Button variant="secondary" icon={<UserPlus className="size-4" />} onClick={() => setCreatingPatient(true)}>
-                Nuevo
+          </legend>
+          {appointment ? (
+            <p className="text-sm text-ink-900">{appointment.patientName}</p>
+          ) : selectedPatient ? (
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-teal-200 bg-teal-50/60 px-3 py-2">
+              <span className="text-sm">
+                <span className="font-medium text-ink-900">{selectedPatient.fullName}</span>{' '}
+                <span className="text-ink-500 tabular-nums">
+                  {selectedPatient.code}
+                  {selectedPatient.phone ? ` · ${selectedPatient.phone}` : ''}
+                </span>
+              </span>
+              <Button size="sm" variant="ghost" onClick={() => set({ patientId: '' })}>
+                Cambiar
               </Button>
             </div>
-            <ul className="max-h-44 overflow-y-auto rounded-lg border border-line" aria-label="Pacientes encontrados">
-              {patientOptions.length === 0 ? (
-                <li className="px-3 py-2 text-sm text-ink-500">Sin coincidencias. Registre al paciente con «Nuevo».</li>
-              ) : (
-                patientOptions.map((p) => (
-                  <li key={p.id}>
-                    <button
-                      type="button"
-                      onClick={() => set({ patientId: p.id })}
-                      className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm hover:bg-ink-50"
-                    >
-                      <span className="font-medium text-ink-900">{p.fullName}</span>
-                      <span className="text-xs text-ink-500 tabular-nums">{p.phone ?? p.code}</span>
-                    </button>
+          ) : (
+            <>
+              <div className="flex gap-2">
+                <SearchInput
+                  value={patientSearch}
+                  onChange={setPatientSearch}
+                  label="Buscar paciente"
+                  placeholder="Nombre, teléfono o código…"
+                  className="flex-1"
+                />
+                <Button
+                  variant="secondary"
+                  icon={<UserPlus className="size-4" />}
+                  onClick={() => setCreatingPatient(true)}
+                >
+                  Nuevo
+                </Button>
+              </div>
+              <ul className="max-h-44 overflow-y-auto rounded-lg border border-line" aria-label="Pacientes encontrados">
+                {patientOptions.length === 0 ? (
+                  <li className="px-3 py-2 text-sm text-ink-500">
+                    Sin coincidencias. Registre al paciente con «Nuevo».
                   </li>
-                ))
-              )}
-            </ul>
-            {errors.patientId && <p className="text-xs font-medium text-rose-700">{errors.patientId}</p>}
-          </>
-        )}
-      </fieldset>
+                ) : (
+                  patientOptions.map((p) => (
+                    <li key={p.id}>
+                      <button
+                        type="button"
+                        onClick={() => set({ patientId: p.id })}
+                        className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm hover:bg-ink-50"
+                      >
+                        <span className="font-medium text-ink-900">{p.fullName}</span>
+                        <span className="text-xs text-ink-500 tabular-nums">{p.phone ?? p.code}</span>
+                      </button>
+                    </li>
+                  ))
+                )}
+              </ul>
+              {errors.patientId && <p className="text-xs font-medium text-rose-700">{errors.patientId}</p>}
+            </>
+          )}
+        </fieldset>
 
-      {appointment ? (
-        <p className="text-sm sm:col-span-2">
-          <span className="text-ink-500">Servicio:</span> <span className="text-ink-900">{appointment.serviceName}</span>
-        </p>
-      ) : (
+        {appointment ? (
+          <p className="text-sm sm:col-span-2">
+            <span className="text-ink-500">Servicio:</span>{' '}
+            <span className="text-ink-900">{appointment.serviceName}</span>
+          </p>
+        ) : (
+          <SelectField
+            label="Servicio"
+            required
+            value={v.serviceId}
+            onChange={(e) => set({ serviceId: e.target.value, duration: null })}
+            error={errors.serviceId}
+            containerClassName="sm:col-span-2"
+          >
+            <option value="">Seleccione…</option>
+            {activeServices.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name}
+                {s.durationMinutes ? ` · ${s.durationMinutes} min` : ' · sin duración'}
+              </option>
+            ))}
+          </SelectField>
+        )}
+
         <SelectField
-          label="Servicio"
+          label="Técnico"
           required
-          value={v.serviceId}
-          onChange={(e) => set({ serviceId: e.target.value, duration: null })}
-          error={errors.serviceId}
-          containerClassName="sm:col-span-2"
+          value={staffId}
+          onChange={(e) => set({ staffId: e.target.value })}
+          error={errors.staffId}
+          hint={
+            service && enabledTechs.length === 0
+              ? 'Ningún técnico habilitado para este servicio (Servicios).'
+              : undefined
+          }
         >
           <option value="">Seleccione…</option>
-          {activeServices.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.name}
-              {s.durationMinutes ? ` · ${s.durationMinutes} min` : ' · sin duración'}
+          {(appointment || !service ? technicians : enabledTechs).map((t) => (
+            <option key={t.id} value={t.id}>
+              {t.fullName}
             </option>
           ))}
         </SelectField>
-      )}
-
-      <SelectField
-        label="Técnico"
-        required
-        value={staffId}
-        onChange={(e) => set({ staffId: e.target.value })}
-        error={errors.staffId}
-        hint={service && enabledTechs.length === 0 ? 'Ningún técnico habilitado para este servicio (Servicios).' : undefined}
-      >
-        <option value="">Seleccione…</option>
-        {(appointment || !service ? technicians : enabledTechs).map((t) => (
-          <option key={t.id} value={t.id}>
-            {t.fullName}
-          </option>
-        ))}
-      </SelectField>
-      <SelectField
-        label="Sucursal"
-        required
-        value={branchId}
-        onChange={(e) => set({ branchId: e.target.value })}
-        error={errors.branchId}
-      >
-        <option value="">Seleccione…</option>
-        {activeBranches.map((b) => (
-          <option key={b.id} value={b.id}>
-            {b.name}
-          </option>
-        ))}
-      </SelectField>
-      <InputField
-        label="Fecha"
-        type="date"
-        required
-        min={clinicDateKey()}
-        value={v.dateKey}
-        onChange={(e) => set({ dateKey: e.target.value })}
-      />
-      <div className="grid grid-cols-2 gap-3">
-        <InputField
-          label="Hora"
-          type="time"
-          step={300}
-          required
-          value={v.time}
-          onChange={(e) => set({ time: e.target.value })}
-          error={errors.time}
-        />
-        <InputField
-          label="Duración (min)"
-          inputMode="numeric"
-          required
-          value={durationText}
-          onChange={(e) => set({ duration: e.target.value.replace(/\D/g, '') })}
-          error={errors.duration}
-          hint={service && !service.durationMinutes ? 'El servicio no tiene duración.' : undefined}
-        />
-      </div>
-
-      {staffId && branchId && duration ? (
-        <div className="sm:col-span-2">
-          <p className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-ink-600">
-            <Clock className="size-3.5" aria-hidden /> Horarios libres del técnico ese día
-          </p>
-          {slots.length === 0 ? (
-            <p className="text-xs text-ink-500">
-              Sin horarios libres en su jornada para esta sucursal (revise jornadas en Personal).
-            </p>
-          ) : (
-            <div className="flex flex-wrap gap-1.5" role="group" aria-label="Horarios libres">
-              {slots.map((iso) => {
-                const t = clinicTime(iso)
-                return (
-                  <button
-                    key={iso}
-                    type="button"
-                    onClick={() => set({ time: t })}
-                    aria-pressed={v.time === t}
-                    className={cn(
-                      'rounded-md border px-2 py-1 text-xs tabular-nums transition-colors',
-                      v.time === t
-                        ? 'border-teal-600 bg-teal-600 text-white'
-                        : 'border-line-strong bg-surface text-ink-800 hover:border-teal-400',
-                    )}
-                  >
-                    {t}
-                  </button>
-                )
-              })}
-            </div>
-          )}
-        </div>
-      ) : null}
-
-      {!appointment && (
         <SelectField
-          label="Canal"
-          value={v.channel}
-          onChange={(e) => set({ channel: e.target.value as AppointmentChannel })}
+          label="Sucursal"
+          required
+          value={branchId}
+          onChange={(e) => set({ branchId: e.target.value })}
+          error={errors.branchId}
         >
-          {Object.entries(CHANNEL_LABELS).map(([value, label]) => (
-            <option key={value} value={value}>
-              {label}
+          <option value="">Seleccione…</option>
+          {activeBranches.map((b) => (
+            <option key={b.id} value={b.id}>
+              {b.name}
             </option>
           ))}
         </SelectField>
-      )}
-      {appointment ? (
         <InputField
-          label="Motivo de la reprogramación"
-          value={v.reason}
-          onChange={(e) => set({ reason: e.target.value })}
-          containerClassName="sm:col-span-2"
-          hint="Queda en el historial de la cita."
+          label="Fecha"
+          type="date"
+          required
+          min={clinicDateKey()}
+          value={v.dateKey}
+          onChange={(e) => set({ dateKey: e.target.value })}
         />
-      ) : (
-        <TextareaField
-          label="Notas"
-          value={v.notes}
-          onChange={(e) => set({ notes: e.target.value })}
-          maxLength={1000}
-        />
-      )}
+        <div className="grid grid-cols-2 gap-3">
+          <InputField
+            label="Hora"
+            type="time"
+            step={300}
+            required
+            value={v.time}
+            onChange={(e) => set({ time: e.target.value })}
+            error={errors.time}
+          />
+          <InputField
+            label="Duración (min)"
+            inputMode="numeric"
+            required
+            value={durationText}
+            onChange={(e) => set({ duration: e.target.value.replace(/\D/g, '') })}
+            error={errors.duration}
+            hint={service && !service.durationMinutes ? 'El servicio no tiene duración.' : undefined}
+          />
+        </div>
 
-      <div className="sm:col-span-2" aria-live="polite">
-        <AvailabilityPanel
-          ready={ready}
-          checking={check.isFetching || checkKey !== JSON.stringify(debounced)}
-          error={check.isError ? toAppError(check.error).message : null}
-          blocking={blocking}
-          warnings={warnings}
-          force={force}
-          onForce={setForce}
-          forceError={errors.force}
-        />
-      </div>
-    </form>
-    <PatientEditor
-      open={creatingPatient}
-      patient={null}
-      initialName={patientSearch.trim() && !/\d/.test(patientSearch) ? patientSearch.trim() : undefined}
-      onClose={() => setCreatingPatient(false)}
-      onSaved={(id) => set({ patientId: id })}
-    />
+        {staffId && branchId && duration ? (
+          <div className="sm:col-span-2">
+            <p className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-ink-600">
+              <Clock className="size-3.5" aria-hidden /> Horarios libres del técnico ese día
+            </p>
+            {slots.length === 0 ? (
+              <p className="text-xs text-ink-500">
+                Sin horarios libres en su jornada para esta sucursal (revise jornadas en Personal).
+              </p>
+            ) : (
+              <div className="flex flex-wrap gap-1.5" role="group" aria-label="Horarios libres">
+                {slots.map((iso) => {
+                  const t = clinicTime(iso)
+                  return (
+                    <button
+                      key={iso}
+                      type="button"
+                      onClick={() => set({ time: t })}
+                      aria-pressed={v.time === t}
+                      className={cn(
+                        'rounded-md border px-2 py-1 text-xs tabular-nums transition-colors',
+                        v.time === t
+                          ? 'border-teal-600 bg-teal-600 text-white'
+                          : 'border-line-strong bg-surface text-ink-800 hover:border-teal-400',
+                      )}
+                    >
+                      {t}
+                    </button>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+        ) : null}
+
+        {!appointment && (
+          <SelectField
+            label="Canal"
+            value={v.channel}
+            onChange={(e) => set({ channel: e.target.value as AppointmentChannel })}
+          >
+            {Object.entries(CHANNEL_LABELS).map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </SelectField>
+        )}
+        {appointment ? (
+          <InputField
+            label="Motivo de la reprogramación"
+            value={v.reason}
+            onChange={(e) => set({ reason: e.target.value })}
+            containerClassName="sm:col-span-2"
+            hint="Queda en el historial de la cita."
+          />
+        ) : (
+          <TextareaField
+            label="Notas"
+            value={v.notes}
+            onChange={(e) => set({ notes: e.target.value })}
+            maxLength={1000}
+          />
+        )}
+
+        <div className="sm:col-span-2" aria-live="polite">
+          <AvailabilityPanel
+            ready={ready}
+            checking={check.isFetching || checkKey !== JSON.stringify(debounced)}
+            error={check.isError ? toAppError(check.error).message : null}
+            blocking={blocking}
+            warnings={warnings}
+            force={force}
+            onForce={setForce}
+            forceError={errors.force}
+          />
+        </div>
+      </form>
+      <PatientEditor
+        open={creatingPatient}
+        patient={null}
+        initialName={patientSearch.trim() && !/\d/.test(patientSearch) ? patientSearch.trim() : undefined}
+        onClose={() => setCreatingPatient(false)}
+        onSaved={(id) => set({ patientId: id })}
+      />
     </>
   )
 }
@@ -547,7 +559,11 @@ function AvailabilityPanel({
   return (
     <div className="flex flex-col gap-2">
       {blocking.map((i) => (
-        <p key={i.code} className="flex items-start gap-1.5 text-sm font-medium text-rose-700" data-testid="no-disponible">
+        <p
+          key={i.code}
+          className="flex items-start gap-1.5 text-sm font-medium text-rose-700"
+          data-testid="no-disponible"
+        >
           <XCircle className="mt-0.5 size-4 shrink-0" aria-hidden /> {i.message}
         </p>
       ))}

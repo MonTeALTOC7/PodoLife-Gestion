@@ -140,10 +140,21 @@ function ReminderRow({ r, due, onOpen }: { r: Reminder; due: boolean; onOpen: (i
       {due && (
         <div className="flex flex-wrap items-center gap-2">
           <WhatsAppPrep a={a} compact />
-          <IconButton label={`Marcar enviado: ${a.patientName}`} size="sm" variant="secondary" disabled={busy} onClick={() => mark('enviado')}>
+          <IconButton
+            label={`Marcar enviado: ${a.patientName}`}
+            size="sm"
+            variant="secondary"
+            disabled={busy}
+            onClick={() => mark('enviado')}
+          >
             <Check className="size-4" />
           </IconButton>
-          <IconButton label={`Descartar recordatorio: ${a.patientName}`} size="sm" disabled={busy} onClick={() => mark('descartado')}>
+          <IconButton
+            label={`Descartar recordatorio: ${a.patientName}`}
+            size="sm"
+            disabled={busy}
+            onClick={() => mark('descartado')}
+          >
             <X className="size-4" />
           </IconButton>
         </div>

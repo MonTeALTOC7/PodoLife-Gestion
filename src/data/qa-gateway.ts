@@ -5,12 +5,7 @@
  */
 import { addDays, clinicDateKey } from '@/lib/format'
 import { pickCurrentPrice as pickRow } from './current-price'
-import {
-  createQaPatientsAndAgenda,
-  emptyAgenda,
-  seedDemoAgenda,
-  type QaAgendaState,
-} from './qa-agenda'
+import { createQaPatientsAndAgenda, emptyAgenda, seedDemoAgenda, type QaAgendaState } from './qa-agenda'
 import type {
   Branch,
   BranchInput,
@@ -797,7 +792,11 @@ export function createQaGateway(): DataGateway {
           .filter((x) => x.validFrom <= today)
           .sort((a, b) => b.validFrom.localeCompare(a.validFrom))[0]
         return current
-          ? { validFrom: current.validFrom, monthlyBaseSalary: current.value, salaryDayDivisor: current.salaryDayDivisor }
+          ? {
+              validFrom: current.validFrom,
+              monthlyBaseSalary: current.value,
+              salaryDayDivisor: current.salaryDayDivisor,
+            }
           : null
       },
       async setCompensation(staffId, input) {
@@ -899,7 +898,8 @@ export function createQaGateway(): DataGateway {
         const today = clinicDateKey()
         const old = state.commissionRules.find((r) => r.id === id)
         if (!old) throw new AppError('not_found', 'No se encontró la regla.')
-        if (validFrom < today) throw new AppError('invalid', 'La nueva vigencia debe comenzar hoy o en una fecha futura.')
+        if (validFrom < today)
+          throw new AppError('invalid', 'La nueva vigencia debe comenzar hoy o en una fecha futura.')
         if (validFrom <= old.validFrom) {
           throw new AppError('invalid', `La nueva vigencia debe comenzar después del ${formatKey(old.validFrom)}.`)
         }

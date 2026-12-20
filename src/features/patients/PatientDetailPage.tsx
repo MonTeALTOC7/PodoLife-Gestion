@@ -80,7 +80,10 @@ function PatientDetail({ patient: p }: { patient: Patient }) {
           <dl className="grid gap-3 px-5 py-4 text-sm">
             <Item label="Teléfono">
               {p.phone ? (
-                <a href={`tel:${p.phone.replace(/[^\d+]/g, '')}`} className="inline-flex items-center gap-1.5 text-teal-700 hover:underline">
+                <a
+                  href={`tel:${p.phone.replace(/[^\d+]/g, '')}`}
+                  className="inline-flex items-center gap-1.5 text-teal-700 hover:underline"
+                >
                   <Phone className="size-3.5" aria-hidden /> {p.phone}
                 </a>
               ) : null}
@@ -107,7 +110,11 @@ function PatientDetail({ patient: p }: { patient: Patient }) {
             <Card className="border-teal-200 bg-teal-50/40 px-5 py-4">
               <p className="text-xs font-semibold tracking-wide text-teal-800 uppercase">Próxima cita</p>
               <p className="mt-1 font-medium text-ink-900 first-letter:uppercase">
-                {formatDateKey(clinicParts(upcoming.startsAt).dateKey, { weekday: 'long', day: 'numeric', month: 'long' })}
+                {formatDateKey(clinicParts(upcoming.startsAt).dateKey, {
+                  weekday: 'long',
+                  day: 'numeric',
+                  month: 'long',
+                })}
                 {' · '}
                 {clinicTime(upcoming.startsAt)} · {upcoming.serviceName} con {upcoming.staffName}
               </p>
@@ -122,7 +129,11 @@ function PatientDetail({ patient: p }: { patient: Patient }) {
             <QueryState query={history}>
               {(rows) =>
                 rows.length === 0 ? (
-                  <EmptyState compact title="Sin citas registradas" description="Las citas agendadas aparecerán aquí." />
+                  <EmptyState
+                    compact
+                    title="Sin citas registradas"
+                    description="Las citas agendadas aparecerán aquí."
+                  />
                 ) : (
                   <ol className="divide-y divide-line">
                     {rows.map((a) => (
