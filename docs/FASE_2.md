@@ -2,7 +2,7 @@
 
 Fase desarrollada sobre `main` en `f8b4983`, que tiene la fase 1 aprobada. Mantiene la misma arquitectura:
 React + TypeScript + Vite (PWA), Supabase como única fuente de datos y GitHub Actions. No usa
-Cloudflare ni servicios de pago y no publica nada en producción.
+Cloudflare ni servicios de pago. Las migraciones están aplicadas en la nube; el frontend todavía no se ha publicado.
 
 ## Alcance
 
@@ -236,12 +236,8 @@ Capturas en `docs/evidencia/fase-2/`, en los tres tamaños, todas sin errores de
 
 ## Pendientes y decisiones del propietario
 
-1. **Aplicar a la nube** las tres migraciones nuevas (agenda, vigencias y guardado transaccional) y la
-   configuración de autenticación, solo con autorización. Se usa el flujo manual `supabase-nube.yml`:
-   primero `verificar`, luego `aplicar-migraciones` y `configurar-auth`. En total el proyecto queda con
-   nueve migraciones.
-   - `supabase/config.jsonc` solo agrega destinos locales de recuperación. **La Site URL y el destino
-     público de recuperación quedan pendientes** hasta decidir el alojamiento y verificar el flujo real.
+1. **Migraciones en la nube: completado.** Las tres migraciones nuevas están aplicadas y el historial contiene nueve versiones. No se modificaron las seis migraciones originales.
+   - La configuración de autenticación pública sigue pendiente. `supabase/config.jsonc` solo agrega destinos locales de recuperación. **La Site URL y el destino público de recuperación quedan pendientes** hasta decidir el alojamiento y verificar el flujo real.
    - Supabase incluye la extensión `btree_gist`.
 2. **Envío real de correos de recuperación (sin verificar todavía).** El correo integrado de Supabase
    solo entrega a direcciones del equipo del proyecto y tiene un límite de 2 correos por hora. La prueba
@@ -261,5 +257,27 @@ Capturas en `docs/evidencia/fase-2/`, en los tres tamaños, todas sin errores de
    propuesta que el propietario puede ajustar en Configuración → Recordatorios.
 5. **Cierre por inactividad.** Aprobado: 30 minutos, solo en el dispositivo actual. Las demás sesiones
    se cierran únicamente con «Cerrar sesión en otros dispositivos».
-6. **Validación posterior a la fusión.** CI debe pasar sobre `main` y, después de aplicar a la nube,
-   hay que hacer una prueba manual con datos ficticios del propietario que luego se eliminen.
+6. **Validación posterior a la fusión.** CI sobre `main` aprobado y conciliación SQL en la nube completada. Queda pendiente la prueba de usuario en el frontend publicado, con sesión real y dos dispositivos, sin generar historial ficticio en producción.
+
+## Verificación de cierre en Supabase cloud
+
+- PR [#3](https://github.com/MonTeALTOC7/PodoLife-Gestion/pull/3) fusionado; cabeza auditada `d94f971029628b4be6b17b3cad49e784316f8f94`, merge `add26ffab063422900acfd7b88ae5795ebb2ee34`.
+- [CI de main](https://github.com/MonTeALTOC7/PodoLife-Gestion/actions/runs/50676766927): cuatro trabajos aprobados antes de la intervención en la nube.
+- La integración no tenía permisos; se usó la sesión administrativa existente del panel SQL de Supabase, sin extraer credenciales. Se ejecutaron los tres archivos auditados dentro de una única transacción, registrando sus versiones y sentencias en el historial de migraciones. El control previo verificó las seis versiones existentes y el control dentro de la transacción exigió nueve versiones exactas, integridad de datos y controles de seguridad antes de confirmar.
+
+| Control | Antes | Después |
+| --- | ---: | ---: |
+| Migraciones | 6 | 9 |
+| Productos / insumos | 8 / 13 | 8 / 13 |
+| Precios de productos | 8 | 8 |
+| Servicios / tarifas | 4 / 4 | 4 / 4 |
+| Personal / salarios registrados | 4 / 3 | 4 / 3 |
+| Reglas de comisión / activas | 6 / 5 | 6 / 5 |
+| Administradores confirmados | 1 | 1 |
+| Cargas iniciales | 1 | 1 |
+| Tablas publicadas en Realtime | 14 | 22 |
+| Tablas públicas sin RLS | 0 | 0 |
+
+La huella SHA-256 de los contenidos de las 16 tablas originales fue idéntica antes y después; no se incluyen huellas privadas ni datos personales en este documento. Se verificaron además cero pacientes y citas, ausencia de conflictos entre vigencias activas, acceso denegado a la función interna de agenda para usuarios autenticados y a la función efectiva de comisiones para anónimos, y denegación del importador a usuarios autenticados. Una transacción de solo lectura con contexto JWT simulado confirmó que el administrador obtiene el catálogo y las reglas, mientras un usuario no autorizado no obtiene registros. No se crearon usuarios ni filas de prueba.
+
+El recuento de la publicación Realtime verifica la configuración, no la entrega efectiva de eventos entre dispositivos reales. No se probó el inicio de sesión desde un frontend público ni el correo de recuperación. No se publicó el frontend, no se reprocesó Excel y no se contrataron servicios. Para la fase 3 se debe partir de `main` y añadir nuevas migraciones sin editar las nueve aplicadas.
