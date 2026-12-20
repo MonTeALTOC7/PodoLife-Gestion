@@ -9,6 +9,8 @@ revoke execute on function public.mark_user_edited() from public;
 revoke execute on function public.ensure_item_is_product() from public;
 revoke execute on function public.is_admin() from public;
 revoke execute on function public.admin_import_catalog(jsonb) from public;
+revoke execute on function public.resolve_review_flags(text, text[]) from public;
+revoke execute on function public.review_flags_on_edit() from public;
 
 grant execute on function public.is_admin() to authenticated;
 grant execute on function public.admin_import_catalog(jsonb) to service_role;
@@ -69,3 +71,15 @@ begin
   end loop;
 end;
 $$;
+
+-- Campos pendientes de la carga inicial: el administrador los consulta y solo puede
+-- marcarlos como resueltos. Altas y bajas únicamente por la carga inicial (service_role).
+alter table public.catalog_review_flags enable row level security;
+revoke all on public.catalog_review_flags from anon, authenticated;
+grant select on public.catalog_review_flags to authenticated;
+grant update (resolved_at, resolved_by, resolution) on public.catalog_review_flags to authenticated;
+grant all on public.catalog_review_flags to service_role;
+create policy catalog_review_flags_admin_select on public.catalog_review_flags
+  for select to authenticated using ((select public.is_admin()));
+create policy catalog_review_flags_admin_update on public.catalog_review_flags
+  for update to authenticated using ((select public.is_admin())) with check ((select public.is_admin()));

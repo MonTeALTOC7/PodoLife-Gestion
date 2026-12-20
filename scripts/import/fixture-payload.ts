@@ -1,51 +1,35 @@
 /**
- * Genera un documento de carga con datos FICTICIOS a partir del extractor real.
- * Lo usa supabase/tests/run-local.sh para verificar que el contrato JS ↔ SQL coincide.
+ * Genera el documento de carga a partir del libro FICTICIO con la estructura real de la fuente
+ * (scripts/import/fixtures/fuente-ficticia.ts), pasando por la lectura .xlsx y el extractor reales.
+ * Lo usan supabase/tests/run-local.sh y las pruebas de integración para verificar el contrato JS ↔ SQL.
  */
+import { createHash } from 'node:crypto'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { extractCatalog } from './extract.ts'
+import { writeFictitiousSource } from './fixtures/fuente-ficticia.ts'
+import { payloadSchema, type ImportPayload } from './payload.ts'
+import { readWorkbook } from './workbook.ts'
 
-const { payload } = extractCatalog(
-  [
-    {
-      name: 'PRODUCTOS VENTA',
-      rows: [
-        ['Producto', 'Precio'],
-        ['Crema Ficticia', 100],
-        ['Loción Ficticia', 50],
-        ['Loción Ficticia', 60],
-      ],
-    },
-    {
-      name: 'INVENTARIO PODOLOGIA',
-      rows: [
-        ['Insumo', 'Unidad'],
-        ['Guantes ficticios', 'Caja'],
-        ['Crema Ficticia', 'Frasco'],
-      ],
-    },
-    {
-      name: 'PLANILLA',
-      rows: [
-        ['Nombre', 'Cargo', 'Salario'],
-        ['Persona Ficticia', 'Podóloga', 9000],
-        ['Otra Persona', 'Recepción', ''],
-      ],
-    },
-    {
-      name: 'CITAS JUNIO',
-      rows: [
-        ['Servicio', 'Monto'],
-        ['Servicio Ficticio', 400],
-      ],
-    },
-  ],
-  { sourceName: 'fixture.xlsx', checksum: 'f'.repeat(64), validFrom: '2026-06-15', salaryDayDivisor: 30 },
-)
-payload.commission_rules.push({
-  source_key: 'rule:producto-ficticia',
-  name: 'Regla ficticia de producto',
-  applies_to: 'producto',
-  rate: 0.1,
-  valid_from: '2026-06-15',
-})
-process.stdout.write(JSON.stringify(payload))
+export async function fictitiousPayload(): Promise<ImportPayload> {
+  const dir = await mkdtemp(join(tmpdir(), 'podolife-fixture-'))
+  try {
+    const file = join(dir, 'fuente-ficticia.xlsx')
+    await writeFictitiousSource(file)
+    const checksum = createHash('sha256')
+      .update(await readFile(file))
+      .digest('hex')
+    const { payload } = extractCatalog(await readWorkbook(file), {
+      sourceName: 'fuente-ficticia.xlsx',
+      checksum,
+      validFrom: '2026-06-15',
+      salaryDayDivisor: 30,
+    })
+    return payloadSchema.parse(payload)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+}
+
+if (import.meta.main) process.stdout.write(JSON.stringify(await fictitiousPayload()))

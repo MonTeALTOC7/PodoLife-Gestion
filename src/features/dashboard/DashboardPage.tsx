@@ -21,6 +21,7 @@ import { clinicDateKey, formatDateKey, greetingFor } from '@/lib/format'
 import { QUICK_ACTIONS, getModule, quickActionHref, type ModuleId } from '@/navigation/modules'
 import { useReadiness, type CheckId } from '../readiness'
 import { ReadinessList } from '../ReadinessList'
+import { PendingReviewNotice } from './PendingReviewNotice'
 import { periodRange, type Period } from './period'
 
 function formatRange({ from, to }: { from: string; to: string }): string {
@@ -96,6 +97,8 @@ export function DashboardPage() {
         }
         actions={<SegmentedControl label="Período" value={period} onChange={setPeriod} options={PERIOD_OPTIONS} />}
       />
+
+      <PendingReviewNotice />
 
       <section aria-labelledby="indicadores-titulo">
         <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">

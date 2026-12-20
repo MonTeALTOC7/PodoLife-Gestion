@@ -1,8 +1,9 @@
-import { UserRoundCog } from 'lucide-react'
+import { Pencil, Plus, UserRoundCog } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router'
 import { Alert } from '@/components/ui/Alert'
 import { Badge } from '@/components/ui/Badge'
+import { Button, IconButton } from '@/components/ui/Button'
 import { Card } from '@/components/ui/Card'
 import { DataTable, type Column } from '@/components/ui/DataTable'
 import { EmptyState } from '@/components/ui/EmptyState'
@@ -13,11 +14,15 @@ import { normalizeSearch } from '@/lib/format'
 import { getModule } from '@/navigation/modules'
 import type { StaffMember } from '@/types/domain'
 import { PhaseBadge } from '../PhaseBadge'
-import { ActiveBadge, PendingBadge } from './StatusBadge'
+import { ActiveBadge } from './StatusBadge'
+import { StaffEditor } from './editors'
+import { FlagBadge } from './review'
+import { useOpenFlags } from './review-flags'
+import { useEditTarget } from './useEditTarget'
 import { CatalogToolbar, StatTile } from './CatalogToolbar'
 import { matchesStatus, type StatusFilter } from './status'
 
-const columns: Column<StaffMember>[] = [
+const columnsFor = (flags: ReturnType<typeof useOpenFlags>): Column<StaffMember>[] => [
   {
     key: 'name',
     header: 'Nombre',
@@ -38,14 +43,22 @@ const columns: Column<StaffMember>[] = [
   {
     key: 'tech',
     header: 'Atención',
-    cell: (r) =>
-      r.isTechnician ? <Badge tone="teal">Técnico</Badge> : <span className="text-ink-500">No atiende</span>,
+    cell: (r) => (
+      <span className="flex flex-wrap items-center gap-1.5">
+        {r.isTechnician ? <Badge tone="teal">Técnico</Badge> : <span className="text-ink-500">No atiende</span>}
+        {flags.find(r.sourceKey, 'is_technician') && <FlagBadge flag={flags.find(r.sourceKey, 'is_technician')} />}
+      </span>
+    ),
   },
   {
     key: 'salary',
     header: 'Base salarial',
     cell: (r) =>
-      r.hasBaseSalary ? <Badge tone="success">Registrada</Badge> : <PendingBadge>Por validar</PendingBadge>,
+      r.hasBaseSalary ? (
+        <Badge tone="success">Registrada</Badge>
+      ) : (
+        <FlagBadge flag={flags.find(r.sourceKey, 'monthly_base_salary')} fallback="Por validar" />
+      ),
   },
   { key: 'status', header: 'Estado', cell: (r) => <ActiveBadge active={r.isActive} /> },
 ]
@@ -64,6 +77,8 @@ export function PersonalPage() {
   const query = useStaff()
   const [search, setSearch] = useState('')
   const [status, setStatus] = useState<StatusFilter>('activos')
+  const flags = useOpenFlags()
+  const editor = useEditTarget(query.data)
 
   const rows = useMemo(() => {
     const q = normalizeSearch(search)
@@ -77,10 +92,19 @@ export function PersonalPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader eyebrow={<PhaseBadge module={module} />} title={module.label} description={module.summary} />
+      <PageHeader
+        eyebrow={<PhaseBadge module={module} />}
+        title={module.label}
+        description={module.summary}
+        actions={
+          <Button icon={<Plus className="size-4" />} onClick={() => editor.open('new')}>
+            Agregar persona
+          </Button>
+        }
+      />
       <Alert tone="info" title="Datos sensibles">
-        Los montos salariales no se muestran en listados. Horarios, contratos, asistencia y edición del personal se
-        habilitan en la fase 5; la agenda usará a los técnicos activos desde la fase 2.
+        Los montos salariales no se muestran en listados: se consultan y editan en la ficha de cada persona. Horarios,
+        contratos y asistencia se habilitan en la fase 5; la agenda usará a los técnicos activos desde la fase 2.
       </Alert>
 
       {query.data && query.data.length > 0 && (
@@ -120,13 +144,24 @@ export function PersonalPage() {
                 {rows.length === 0 ? (
                   <EmptyState compact title="Sin coincidencias" description="Ajuste la búsqueda o los filtros." />
                 ) : (
-                  <DataTable rows={rows} columns={columns} getRowKey={(r) => r.id} caption="Personal" />
+                  <DataTable
+                    rows={rows}
+                    columns={columnsFor(flags)}
+                    getRowKey={(r) => r.id}
+                    caption="Personal"
+                    actions={(r) => (
+                      <IconButton label={`Editar ${r.fullName}`} size="sm" onClick={() => editor.open(r)}>
+                        <Pencil className="size-4" />
+                      </IconButton>
+                    )}
+                  />
                 )}
               </>
             )
           }
         </QueryState>
       </Card>
+      <StaffEditor target={editor.target} onClose={editor.close} />
     </div>
   )
 }

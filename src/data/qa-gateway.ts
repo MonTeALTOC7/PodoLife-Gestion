@@ -3,17 +3,22 @@
  * Solo se incluye en el bundle cuando se compila con `--mode qa`.
  * Escenarios por parámetro de URL al cargar: ?qa=vacio | ?qa=error.
  */
+import { clinicDateKey } from '@/lib/format'
 import type {
   Branch,
   BranchInput,
   ClinicSettings,
+  CommissionRule,
+  Compensation,
   ImportRun,
   ItemRow,
   PaymentMethod,
   PaymentMethodInput,
+  ReviewFlag,
   ServiceRow,
   SessionUser,
   StaffMember,
+  Unit,
   Warehouse,
   WarehouseInput,
 } from '@/types/domain'
@@ -32,12 +37,21 @@ interface QaState {
   warehouses: Warehouse[]
   paymentMethods: PaymentMethod[]
   staff: StaffMember[]
+  compensation: Record<string, Compensation>
   services: ServiceRow[]
   items: ItemRow[]
+  commissionRules: CommissionRule[]
+  reviewFlags: ReviewFlag[]
   importRuns: ImportRun[]
 }
 
-const STATE_KEY = 'podolife-qa-state'
+const QA_UNITS: Unit[] = [
+  { code: 'caja', name: 'Caja' },
+  { code: 'frasco', name: 'Frasco' },
+  { code: 'unidad', name: 'Unidad' },
+]
+
+const STATE_KEY = 'podolife-qa-state-v2'
 const SESSION_KEY = 'podolife-qa-session'
 
 function seed(scenario: Scenario): QaState {
@@ -61,8 +75,11 @@ function seed(scenario: Scenario): QaState {
       warehouses: [],
       paymentMethods: [],
       staff: [],
+      compensation: {},
       services: [],
       items: [],
+      commissionRules: [],
+      reviewFlags: [],
       importRuns: [],
     }
   }
@@ -112,6 +129,7 @@ function seed(scenario: Scenario): QaState {
         isActive: true,
         hasBaseSalary: true,
         fromInitialLoad: true,
+        sourceKey: 'staff:qa-tecnico-a',
       },
       {
         id: 'qa-s2',
@@ -121,6 +139,7 @@ function seed(scenario: Scenario): QaState {
         isActive: true,
         hasBaseSalary: false,
         fromInitialLoad: true,
+        sourceKey: 'staff:qa-tecnico-b',
       },
       {
         id: 'qa-s3',
@@ -130,8 +149,14 @@ function seed(scenario: Scenario): QaState {
         isActive: true,
         hasBaseSalary: true,
         fromInitialLoad: false,
+        sourceKey: null,
       },
     ],
+    compensation: {
+      'qa-s1': { validFrom: '2026-06-15', monthlyBaseSalary: '1000.00', salaryDayDivisor: 30 },
+      'qa-s2': { validFrom: '2026-06-15', monthlyBaseSalary: null, salaryDayDivisor: 30 },
+      'qa-s3': { validFrom: '2026-06-15', monthlyBaseSalary: '900.00', salaryDayDivisor: 30 },
+    },
     services: [
       {
         id: 'qa-sv1',
@@ -141,6 +166,7 @@ function seed(scenario: Scenario): QaState {
         currentPrice: '100.00',
         isActive: true,
         fromInitialLoad: true,
+        sourceKey: 'srv:qa-con-tarifa',
       },
       {
         id: 'qa-sv2',
@@ -150,6 +176,7 @@ function seed(scenario: Scenario): QaState {
         currentPrice: null,
         isActive: true,
         fromInitialLoad: true,
+        sourceKey: 'srv:qa-sin-tarifa',
       },
       {
         id: 'qa-sv3',
@@ -159,6 +186,7 @@ function seed(scenario: Scenario): QaState {
         currentPrice: '50.00',
         isActive: false,
         fromInitialLoad: false,
+        sourceKey: null,
       },
     ],
     items: [
@@ -167,37 +195,127 @@ function seed(scenario: Scenario): QaState {
         sku: 'QA-PROD-1',
         name: 'Producto demo',
         kind: 'producto',
+        unitCode: 'unidad',
         unitName: 'Unidad',
         minStock: '2',
         currentPrice: '75.00',
         isActive: true,
         fromInitialLoad: true,
+        sourceKey: 'item:qa-producto',
       },
       {
         id: 'qa-i2',
         sku: null,
         name: 'Producto demo sin precio',
         kind: 'producto',
+        unitCode: 'frasco',
         unitName: 'Frasco',
         minStock: null,
         currentPrice: null,
         isActive: true,
         fromInitialLoad: true,
+        sourceKey: 'item:qa-producto-sin-precio',
       },
       {
         id: 'qa-i3',
         sku: 'QA-SUM-1',
         name: 'Suministro demo',
         kind: 'suministro',
+        unitCode: 'caja',
         unitName: 'Caja',
         minStock: '1',
         currentPrice: null,
         isActive: true,
         fromInitialLoad: true,
+        sourceKey: 'item:qa-suministro',
       },
+    ],
+    commissionRules: [
+      {
+        id: 'qa-r1',
+        name: 'Comisión demo por productos',
+        appliesTo: 'producto',
+        rate: '0.1',
+        serviceId: null,
+        serviceName: null,
+        validFrom: '2026-06-15',
+        validTo: null,
+        notes: 'Regla ficticia de QA.',
+        isActive: true,
+        fromInitialLoad: true,
+        sourceKey: 'rule:producto',
+      },
+    ],
+    reviewFlags: [
+      qaFlag(
+        'qa-f1',
+        'item',
+        'item:qa-producto-sin-precio',
+        'sale_price',
+        'conflicto',
+        'Precios contradictorios en la fuente (50 / 90). Precio pendiente de confirmar.',
+        [50, 90],
+      ),
+      qaFlag(
+        'qa-f2',
+        'service',
+        'srv:qa-sin-tarifa',
+        'price',
+        'observado',
+        'Tarifa pendiente. Importes observados en la fuente: 400 / 500 (3 registro(s)); no se asumen como tarifa.',
+        [400, 500],
+      ),
+      qaFlag(
+        'qa-f3',
+        'service',
+        'srv:qa-sin-tarifa',
+        'duration_minutes',
+        'ausente',
+        'Duración pendiente: la fuente no la registra. Se exigirá al habilitar la agenda.',
+        [],
+      ),
+      qaFlag(
+        'qa-f4',
+        'staff',
+        'staff:qa-tecnico-b',
+        'monthly_base_salary',
+        'ausente',
+        'Sin monto de salario mensual en la fuente. Base salarial pendiente.',
+        [],
+      ),
+      qaFlag(
+        'qa-f5',
+        'commission',
+        'rule:servicio',
+        'rate',
+        'variable',
+        'Comisión por servicios: porcentajes distintos en la fuente (40 % / 50 %). No se cargó una regla única; definir en Configuración.',
+        [0.4, 0.5],
+      ),
+      qaFlag(
+        'qa-f6',
+        'general',
+        null,
+        'salary_day_divisor',
+        'ausente',
+        'No se encontró el divisor diario en fórmulas de la planilla. Se aplicó 30; confirmar.',
+        [],
+      ),
     ],
     importRuns: [],
   }
+}
+
+function qaFlag(
+  id: string,
+  entity: ReviewFlag['entity'],
+  entityKey: string | null,
+  field: string,
+  reason: ReviewFlag['reason'],
+  message: string,
+  observed: number[],
+): ReviewFlag {
+  return { id, entity, entityKey, field, reason, message, observed, resolvedAt: null, resolution: null }
 }
 
 function readScenarioFromUrl(): Scenario | null {
@@ -315,6 +433,18 @@ export function createQaGateway(): DataGateway {
 
   const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name, 'es')
 
+  /** Igual que los disparadores de la base: guardar un valor resuelve su campo pendiente. */
+  function resolveFlags(entityKey: string | null, fields: string[]) {
+    if (!entityKey) return persist(state)
+    const now = new Date().toISOString()
+    state.reviewFlags = state.reviewFlags.map((f) =>
+      !f.resolvedAt && f.entityKey === entityKey && fields.includes(f.field)
+        ? { ...f, resolvedAt: now, resolution: 'valor' as const }
+        : f,
+    )
+    persist(state)
+  }
+
   return {
     kind: 'qa',
     auth: {
@@ -368,7 +498,10 @@ export function createQaGateway(): DataGateway {
     catalog: {
       async staff() {
         await guard()
-        return [...state.staff]
+        return state.staff.map((m) => ({
+          ...m,
+          hasBaseSalary: Boolean(state.compensation[m.id]?.monthlyBaseSalary),
+        }))
       },
       async services() {
         await guard()
@@ -378,10 +511,150 @@ export function createQaGateway(): DataGateway {
         await guard()
         return [...state.items]
       },
+      async units() {
+        await guard()
+        return [...QA_UNITS]
+      },
       async importRuns() {
         await guard()
         return [...state.importRuns]
       },
+      async saveItem(id, input) {
+        await guard()
+        if (input.sku && state.items.some((i) => i.sku === input.sku && i.id !== id)) {
+          throw new AppError('duplicate', 'Ya existe un registro con ese código o nombre.')
+        }
+        const unitName = QA_UNITS.find((u) => u.code === input.unitCode)?.name ?? input.unitCode
+        const fields = {
+          name: input.name,
+          sku: input.sku,
+          kind: input.kind,
+          unitCode: input.unitCode,
+          unitName,
+          minStock: input.minStock === null ? null : String(input.minStock),
+          isActive: input.isActive,
+        }
+        if (id) {
+          state.items = state.items.map((i) => (i.id === id ? { ...i, ...fields } : i))
+        } else {
+          id = newId()
+          state.items.push({ id, ...fields, currentPrice: null, fromInitialLoad: false, sourceKey: null })
+        }
+        persist(state)
+        return id
+      },
+      async setItemPrice(itemId, price) {
+        await guard()
+        const item = state.items.find((i) => i.id === itemId)
+        if (!item) throw new AppError('not_found', 'No se encontró el registro solicitado.')
+        item.currentPrice = price.toFixed(2)
+        resolveFlags(item.sourceKey, ['sale_price'])
+      },
+      async saveService(id, input) {
+        await guard()
+        if (id) {
+          state.services = state.services.map((sv) => (sv.id === id ? { ...sv, ...input } : sv))
+          const service = state.services.find((sv) => sv.id === id)
+          if (input.durationMinutes !== null) resolveFlags(service?.sourceKey ?? null, ['duration_minutes'])
+        } else {
+          id = newId()
+          state.services.push({
+            id,
+            ...input,
+            categoryName: null,
+            currentPrice: null,
+            fromInitialLoad: false,
+            sourceKey: null,
+          })
+        }
+        persist(state)
+        return id
+      },
+      async setServicePrice(serviceId, price) {
+        await guard()
+        const service = state.services.find((sv) => sv.id === serviceId)
+        if (!service) throw new AppError('not_found', 'No se encontró el registro solicitado.')
+        service.currentPrice = price.toFixed(2)
+        resolveFlags(service.sourceKey, ['price'])
+      },
+      async saveStaff(id, input) {
+        await guard()
+        if (id) {
+          const before = state.staff.find((m) => m.id === id)
+          state.staff = state.staff.map((m) => (m.id === id ? { ...m, ...input } : m))
+          if (before && before.isTechnician !== input.isTechnician) resolveFlags(before.sourceKey, ['is_technician'])
+        } else {
+          id = newId()
+          state.staff.push({ id, ...input, hasBaseSalary: false, fromInitialLoad: false, sourceKey: null })
+        }
+        persist(state)
+        return id
+      },
+      async compensation(staffId) {
+        await guard()
+        return state.compensation[staffId] ?? null
+      },
+      async setCompensation(staffId, input) {
+        await guard()
+        state.compensation[staffId] = {
+          validFrom: clinicDateKey(),
+          monthlyBaseSalary: input.monthlyBaseSalary === null ? null : input.monthlyBaseSalary.toFixed(2),
+          salaryDayDivisor: input.salaryDayDivisor,
+        }
+        if (input.monthlyBaseSalary !== null) {
+          resolveFlags(state.staff.find((m) => m.id === staffId)?.sourceKey ?? null, ['monthly_base_salary'])
+        }
+        persist(state)
+      },
+      async commissionRules() {
+        await guard()
+        return [...state.commissionRules]
+      },
+      async saveCommissionRule(id, input) {
+        await guard()
+        const serviceName = state.services.find((sv) => sv.id === input.serviceId)?.name ?? null
+        const fields = {
+          name: input.name,
+          appliesTo: input.appliesTo,
+          rate: String(input.rate),
+          serviceId: input.appliesTo === 'servicio' ? input.serviceId : null,
+          serviceName: input.appliesTo === 'servicio' ? serviceName : null,
+          validFrom: input.validFrom,
+          notes: input.notes,
+          isActive: input.isActive,
+        }
+        let rule: CommissionRule
+        if (id) {
+          state.commissionRules = state.commissionRules.map((r) => (r.id === id ? { ...r, ...fields } : r))
+          rule = state.commissionRules.find((r) => r.id === id)!
+        } else {
+          rule = { id: newId(), ...fields, validTo: null, fromInitialLoad: false, sourceKey: null }
+          state.commissionRules.push(rule)
+        }
+        resolveFlags(rule.sourceKey, ['rate'])
+        const serviceKey = state.services.find((sv) => sv.id === rule.serviceId)?.sourceKey
+        resolveFlags(
+          rule.appliesTo === 'servicio' && serviceKey
+            ? `rule:servicio-${serviceKey.slice(4)}`
+            : `rule:${rule.appliesTo}`,
+          ['rate'],
+        )
+      },
+      async reviewFlags() {
+        await guard()
+        return [...state.reviewFlags]
+      },
+      async resolveReviewFlag(id, resolution) {
+        await guard()
+        state.reviewFlags = state.reviewFlags.map((f) =>
+          f.id === id ? { ...f, resolvedAt: new Date().toISOString(), resolution } : f,
+        )
+        persist(state)
+      },
+    },
+    subscribe() {
+      // QA: los datos viven en la pestaña; no hay otros dispositivos que sincronizar.
+      return () => {}
     },
     async ping() {
       await guard()

@@ -28,7 +28,7 @@ begin
   end if;
 
   perform set_config('app.importing', 'on', true);
-  drop table if exists _src_cat, _src_srv, _src_sprice, _src_item, _src_iprice, _src_staff, _src_comp, _src_rule;
+  drop table if exists _src_cat, _src_srv, _src_sprice, _src_item, _src_iprice, _src_staff, _src_comp, _src_rule, _src_flag;
 
   -- Categorías de servicio -------------------------------------------------
   create temp table _src_cat on commit drop as
@@ -242,6 +242,30 @@ begin
   )
   select count(*) filter (where inserted), count(*) filter (where not inserted) into v_ins, v_upd from up;
   v_summary := v_summary || jsonb_build_object('commission_rules',
+    jsonb_build_object('received', v_received, 'inserted', v_ins, 'updated', v_upd, 'kept_user_edits', v_kept));
+
+  -- Campos pendientes de revisión --------------------------------------------------------
+  -- Una señal ya resuelta por el administrador no se reabre ni se modifica.
+  create temp table _src_flag on commit drop as
+    select * from jsonb_to_recordset(coalesce(payload->'review_flags', '[]'::jsonb))
+      as x(source_key text, entity text, entity_key text, field text, reason text, message text, observed jsonb);
+  select count(*) into v_received from _src_flag;
+  select count(*) into v_kept from _src_flag s join public.catalog_review_flags t using (source_key)
+    where t.resolved_at is not null;
+  with up as (
+    insert into public.catalog_review_flags as t (source_key, entity, entity_key, field, reason, message, observed)
+    select source_key, entity, entity_key, field, reason, message, coalesce(observed, '[]'::jsonb) from _src_flag
+    on conflict (source_key) do update
+      set entity = excluded.entity, entity_key = excluded.entity_key, field = excluded.field,
+          reason = excluded.reason, message = excluded.message, observed = excluded.observed
+      where t.resolved_at is null
+        and (t.entity, t.entity_key, t.field, t.reason, t.message, t.observed)
+            is distinct from (excluded.entity, excluded.entity_key, excluded.field, excluded.reason,
+                              excluded.message, excluded.observed)
+    returning (xmax = 0) as inserted
+  )
+  select count(*) filter (where inserted), count(*) filter (where not inserted) into v_ins, v_upd from up;
+  v_summary := v_summary || jsonb_build_object('review_flags',
     jsonb_build_object('received', v_received, 'inserted', v_ins, 'updated', v_upd, 'kept_user_edits', v_kept));
 
   insert into public.import_runs (source_name, source_checksum, summary)

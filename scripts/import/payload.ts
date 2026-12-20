@@ -84,6 +84,17 @@ export const payloadSchema = z
         notes: z.string().nullable().optional(),
       }),
     ),
+    review_flags: z.array(
+      z.object({
+        source_key: key,
+        entity: z.enum(['item', 'service', 'staff', 'commission', 'general']),
+        entity_key: key.nullable(),
+        field: z.string().regex(/^[a-z_]{2,40}$/),
+        reason: z.enum(['ausente', 'conflicto', 'variable', 'inferido', 'observado']),
+        message: z.string().min(1).max(500),
+        observed: z.array(z.number().finite()).max(50),
+      }),
+    ),
   })
   .superRefine((p, ctx) => {
     const unique = (label: string, keys: string[]) => {
@@ -105,6 +116,10 @@ export const payloadSchema = z
       'staff_members',
       p.staff_members.map((s) => s.source_key),
     )
+    unique(
+      'review_flags',
+      p.review_flags.map((s) => s.source_key),
+    )
     const products = new Set(p.items.filter((i) => i.kind === 'producto').map((i) => i.source_key))
     for (const price of p.item_prices) {
       if (!products.has(price.item_key)) {
@@ -117,6 +132,7 @@ export const payloadSchema = z
   })
 
 export type ImportPayload = z.infer<typeof payloadSchema>
+export type ReviewFlag = ImportPayload['review_flags'][number]
 
 export function emptyPayload(sourceName: string, checksum: string): ImportPayload {
   return {
@@ -130,6 +146,7 @@ export function emptyPayload(sourceName: string, checksum: string): ImportPayloa
     staff_members: [],
     staff_compensation: [],
     commission_rules: [],
+    review_flags: [],
   }
 }
 

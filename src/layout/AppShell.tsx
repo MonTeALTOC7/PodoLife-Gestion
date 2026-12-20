@@ -9,6 +9,7 @@ import { ShortcutsDialog } from './ShortcutsDialog'
 import { Sidebar } from './Sidebar'
 import { Topbar } from './Topbar'
 import { useHotkeys } from './useHotkeys'
+import { useRealtimeSync } from './useRealtimeSync'
 
 const COLLAPSE_KEY = 'podolife-sidebar-collapsed'
 
@@ -53,6 +54,8 @@ export function AppShell() {
     }),
     [],
   )
+
+  useRealtimeSync()
 
   useHotkeys({
     onPalette: () => setPaletteOpen(true),

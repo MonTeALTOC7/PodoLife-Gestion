@@ -60,6 +60,27 @@ export interface StaffMember {
   /** Hay base salarial vigente registrada (el monto no se expone en listados). */
   hasBaseSalary: boolean
   fromInitialLoad: boolean
+  /** Identificador estable de la carga inicial (null = creado en la aplicación). */
+  sourceKey: string | null
+}
+
+export interface StaffInput {
+  fullName: string
+  roleTitle: string | null
+  isTechnician: boolean
+  isActive: boolean
+}
+
+/** Base salarial vigente de una persona (solo se consulta al editarla). */
+export interface Compensation {
+  validFrom: string
+  monthlyBaseSalary: string | null
+  salaryDayDivisor: number
+}
+
+export interface CompensationInput {
+  monthlyBaseSalary: number | null
+  salaryDayDivisor: number
 }
 
 export interface ServiceRow {
@@ -71,6 +92,13 @@ export interface ServiceRow {
   currentPrice: string | null
   isActive: boolean
   fromInitialLoad: boolean
+  sourceKey: string | null
+}
+
+export interface ServiceInput {
+  name: string
+  durationMinutes: number | null
+  isActive: boolean
 }
 
 export type ItemKind = 'producto' | 'suministro'
@@ -81,10 +109,70 @@ export interface ItemRow {
   kind: ItemKind
   unitName: string
   minStock: string | null
+  unitCode: string
   /** Precio de venta vigente (solo productos). */
   currentPrice: string | null
   isActive: boolean
   fromInitialLoad: boolean
+  sourceKey: string | null
+}
+
+export interface ItemInput {
+  name: string
+  sku: string | null
+  kind: ItemKind
+  unitCode: string
+  minStock: number | null
+  isActive: boolean
+}
+
+export interface Unit {
+  code: string
+  name: string
+}
+
+export type CommissionTarget = 'servicio' | 'producto' | 'equipo'
+
+export interface CommissionRule {
+  id: string
+  name: string
+  appliesTo: CommissionTarget
+  /** Fracción (0.2 = 20 %), como texto exacto de la base de datos. */
+  rate: string
+  serviceId: string | null
+  serviceName: string | null
+  validFrom: string
+  validTo: string | null
+  notes: string | null
+  isActive: boolean
+  fromInitialLoad: boolean
+  sourceKey: string | null
+}
+
+export interface CommissionRuleInput {
+  name: string
+  appliesTo: CommissionTarget
+  rate: number
+  serviceId: string | null
+  validFrom: string
+  notes: string | null
+  isActive: boolean
+}
+
+export type ReviewEntity = 'item' | 'service' | 'staff' | 'commission' | 'general'
+export type ReviewReason = 'ausente' | 'conflicto' | 'variable' | 'inferido' | 'observado'
+
+/** Campo de catálogo pendiente tras la carga inicial (dato ausente o contradictorio en la fuente). */
+export interface ReviewFlag {
+  id: string
+  entity: ReviewEntity
+  entityKey: string | null
+  field: string
+  reason: ReviewReason
+  message: string
+  observed: number[]
+  resolvedAt: string | null
+  resolution: 'valor' | 'confirmado' | 'descartado' | null
 }
 
 export interface ImportRun {

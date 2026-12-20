@@ -1,8 +1,9 @@
-import { Boxes } from 'lucide-react'
+import { Boxes, Pencil, Plus } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router'
 import { Alert } from '@/components/ui/Alert'
 import { Badge } from '@/components/ui/Badge'
+import { Button, IconButton } from '@/components/ui/Button'
 import { Card } from '@/components/ui/Card'
 import { DataTable, type Column } from '@/components/ui/DataTable'
 import { EmptyState } from '@/components/ui/EmptyState'
@@ -15,7 +16,11 @@ import { getModule } from '@/navigation/modules'
 import type { ItemKind, ItemRow } from '@/types/domain'
 import { IntentNotice } from '../IntentNotice'
 import { PhaseBadge } from '../PhaseBadge'
-import { ActiveBadge, PendingBadge } from './StatusBadge'
+import { ActiveBadge } from './StatusBadge'
+import { ItemEditor } from './editors'
+import { FlagBadge } from './review'
+import { useOpenFlags } from './review-flags'
+import { useEditTarget } from './useEditTarget'
 import { CatalogToolbar, StatTile } from './CatalogToolbar'
 import { matchesStatus, type StatusFilter } from './status'
 
@@ -24,7 +29,7 @@ const KIND_OPTIONS = [
   { value: 'suministro', label: 'Suministros' },
 ] as const
 
-function columnsFor(kind: ItemKind): Column<ItemRow>[] {
+function columnsFor(kind: ItemKind, flags: ReturnType<typeof useOpenFlags>): Column<ItemRow>[] {
   const base: Column<ItemRow>[] = [
     {
       key: 'name',
@@ -59,7 +64,12 @@ function columnsFor(kind: ItemKind): Column<ItemRow>[] {
       key: 'price',
       header: 'Precio vigente',
       className: 'text-right tabular-nums',
-      cell: (r) => (r.currentPrice ? formatCurrency(r.currentPrice) : <PendingBadge>Por confirmar</PendingBadge>),
+      cell: (r) =>
+        r.currentPrice ? (
+          formatCurrency(r.currentPrice)
+        ) : (
+          <FlagBadge flag={flags.find(r.sourceKey, 'sale_price')} fallback="Por confirmar" />
+        ),
     })
   }
   base.push({ key: 'status', header: 'Estado', cell: (r) => <ActiveBadge active={r.isActive} /> })
@@ -72,6 +82,8 @@ export function InventarioPage() {
   const [kind, setKind] = useState<ItemKind>('producto')
   const [search, setSearch] = useState('')
   const [status, setStatus] = useState<StatusFilter>('activos')
+  const flags = useOpenFlags()
+  const editor = useEditTarget(query.data)
 
   const rows = useMemo(() => {
     const q = normalizeSearch(search)
@@ -88,7 +100,16 @@ export function InventarioPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader eyebrow={<PhaseBadge module={module} />} title={module.label} description={module.summary} />
+      <PageHeader
+        eyebrow={<PhaseBadge module={module} />}
+        title={module.label}
+        description={module.summary}
+        actions={
+          <Button icon={<Plus className="size-4" />} onClick={() => editor.open('new')}>
+            {kind === 'producto' ? 'Agregar producto' : 'Agregar suministro'}
+          </Button>
+        }
+      />
       <IntentNotice module={module} />
       <Alert tone="info" title="Artículos sin movimientos">
         Se diferencia el producto comercial (se vende) del suministro clínico (se consume en la atención). Las
@@ -152,8 +173,13 @@ export function InventarioPage() {
                 ) : (
                   <DataTable
                     rows={rows}
-                    columns={columnsFor(kind)}
+                    columns={columnsFor(kind, flags)}
                     getRowKey={(r) => r.id}
+                    actions={(r) => (
+                      <IconButton label={`Editar ${r.name}`} size="sm" onClick={() => editor.open(r)}>
+                        <Pencil className="size-4" />
+                      </IconButton>
+                    )}
                     caption={kind === 'producto' ? 'Productos comerciales' : 'Suministros clínicos'}
                   />
                 )}
@@ -165,6 +191,7 @@ export function InventarioPage() {
           }
         </QueryState>
       </Card>
+      <ItemEditor target={editor.target} kind={kind} onClose={editor.close} />
     </div>
   )
 }

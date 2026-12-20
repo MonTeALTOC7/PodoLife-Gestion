@@ -1,4 +1,13 @@
-import { Building2, CreditCard, DatabaseZap, MapPin, ShieldCheck, Warehouse } from 'lucide-react'
+import {
+  Building2,
+  ClipboardCheck,
+  CreditCard,
+  DatabaseZap,
+  MapPin,
+  Percent,
+  ShieldCheck,
+  Warehouse,
+} from 'lucide-react'
 import type { ReactNode } from 'react'
 import { Navigate, NavLink, useParams } from 'react-router'
 import { PageHeader } from '@/components/ui/PageHeader'
@@ -7,7 +16,9 @@ import { getModule } from '@/navigation/modules'
 import { PhaseBadge } from '../PhaseBadge'
 import { AccountSection } from './AccountSection'
 import { ClinicSection } from './ClinicSection'
+import { CommissionSection } from './CommissionSection'
 import { ImportSection } from './ImportSection'
+import { ReviewSection } from './ReviewSection'
 import { BranchesSection, PaymentMethodsSection, WarehousesSection } from './sections'
 
 interface SettingsTab {
@@ -31,6 +42,18 @@ const SETTINGS_TABS: SettingsTab[] = [
     label: 'Medios de pago',
     icon: <CreditCard className="size-4" />,
     render: () => <PaymentMethodsSection />,
+  },
+  {
+    slug: 'comisiones',
+    label: 'Comisiones',
+    icon: <Percent className="size-4" />,
+    render: () => <CommissionSection />,
+  },
+  {
+    slug: 'pendientes',
+    label: 'Pendientes de carga',
+    icon: <ClipboardCheck className="size-4" />,
+    render: () => <ReviewSection />,
   },
   {
     slug: 'carga-inicial',

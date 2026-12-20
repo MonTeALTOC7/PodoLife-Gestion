@@ -53,11 +53,28 @@ declare
   first jsonb := public.admin_import_catalog(current_setting('app.payload')::jsonb);
   second jsonb := public.admin_import_catalog(current_setting('app.payload')::jsonb);
 begin
-  assert (first #>> '{items,inserted}')::int = 4, 'artículos: ' || first::text;
-  assert (first #>> '{item_prices,inserted}')::int = 1, 'precios: ' || first::text;
-  assert (first #>> '{staff_compensation,inserted}')::int = 2, 'compensación: ' || first::text;
-  assert (first #>> '{commission_rules,inserted}')::int = 1, 'reglas: ' || first::text;
+  -- Libro ficticio con la estructura real: 8 productos + 13 insumos, 7 precios, 4 empleados, 3 reglas.
+  assert (first #>> '{items,inserted}')::int = 21, 'artículos: ' || first::text;
+  assert (select count(*) from public.items where kind = 'producto') = 8, 'productos';
+  assert (select count(*) from public.items where kind = 'suministro') = 13, 'insumos';
+  assert (first #>> '{item_prices,inserted}')::int = 7, 'precios: ' || first::text;
+  assert (first #>> '{staff_members,inserted}')::int = 4, 'personal: ' || first::text;
+  assert (select count(*) from public.staff_compensation where monthly_base_salary is not null) = 3, 'salarios';
+  assert (first #>> '{services,inserted}')::int = 4, 'servicios: ' || first::text;
+  assert (first #>> '{service_prices,inserted}')::int = 0, 'sin tarifas inventadas';
+  assert (first #>> '{commission_rules,inserted}')::int = 3, 'reglas: ' || first::text;
+  assert (select rate from public.commission_rules where source_key = 'rule:producto') = 0.2, 'regla productos';
+  assert (select rate from public.commission_rules where source_key = 'rule:equipo') = 0.04, 'regla equipo';
+  assert (first #>> '{review_flags,inserted}')::int = jsonb_array_length(current_setting('app.payload')::jsonb->'review_flags'),
+    'campos pendientes: ' || first::text;
+  assert exists (select 1 from public.catalog_review_flags where entity_key = 'item:crema-de-sebo'
+                   and field = 'sale_price' and reason = 'conflicto' and observed = '[300, 920]'::jsonb), 'conflicto sebo';
+  assert not exists (select 1 from public.item_prices p join public.items i on i.id = p.item_id
+                      where i.source_key = 'item:crema-de-sebo'), 'sebo sin precio';
+  -- Repetir la carga no duplica ni cambia nada.
   assert (second #>> '{items,inserted}')::int = 0 and (second #>> '{items,updated}')::int = 0, 'idempotencia: ' || second::text;
+  assert (second #>> '{item_prices,inserted}')::int = 0 and (second #>> '{review_flags,inserted}')::int = 0, 'idempotencia 2';
+  assert (select count(*) from public.items) = 21 and (select count(*) from public.item_prices) = 7, 'sin duplicados';
 end $$;
 rollback;
 SQL

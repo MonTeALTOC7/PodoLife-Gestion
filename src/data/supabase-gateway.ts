@@ -5,9 +5,11 @@ import type {
   Branch,
   BranchInput,
   ClinicSettings,
+  CommissionRule,
   ImportRun,
   PaymentMethod,
   PaymentMethodInput,
+  ReviewFlag,
   SessionUser,
   Warehouse,
   WarehouseInput,
@@ -88,6 +90,15 @@ const paymentMethodToRow = (i: Partial<PaymentMethodInput>): Row =>
     sort_order: i.sortOrder,
     is_active: i.isActive,
   })
+
+/** Alta o edición de una fila; devuelve su id. */
+async function save(client: SupabaseClient, table: string, id: string | null, row: Row): Promise<string> {
+  const query = id
+    ? client.from(table).update(row).eq('id', id).select('id').single()
+    : client.from(table).insert(row).select('id').single()
+  const saved = await run<Row>(query)
+  return saved.id as string
+}
 
 function stripUndefined(row: Row): Row {
   return Object.fromEntries(Object.entries(row).filter(([, v]) => v !== undefined))
@@ -210,6 +221,7 @@ export function createSupabaseGateway(config: SupabaseClientConfig): DataGateway
             isActive: r.is_active as boolean,
             hasBaseSalary: pickCurrentPrice(comp, (c) => c.monthly_base_salary, today) !== null,
             fromInitialLoad: r.source_key !== null,
+            sourceKey: (r.source_key as string | null) ?? null,
           }
         })
       },
@@ -235,6 +247,7 @@ export function createSupabaseGateway(config: SupabaseClientConfig): DataGateway
           ),
           isActive: r.is_active as boolean,
           fromInitialLoad: r.source_key !== null,
+          sourceKey: (r.source_key as string | null) ?? null,
         }))
       },
       async items() {
@@ -243,7 +256,7 @@ export function createSupabaseGateway(config: SupabaseClientConfig): DataGateway
           client
             .from('items')
             .select(
-              'id, sku, name, kind, min_stock, is_active, source_key, units(name), item_prices(valid_from, sale_price)',
+              'id, sku, name, kind, unit_code, min_stock, is_active, source_key, units(name), item_prices(valid_from, sale_price)',
             )
             .order('name'),
         )
@@ -252,6 +265,7 @@ export function createSupabaseGateway(config: SupabaseClientConfig): DataGateway
           sku: (r.sku as string | null) ?? null,
           name: r.name as string,
           kind: r.kind as 'producto' | 'suministro',
+          unitCode: r.unit_code as string,
           unitName: (r.units as { name: string } | null)?.name ?? '—',
           minStock: r.min_stock === null ? null : String(r.min_stock),
           currentPrice: pickCurrentPrice(
@@ -261,7 +275,12 @@ export function createSupabaseGateway(config: SupabaseClientConfig): DataGateway
           ),
           isActive: r.is_active as boolean,
           fromInitialLoad: r.source_key !== null,
+          sourceKey: (r.source_key as string | null) ?? null,
         }))
+      },
+      async units() {
+        const rows = await run<Row[]>(client.from('units').select('code, name').eq('is_active', true).order('name'))
+        return rows.map((r) => ({ code: r.code as string, name: r.name as string }))
       },
       async importRuns() {
         const rows = await run<Row[]>(
@@ -279,6 +298,169 @@ export function createSupabaseGateway(config: SupabaseClientConfig): DataGateway
           }),
         )
       },
+      async saveItem(id, input) {
+        const row = {
+          name: input.name,
+          sku: input.sku,
+          kind: input.kind,
+          unit_code: input.unitCode,
+          min_stock: input.minStock,
+          is_active: input.isActive,
+        }
+        return save(client, 'items', id, row)
+      },
+      async setItemPrice(itemId, price) {
+        await run(
+          client
+            .from('item_prices')
+            .upsert(
+              { item_id: itemId, valid_from: clinicDateKey(), sale_price: price },
+              { onConflict: 'item_id,valid_from' },
+            )
+            .select('id'),
+        )
+      },
+      async saveService(id, input) {
+        return save(client, 'services', id, {
+          name: input.name,
+          duration_minutes: input.durationMinutes,
+          is_active: input.isActive,
+        })
+      },
+      async setServicePrice(serviceId, price) {
+        await run(
+          client
+            .from('service_prices')
+            .upsert(
+              { service_id: serviceId, valid_from: clinicDateKey(), price },
+              { onConflict: 'service_id,valid_from' },
+            )
+            .select('id'),
+        )
+      },
+      async saveStaff(id, input) {
+        return save(client, 'staff_members', id, {
+          full_name: input.fullName,
+          role_title: input.roleTitle,
+          is_technician: input.isTechnician,
+          is_active: input.isActive,
+        })
+      },
+      async compensation(staffId) {
+        const rows = await run<Row[]>(
+          client
+            .from('staff_compensation')
+            .select('valid_from, monthly_base_salary, salary_day_divisor')
+            .eq('staff_id', staffId)
+            .lte('valid_from', clinicDateKey())
+            .order('valid_from', { ascending: false })
+            .limit(1),
+        )
+        const r = rows[0]
+        return r
+          ? {
+              validFrom: r.valid_from as string,
+              monthlyBaseSalary: r.monthly_base_salary === null ? null : String(r.monthly_base_salary),
+              salaryDayDivisor: r.salary_day_divisor as number,
+            }
+          : null
+      },
+      async setCompensation(staffId, input) {
+        await run(
+          client
+            .from('staff_compensation')
+            .upsert(
+              {
+                staff_id: staffId,
+                valid_from: clinicDateKey(),
+                monthly_base_salary: input.monthlyBaseSalary,
+                salary_day_divisor: input.salaryDayDivisor,
+              },
+              { onConflict: 'staff_id,valid_from' },
+            )
+            .select('id'),
+        )
+      },
+      async commissionRules() {
+        const rows = await run<Row[]>(
+          client
+            .from('commission_rules')
+            .select(
+              'id, name, applies_to, rate, service_id, valid_from, valid_to, notes, is_active, source_key, services(name)',
+            )
+            .order('applies_to')
+            .order('name'),
+        )
+        return rows.map(
+          (r): CommissionRule => ({
+            id: r.id as string,
+            name: r.name as string,
+            appliesTo: r.applies_to as CommissionRule['appliesTo'],
+            rate: String(r.rate),
+            serviceId: (r.service_id as string | null) ?? null,
+            serviceName: (r.services as { name: string } | null)?.name ?? null,
+            validFrom: r.valid_from as string,
+            validTo: (r.valid_to as string | null) ?? null,
+            notes: (r.notes as string | null) ?? null,
+            isActive: r.is_active as boolean,
+            fromInitialLoad: r.source_key !== null,
+            sourceKey: (r.source_key as string | null) ?? null,
+          }),
+        )
+      },
+      async saveCommissionRule(id, input) {
+        await save(client, 'commission_rules', id, {
+          name: input.name,
+          applies_to: input.appliesTo,
+          rate: input.rate,
+          service_id: input.appliesTo === 'servicio' ? input.serviceId : null,
+          valid_from: input.validFrom,
+          notes: input.notes,
+          is_active: input.isActive,
+        })
+      },
+      async reviewFlags() {
+        const rows = await run<Row[]>(
+          client
+            .from('catalog_review_flags')
+            .select('id, entity, entity_key, field, reason, message, observed, resolved_at, resolution')
+            .order('entity')
+            .order('created_at'),
+        )
+        return rows.map(
+          (r): ReviewFlag => ({
+            id: r.id as string,
+            entity: r.entity as ReviewFlag['entity'],
+            entityKey: (r.entity_key as string | null) ?? null,
+            field: r.field as string,
+            reason: r.reason as ReviewFlag['reason'],
+            message: r.message as string,
+            observed: ((r.observed as unknown[]) ?? []).map(Number),
+            resolvedAt: (r.resolved_at as string | null) ?? null,
+            resolution: (r.resolution as ReviewFlag['resolution']) ?? null,
+          }),
+        )
+      },
+      async resolveReviewFlag(id, resolution) {
+        const { data } = await client.auth.getUser()
+        await run(
+          client
+            .from('catalog_review_flags')
+            .update({ resolved_at: new Date().toISOString(), resolved_by: data.user?.id ?? null, resolution })
+            .eq('id', id)
+            .select('id')
+            .single(),
+        )
+      },
+    },
+    subscribe(onChange) {
+      const channel = client
+        .channel('podolife-sincronizacion')
+        .on('postgres_changes', { event: '*', schema: 'public' }, (payload) => onChange(payload.table))
+        .subscribe()
+      return () => {
+        void client.removeChannel(channel)
+      }
     },
     async ping() {
       await run(

@@ -17,6 +17,7 @@ const ENTITY_LABEL: Record<string, string> = {
   staff_members: 'Personal',
   staff_compensation: 'Salarios',
   commission_rules: 'Comisiones',
+  review_flags: 'Pendientes',
 }
 
 function totals(run: ImportRun) {

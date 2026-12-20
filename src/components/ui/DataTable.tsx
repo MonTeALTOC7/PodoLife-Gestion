@@ -32,7 +32,7 @@ export function DataTable<T>({
   const primary = columns.find((c) => c.primary) ?? columns[0]
   return (
     <>
-      <div className="hidden overflow-x-auto md:block" tabIndex={0} role="region" aria-label={caption}>
+      <div className="relative hidden overflow-x-auto md:block" tabIndex={0} role="region" aria-label={caption}>
         <table className="w-full border-collapse text-sm">
           <caption className="sr-only">{caption}</caption>
           <thead>

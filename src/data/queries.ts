@@ -15,6 +15,10 @@ export const queryKeys = {
   services: ['catalog', 'services'] as const,
   items: ['catalog', 'items'] as const,
   importRuns: ['catalog', 'import-runs'] as const,
+  units: ['catalog', 'units'] as const,
+  compensation: (staffId: string) => ['catalog', 'compensation', staffId] as const,
+  commissionRules: ['catalog', 'commission-rules'] as const,
+  reviewFlags: ['catalog', 'review-flags'] as const,
 }
 
 export function useSettings() {
@@ -60,6 +64,48 @@ export const useItems = () => {
   const g = useGateway()
   return useQuery({ queryKey: queryKeys.items, queryFn: () => g.catalog.items() })
 }
+export const useUnits = () => {
+  const g = useGateway()
+  return useQuery({ queryKey: queryKeys.units, queryFn: () => g.catalog.units(), staleTime: 5 * 60_000 })
+}
+export const useCompensation = (staffId: string | null) => {
+  const g = useGateway()
+  return useQuery({
+    queryKey: queryKeys.compensation(staffId ?? '—'),
+    queryFn: () => g.catalog.compensation(staffId!),
+    enabled: staffId !== null,
+  })
+}
+export const useCommissionRules = () => {
+  const g = useGateway()
+  return useQuery({ queryKey: queryKeys.commissionRules, queryFn: () => g.catalog.commissionRules() })
+}
+export const useReviewFlags = () => {
+  const g = useGateway()
+  return useQuery({ queryKey: queryKeys.reviewFlags, queryFn: () => g.catalog.reviewFlags() })
+}
+
+/**
+ * Acción de catálogo con aviso de guardado e invalidación. Varias escrituras (p. ej. datos + precio)
+ * se agrupan en una sola acción para un único aviso.
+ */
+export function useCatalogAction<V>(
+  action: (g: ReturnType<typeof useGateway>, vars: V) => Promise<unknown>,
+  options: { success: string; error?: string; invalidate: QueryKey[] },
+) {
+  const g = useGateway()
+  const qc = useQueryClient()
+  const toast = useToast()
+  return useMutation({
+    mutationFn: (vars: V) => action(g, vars),
+    onSuccess: async () => {
+      toast.success(options.success)
+      await Promise.all(options.invalidate.map((queryKey) => qc.invalidateQueries({ queryKey })))
+    },
+    onError: (error) => toast.error(options.error ?? 'No se guardaron los cambios', toAppError(error).message),
+  })
+}
+
 export const useImportRuns = () => {
   const g = useGateway()
   return useQuery({ queryKey: queryKeys.importRuns, queryFn: () => g.catalog.importRuns() })
