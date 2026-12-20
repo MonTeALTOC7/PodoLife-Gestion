@@ -1,6 +1,6 @@
 import { LogIn } from 'lucide-react'
 import { lazy, Suspense, useState, type FormEvent } from 'react'
-import { Navigate, useLocation, useNavigate } from 'react-router'
+import { Link, Navigate, useLocation, useNavigate } from 'react-router'
 import { useAuth } from '@/auth/AuthContext'
 import { Alert } from '@/components/ui/Alert'
 import { Button } from '@/components/ui/Button'
@@ -18,7 +18,8 @@ export function LoginPage() {
   const { status, signIn } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
-  const from = (location.state as { from?: string } | null)?.from ?? '/'
+  const state = location.state as { from?: string; reason?: 'inactividad' } | null
+  const from = state?.from ?? '/'
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -56,6 +57,9 @@ export function LoginPage() {
         </Suspense>
       )}
       <form onSubmit={onSubmit} noValidate className="mt-6 flex flex-col gap-4">
+        {state?.reason === 'inactividad' && !error && (
+          <Alert tone="info">La sesión se cerró por inactividad. Ingrese nuevamente.</Alert>
+        )}
         {error && <Alert tone="danger">{error}</Alert>}
         <InputField
           label="Correo electrónico"
@@ -86,8 +90,10 @@ export function LoginPage() {
           Ingresar
         </Button>
       </form>
-      <p className="mt-6 text-xs text-ink-500">
-        ¿Olvidó su contraseña? El propietario puede restablecerla desde el panel de Supabase.
+      <p className="mt-6 text-sm">
+        <Link to="/recuperar" className="font-medium text-teal-700 underline-offset-4 hover:underline">
+          ¿Olvidó su contraseña?
+        </Link>
       </p>
     </AuthLayout>
   )

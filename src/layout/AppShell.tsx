@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState } from 'react'
 import { Outlet, useNavigate } from 'react-router'
+import { useIdleSignOut } from '@/auth/useIdleSignOut'
 import { MODULES } from '@/navigation/modules'
 import { CommandPalette } from './CommandPalette'
 import { MobileDrawer, MobileTabBar } from './MobileNav'
@@ -56,6 +57,7 @@ export function AppShell() {
   )
 
   useRealtimeSync()
+  useIdleSignOut()
 
   useHotkeys({
     onPalette: () => setPaletteOpen(true),

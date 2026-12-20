@@ -143,8 +143,18 @@ function crud<T, I>(
 }
 
 export function createSupabaseGateway(config: SupabaseClientConfig): DataGateway {
+  // El enlace de recuperación llega con `type=recovery` en el fragmento; el cliente lo consume al
+  // iniciar y emite PASSWORD_RECOVERY antes de que la página /restablecer se suscriba: se recuerda aquí.
+  let recoveryPending =
+    typeof window !== 'undefined' && /(^|[#&])type=recovery(&|$)/.test(window.location.hash.replace(/^#/, '&'))
+  const recoveryListeners = new Set<() => void>()
   const client = createClient(config.url, config.publishableKey, {
     auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
+  })
+  client.auth.onAuthStateChange((event) => {
+    if (event !== 'PASSWORD_RECOVERY') return
+    recoveryPending = true
+    for (const listener of recoveryListeners) setTimeout(listener, 0)
   })
 
   return {
@@ -189,16 +199,16 @@ export function createSupabaseGateway(config: SupabaseClientConfig): DataGateway
           }
           throw toAppError(error)
         }
+        recoveryPending = false
       },
       async signOutOthers() {
         const { error } = await client.auth.signOut({ scope: 'others' })
         if (error) throw toAppError(error)
       },
       onPasswordRecovery(listener) {
-        const { data } = client.auth.onAuthStateChange((event) => {
-          if (event === 'PASSWORD_RECOVERY') listener()
-        })
-        return () => data.subscription.unsubscribe()
+        recoveryListeners.add(listener)
+        if (recoveryPending) setTimeout(listener, 0)
+        return () => recoveryListeners.delete(listener)
       },
     },
     patients: createSupabasePatients(client),

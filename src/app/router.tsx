@@ -24,6 +24,16 @@ export function createAppRouter() {
     [
       { path: '/ingresar', element: <LoginPage />, errorElement: <RouteError /> },
       {
+        path: '/recuperar',
+        element: page(() => import('@/features/auth/RecoverPage'), 'RecoverPage'),
+        errorElement: <RouteError />,
+      },
+      {
+        path: '/restablecer',
+        element: page(() => import('@/features/auth/ResetPasswordPage'), 'ResetPasswordPage'),
+        errorElement: <RouteError />,
+      },
+      {
         path: '/',
         errorElement: <RouteError />,
         element: (

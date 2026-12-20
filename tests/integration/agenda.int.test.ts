@@ -312,3 +312,43 @@ describe('agenda: seguridad', () => {
     await outsider.auth.signOut()
   })
 })
+
+describe('recuperación de contraseña y sesiones', () => {
+  it('el enlace de recuperación permite definir una nueva contraseña', async () => {
+    const target = resolveTarget('local')
+    const link = await request<{ hashed_token?: string; properties?: { hashed_token?: string } }>(
+      target,
+      '/auth/v1/admin/generate_link',
+      { method: 'POST', body: JSON.stringify({ type: 'recovery', email: admin.email }) },
+    )
+    const tokenHash = link.hashed_token ?? link.properties?.hashed_token
+    expect(tokenHash).toBeTruthy()
+    const device = createClient(URL_LOCAL, PUBLISHABLE, { auth: { persistSession: false } })
+    const verified = await device.auth.verifyOtp({ type: 'recovery', token_hash: tokenHash! })
+    expect(verified.error).toBeNull()
+    const nueva = password()
+    const updated = await device.auth.updateUser({ password: nueva })
+    expect(updated.error).toBeNull()
+    // El enlace es de un solo uso.
+    const reused = await device.auth.verifyOtp({ type: 'recovery', token_hash: tokenHash! })
+    expect(reused.error).not.toBeNull()
+    admin.password = nueva
+    const fresh = createSupabaseGateway(config)
+    await fresh.auth.signIn(admin.email, nueva)
+    expect(await fresh.auth.isAdmin()).toBe(true)
+    await fresh.auth.signOut()
+  })
+
+  it('«cerrar sesión en otros dispositivos» revoca las demás sesiones y conserva la actual', async () => {
+    const keep = createSupabaseGateway(config)
+    const other = createClient(URL_LOCAL, PUBLISHABLE, { auth: { persistSession: false, autoRefreshToken: false } })
+    await keep.auth.signIn(admin.email, admin.password)
+    const signed = await other.auth.signInWithPassword({ email: admin.email, password: admin.password })
+    expect(signed.error).toBeNull()
+    await keep.auth.signOutOthers()
+    const refreshed = await other.auth.refreshSession()
+    expect(refreshed.error).not.toBeNull()
+    expect(await keep.auth.isAdmin()).toBe(true)
+    await keep.auth.signOut()
+  })
+})
