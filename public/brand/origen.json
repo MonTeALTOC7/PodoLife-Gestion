@@ -1,0 +1,34 @@
+{
+  "source": {
+    "name": "Logo PodoLifre.webp",
+    "width": 1254,
+    "height": 1254,
+    "sha256": "3d130bc1adb2a72b21f8cf463efa20360a5ccae329b45466e6d9361c732f9bfb"
+  },
+  "files": [
+    {
+      "path": "brand/podolife-logo.webp",
+      "width": 1200,
+      "height": 1200,
+      "sha256": "a22a9f65fc8eb11b802ed6116c9618a8d43d8ee84d7510e19fb62242194eca0e"
+    },
+    {
+      "path": "icons/icon-192.png",
+      "width": 192,
+      "height": 192,
+      "sha256": "79590305e8b5d35021240a9e372ce9f4b730a25d03a61312860677583474536c"
+    },
+    {
+      "path": "icons/icon-512.png",
+      "width": 512,
+      "height": 512,
+      "sha256": "ab30636d40d1ee995247b61e942afb348184df13610bd0668832dc890ccb31ca"
+    },
+    {
+      "path": "icons/icon-maskable-512.png",
+      "width": 512,
+      "height": 512,
+      "sha256": "10eaab3f652c278c9c60497862dfeca1742ac774cd566f442a65e07e007d82b4"
+    }
+  ]
+}
