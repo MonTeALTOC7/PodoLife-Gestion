@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# Aplica las migraciones en un PostgreSQL local efímero y ejecuta las pruebas SQL.
+# Requiere los binarios de PostgreSQL (initdb, pg_ctl, psql). No usa el proyecto cloud.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+PG_BIN="${PG_BIN:-$(ls -d /usr/lib/postgresql/*/bin 2>/dev/null | sort -V | tail -1)}"
+WORK="$(mktemp -d)"
+PORT="${PGTEST_PORT:-54329}"
+RUN_AS=()
+if [ "$(id -u)" = "0" ]; then
+  chown postgres "$WORK"
+  RUN_AS=(runuser -u postgres --)
+fi
+
+cleanup() {
+  "${RUN_AS[@]}" "$PG_BIN/pg_ctl" -D "$WORK/data" -m immediate stop >/dev/null 2>&1 || true
+  rm -rf "$WORK"
+}
+trap cleanup EXIT
+
+"${RUN_AS[@]}" "$PG_BIN/initdb" -D "$WORK/data" -U postgres --auth=trust -E UTF8 --locale=C.UTF-8 >/dev/null
+"${RUN_AS[@]}" "$PG_BIN/pg_ctl" -D "$WORK/data" -o "-p $PORT -k $WORK -c listen_addresses=''" -l "$WORK/log" -w start >/dev/null
+
+export PGOPTIONS="-c client_min_messages=warning"
+PSQL=("$PG_BIN/psql" -h "$WORK" -p "$PORT" -U postgres -d postgres -v ON_ERROR_STOP=1 -q -X)
+
+"${PSQL[@]}" -f "$ROOT/supabase/tests/shim_supabase.sql"
+for f in "$ROOT"/supabase/migrations/*.sql; do
+  echo "→ migración $(basename "$f")"
+  "${PSQL[@]}" -f "$f"
+done
+
+status=0
+for t in "$ROOT"/supabase/tests/test_*.sql; do
+  if "${PSQL[@]}" -f "$t"; then
+    echo "✓ $(basename "$t")"
+  else
+    echo "✗ $(basename "$t")"
+    status=1
+  fi
+done
+# Contrato importador (JS) ↔ función SQL: el documento generado por el extractor real se carga dos veces.
+if command -v node >/dev/null 2>&1; then
+  node "$ROOT/scripts/import/fixture-payload.ts" > "$WORK/payload.json"
+  chmod a+r "$WORK/payload.json"
+  if "${PSQL[@]}" -v payload="$(cat "$WORK/payload.json")" <<'SQL'
+begin;
+select set_config('app.payload', :'payload', true) is not null as payload_cargado \gset
+set local role service_role;
+do $$
+declare
+  first jsonb := public.admin_import_catalog(current_setting('app.payload')::jsonb);
+  second jsonb := public.admin_import_catalog(current_setting('app.payload')::jsonb);
+begin
+  -- Libro ficticio con la estructura real: 8 productos + 13 insumos, 7 precios, 4 empleados, 2 reglas (equipo inactiva).
+  assert (first #>> '{items,inserted}')::int = 21, 'artículos: ' || first::text;
+  assert (select count(*) from public.items where kind = 'producto') = 8, 'productos';
+  assert (select count(*) from public.items where kind = 'suministro') = 13, 'insumos';
+  assert (first #>> '{item_prices,inserted}')::int = 7, 'precios: ' || first::text;
+  assert (first #>> '{staff_members,inserted}')::int = 4, 'personal: ' || first::text;
+  assert (select count(*) from public.staff_compensation where monthly_base_salary is not null) = 3, 'salarios';
+  assert (first #>> '{services,inserted}')::int = 4, 'servicios: ' || first::text;
+  assert (first #>> '{service_prices,inserted}')::int = 0, 'sin tarifas inventadas';
+  assert (first #>> '{commission_rules,inserted}')::int = 2, 'reglas: ' || first::text;
+  assert (select rate = 0.2 and is_active from public.commission_rules where source_key = 'rule:producto'), 'regla productos';
+  assert (select rate = 0.04 and not is_active from public.commission_rules where source_key = 'rule:equipo'), 'equipo inactiva';
+  assert not exists (select 1 from public.commission_rules where applies_to = 'servicio'), 'sin reglas de servicio';
+  assert exists (select 1 from public.catalog_review_flags where entity_key = 'rule:equipo' and field = 'activation'
+                   and resolved_at is null), 'activación pendiente';
+  assert (first #>> '{review_flags,inserted}')::int = jsonb_array_length(current_setting('app.payload')::jsonb->'review_flags'),
+    'campos pendientes: ' || first::text;
+  assert exists (select 1 from public.catalog_review_flags where entity_key = 'item:crema-cebo'
+                   and field = 'sale_price' and reason = 'conflicto' and observed = '[300, 920]'::jsonb), 'conflicto sebo';
+  assert not exists (select 1 from public.item_prices p join public.items i on i.id = p.item_id
+                      where i.source_key = 'item:crema-cebo'), 'sebo sin precio';
+  -- Repetir la carga no duplica ni cambia nada.
+  assert (second #>> '{items,inserted}')::int = 0 and (second #>> '{items,updated}')::int = 0, 'idempotencia: ' || second::text;
+  assert (second #>> '{item_prices,inserted}')::int = 0 and (second #>> '{review_flags,inserted}')::int = 0, 'idempotencia 2';
+  assert (select count(*) from public.items) = 21 and (select count(*) from public.item_prices) = 7, 'sin duplicados';
+end $$;
+rollback;
+SQL
+  then
+    echo "✓ contrato importador ↔ admin_import_catalog"
+  else
+    echo "✗ contrato importador ↔ admin_import_catalog"
+    status=1
+  fi
+fi
+
+exit $status

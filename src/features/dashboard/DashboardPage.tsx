@@ -1,0 +1,203 @@
+import {
+  AlertTriangle,
+  CalendarDays,
+  HandCoins,
+  ListChecks,
+  Plus,
+  Receipt,
+  ShoppingBag,
+  Stethoscope,
+  Zap,
+} from 'lucide-react'
+import { useState, type ReactNode } from 'react'
+import { Link } from 'react-router'
+import { Card, CardHeader } from '@/components/ui/Card'
+import { PageHeader } from '@/components/ui/PageHeader'
+import { SegmentedControl } from '@/components/ui/SegmentedControl'
+import { Skeleton } from '@/components/ui/Skeleton'
+import { useSettings } from '@/data/queries'
+import { cn } from '@/lib/cn'
+import { clinicDateKey, formatDateKey, greetingFor } from '@/lib/format'
+import { QUICK_ACTIONS, getModule, quickActionHref, type ModuleId } from '@/navigation/modules'
+import { useReadiness, type CheckId } from '../readiness'
+import { ReadinessList } from '../ReadinessList'
+import { PendingReviewNotice } from './PendingReviewNotice'
+import { periodRange, type Period } from './period'
+
+function formatRange({ from, to }: { from: string; to: string }): string {
+  if (from === to) return formatDateKey(from, { weekday: 'long', day: 'numeric', month: 'long' })
+  return `${formatDateKey(from, { day: 'numeric', month: 'short' })} – ${formatDateKey(to, { day: 'numeric', month: 'short' })}`
+}
+
+interface Indicator {
+  id: string
+  label: string
+  icon: ReactNode
+  module: ModuleId
+}
+
+const INDICATORS: Indicator[] = [
+  { id: 'citas', label: 'Citas agendadas', icon: <CalendarDays className="size-4" />, module: 'agenda' },
+  { id: 'atenciones', label: 'Atenciones finalizadas', icon: <Stethoscope className="size-4" />, module: 'agenda' },
+  { id: 'ventas', label: 'Ventas y cobros', icon: <ShoppingBag className="size-4" />, module: 'ventas' },
+  { id: 'gastos', label: 'Gastos', icon: <Receipt className="size-4" />, module: 'gastos' },
+  { id: 'stock', label: 'Stock bajo', icon: <AlertTriangle className="size-4" />, module: 'inventario' },
+  { id: 'comisiones', label: 'Comisiones', icon: <HandCoins className="size-4" />, module: 'planilla' },
+]
+
+const SETUP_CHECKS: CheckId[] = [
+  'clinica',
+  'sucursal',
+  'almacen',
+  'medios',
+  'personal',
+  'tecnicos',
+  'servicios',
+  'tarifas',
+  'productos',
+  'suministros',
+]
+
+const PERIOD_OPTIONS = [
+  { value: 'hoy', label: 'Hoy' },
+  { value: 'semana', label: 'Semana' },
+  { value: 'mes', label: 'Mes' },
+] as const
+
+export function DashboardPage() {
+  const settings = useSettings()
+  const readiness = useReadiness()
+  const [period, setPeriod] = useState<Period>('hoy')
+  const today = clinicDateKey()
+  const range = periodRange(period, today)
+
+  const setup = SETUP_CHECKS.map((id) => readiness.checks[id])
+  const completed = setup.filter((c) => c.done).length
+  const progress = Math.round((completed / setup.length) * 100)
+
+  return (
+    <div className="flex flex-col gap-6">
+      <PageHeader
+        eyebrow={
+          <span className="text-sm font-medium text-teal-700 first-letter:uppercase">
+            {formatDateKey(today, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
+          </span>
+        }
+        title={greetingFor()}
+        description={
+          settings.data ? (
+            <>
+              Resumen operativo de <span className="font-medium text-ink-700">{settings.data.tradeName}</span>.
+            </>
+          ) : settings.isPending ? (
+            <Skeleton className="h-5 w-64" />
+          ) : (
+            'Resumen operativo de la clínica.'
+          )
+        }
+        actions={<SegmentedControl label="Período" value={period} onChange={setPeriod} options={PERIOD_OPTIONS} />}
+      />
+
+      <PendingReviewNotice />
+
+      <section aria-labelledby="indicadores-titulo">
+        <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+          <h2 id="indicadores-titulo" className="text-base font-semibold">
+            Indicadores
+          </h2>
+          <p className="text-sm text-ink-500 first-letter:uppercase" data-testid="period-range">
+            {formatRange(range)}
+          </p>
+        </div>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          {INDICATORS.map((ind) => {
+            const m = getModule(ind.module)
+            return (
+              <Link
+                key={ind.id}
+                to={m.path}
+                className="group rounded-2xl border border-line bg-surface p-4 shadow-card transition-colors hover:border-teal-200"
+                data-testid={`indicador-${ind.id}`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-2 text-sm font-medium text-ink-600">
+                    <span
+                      aria-hidden
+                      className="grid size-7 place-items-center rounded-lg bg-ink-100 text-ink-600 group-hover:bg-teal-50 group-hover:text-teal-700"
+                    >
+                      {ind.icon}
+                    </span>
+                    {ind.label}
+                  </span>
+                  <span className="text-xs text-ink-500">{m.label}</span>
+                </div>
+                <p className="mt-3 font-display text-lg font-semibold text-ink-500">Sin datos</p>
+                <p className="text-xs text-ink-500">Se calcula con operaciones reales desde la fase {m.phase}.</p>
+              </Link>
+            )
+          })}
+        </div>
+      </section>
+
+      <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_22rem]">
+        <Card>
+          <CardHeader
+            icon={<ListChecks className="size-4" />}
+            title="Configuración inicial"
+            description="Lo necesario para operar, calculado con los datos actuales."
+            actions={
+              !readiness.isPending && (
+                <span className="text-sm font-semibold text-ink-700 tabular-nums" data-testid="setup-progress">
+                  {completed}/{setup.length}
+                </span>
+              )
+            }
+          />
+          <div className="px-5 pt-4">
+            <div
+              className="h-2 overflow-hidden rounded-full bg-ink-100"
+              role="progressbar"
+              aria-label="Progreso de configuración"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={progress}
+            >
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-teal-500 to-leaf-500 transition-[width]"
+                style={{ width: `${progress}%` }}
+              />
+            </div>
+          </div>
+          <div className="pt-2">
+            <ReadinessList checks={setup} />
+          </div>
+        </Card>
+
+        <Card className="h-fit">
+          <CardHeader icon={<Zap className="size-4" />} title="Acciones rápidas" />
+          <ul className="p-2">
+            {QUICK_ACTIONS.map((a) => {
+              const m = getModule(a.module)
+              return (
+                <li key={a.id}>
+                  <Link
+                    to={quickActionHref(a)}
+                    className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-ink-800 hover:bg-ink-50"
+                  >
+                    <span aria-hidden className="grid size-8 place-items-center rounded-lg bg-teal-50 text-teal-700">
+                      <Plus className="size-4" />
+                    </span>
+                    <span className="flex-1 font-medium">{a.label}</span>
+                    <span className={cn('text-xs', m.phase > 1 ? 'text-ink-500' : 'text-leaf-700')}>
+                      {m.phase > 1 ? `Fase ${m.phase}` : 'Disponible'}
+                    </span>
+                  </Link>
+                </li>
+              )
+            })}
+          </ul>
+        </Card>
+      </div>
+    </div>
+  )
+}

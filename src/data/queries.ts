@@ -1,0 +1,156 @@
+import { useMutation, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query'
+import { useToast } from '@/components/ui/Toast'
+import type { ClinicSettingsInput } from '@/types/domain'
+import { toAppError } from './errors'
+import type { CrudRepository } from './gateway'
+import { useGateway } from './GatewayContext'
+
+export const queryKeys = {
+  ping: ['ping'] as const,
+  settings: ['settings'] as const,
+  branches: ['branches'] as const,
+  warehouses: ['warehouses'] as const,
+  paymentMethods: ['payment-methods'] as const,
+  staff: ['catalog', 'staff'] as const,
+  services: ['catalog', 'services'] as const,
+  items: ['catalog', 'items'] as const,
+  importRuns: ['catalog', 'import-runs'] as const,
+  units: ['catalog', 'units'] as const,
+  compensation: (staffId: string) => ['catalog', 'compensation', staffId] as const,
+  commissionRules: ['catalog', 'commission-rules'] as const,
+  reviewFlags: ['catalog', 'review-flags'] as const,
+}
+
+export function useSettings() {
+  const g = useGateway()
+  return useQuery({ queryKey: queryKeys.settings, queryFn: () => g.settings.get() })
+}
+
+export function useUpdateSettings() {
+  const g = useGateway()
+  const qc = useQueryClient()
+  const toast = useToast()
+  return useMutation({
+    mutationFn: (input: ClinicSettingsInput) => g.settings.update(input),
+    onSuccess: (data) => {
+      qc.setQueryData(queryKeys.settings, data)
+      toast.success('Datos de la clínica guardados')
+    },
+    onError: (error) => toast.error('No se guardaron los cambios', toAppError(error).message),
+  })
+}
+
+export const useBranches = () => {
+  const g = useGateway()
+  return useQuery({ queryKey: queryKeys.branches, queryFn: () => g.branches.list() })
+}
+export const useWarehouses = () => {
+  const g = useGateway()
+  return useQuery({ queryKey: queryKeys.warehouses, queryFn: () => g.warehouses.list() })
+}
+export const usePaymentMethods = () => {
+  const g = useGateway()
+  return useQuery({ queryKey: queryKeys.paymentMethods, queryFn: () => g.paymentMethods.list() })
+}
+export const useStaff = () => {
+  const g = useGateway()
+  return useQuery({ queryKey: queryKeys.staff, queryFn: () => g.catalog.staff() })
+}
+export const useServices = () => {
+  const g = useGateway()
+  return useQuery({ queryKey: queryKeys.services, queryFn: () => g.catalog.services() })
+}
+export const useItems = () => {
+  const g = useGateway()
+  return useQuery({ queryKey: queryKeys.items, queryFn: () => g.catalog.items() })
+}
+export const useUnits = () => {
+  const g = useGateway()
+  return useQuery({ queryKey: queryKeys.units, queryFn: () => g.catalog.units(), staleTime: 5 * 60_000 })
+}
+export const useCompensation = (staffId: string | null) => {
+  const g = useGateway()
+  return useQuery({
+    queryKey: queryKeys.compensation(staffId ?? '—'),
+    queryFn: () => g.catalog.compensation(staffId!),
+    enabled: staffId !== null,
+  })
+}
+export const useCommissionRules = () => {
+  const g = useGateway()
+  return useQuery({ queryKey: queryKeys.commissionRules, queryFn: () => g.catalog.commissionRules() })
+}
+export const useReviewFlags = () => {
+  const g = useGateway()
+  return useQuery({ queryKey: queryKeys.reviewFlags, queryFn: () => g.catalog.reviewFlags() })
+}
+
+/**
+ * Acción de catálogo con aviso de guardado e invalidación. Varias escrituras (p. ej. datos + precio)
+ * se agrupan en una sola acción para un único aviso.
+ */
+export function useCatalogAction<V>(
+  action: (g: ReturnType<typeof useGateway>, vars: V) => Promise<unknown>,
+  options: { success: string; error?: string; invalidate: QueryKey[] },
+) {
+  const g = useGateway()
+  const qc = useQueryClient()
+  const toast = useToast()
+  return useMutation({
+    mutationFn: (vars: V) => action(g, vars),
+    onSuccess: async () => {
+      toast.success(options.success)
+      await Promise.all(options.invalidate.map((queryKey) => qc.invalidateQueries({ queryKey })))
+    },
+    onError: (error) => toast.error(options.error ?? 'No se guardaron los cambios', toAppError(error).message),
+  })
+}
+
+export const useImportRuns = () => {
+  const g = useGateway()
+  return useQuery({ queryKey: queryKeys.importRuns, queryFn: () => g.catalog.importRuns() })
+}
+
+/** Mutaciones de alta, edición y baja con invalidación y avisos de guardado. */
+export function useCrudMutations<T, I>(
+  key: QueryKey,
+  pick: (g: ReturnType<typeof useGateway>) => CrudRepository<T, I>,
+  noun: { singular: string; femenine?: boolean },
+) {
+  const g = useGateway()
+  const qc = useQueryClient()
+  const toast = useToast()
+  const repo = pick(g)
+  const done = (verb: string) => `${capitalize(noun.singular)} ${verb}${noun.femenine ? 'a' : 'o'}`
+  const invalidate = () => qc.invalidateQueries({ queryKey: key })
+
+  const create = useMutation({
+    mutationFn: (input: I) => repo.create(input),
+    onSuccess: () => {
+      toast.success(done('cread'))
+      return invalidate()
+    },
+    onError: (error) => toast.error('No se guardó', toAppError(error).message),
+  })
+  const update = useMutation({
+    mutationFn: ({ id, input }: { id: string; input: Partial<I> }) => repo.update(id, input),
+    onSuccess: () => {
+      toast.success(done('actualizad'))
+      return invalidate()
+    },
+    onError: (error) => toast.error('No se guardaron los cambios', toAppError(error).message),
+  })
+  const remove = useMutation({
+    mutationFn: (id: string) => repo.remove(id),
+    onSuccess: () => {
+      toast.success(done('eliminad'))
+      return invalidate()
+    },
+    onError: (error) => toast.error('No se eliminó', toAppError(error).message),
+  })
+  return { create, update, remove }
+}
+
+function capitalize(s: string) {
+  return s.charAt(0).toUpperCase() + s.slice(1)
+}

@@ -1,0 +1,120 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/inter';
+@import '@fontsource-variable/plus-jakarta-sans';
+
+/* Identidad Podo Life: azul profundo, turquesa y verde derivados del logo. */
+@theme {
+  --font-sans: 'Inter Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-display: 'Plus Jakarta Sans Variable', 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
+
+  --color-canvas: #f4f8f8;
+  --color-surface: #ffffff;
+  --color-line: #dce6e8;
+  --color-line-strong: #c3d2d6;
+
+  --color-ink-950: #0a1d2b;
+  --color-ink-900: #102c40;
+  --color-ink-800: #173a53;
+  --color-ink-700: #24506d;
+  --color-ink-600: #3d6683;
+  --color-ink-500: #4d6b82;
+  --color-ink-400: #8aa3b4;
+  --color-ink-300: #b6c7d2;
+  --color-ink-200: #d6e1e8;
+  --color-ink-100: #e9f0f4;
+  --color-ink-50: #f4f8fa;
+
+  --color-teal-800: #05595c;
+  --color-teal-700: #067377;
+  --color-teal-600: #088a8e;
+  --color-teal-500: #08a6aa;
+  --color-teal-400: #3cc0c3;
+  --color-teal-200: #a6e4e5;
+  --color-teal-100: #d5f3f3;
+  --color-teal-50: #ecfafa;
+
+  --color-leaf-800: #2b6340;
+  --color-leaf-700: #357a4f;
+  --color-leaf-500: #58aa73;
+  --color-leaf-100: #ddf0e3;
+  --color-leaf-50: #eef8f1;
+
+  --color-amber-800: #7a4a06;
+  --color-amber-100: #fcefd2;
+  --color-amber-50: #fef8ea;
+
+  --color-rose-700: #b42335;
+  --color-rose-100: #fbe0e4;
+  --color-rose-50: #fdf1f3;
+
+  --shadow-card: 0 1px 2px rgb(16 44 64 / 0.06), 0 1px 1px rgb(16 44 64 / 0.04);
+  --shadow-pop: 0 12px 32px -8px rgb(16 44 64 / 0.24), 0 4px 8px -4px rgb(16 44 64 / 0.12);
+
+  --animate-fade-in: fade-in 160ms ease-out;
+  --animate-slide-up: slide-up 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  --animate-slide-in-left: slide-in-left 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  @keyframes fade-in {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+  @keyframes slide-up {
+    from {
+      opacity: 0;
+      transform: translateY(8px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+  @keyframes slide-in-left {
+    from {
+      transform: translateX(-100%);
+    }
+    to {
+      transform: translateX(0);
+    }
+  }
+}
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+  }
+  body {
+    @apply bg-canvas text-ink-900 font-sans;
+    font-feature-settings: 'cv11', 'ss01';
+  }
+  h1,
+  h2,
+  h3 {
+    @apply font-display;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-teal-500);
+    outline-offset: 2px;
+  }
+  ::selection {
+    background: var(--color-teal-100);
+  }
+  dialog::backdrop {
+    background: rgb(10 29 43 / 0.45);
+    backdrop-filter: blur(2px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    transition-duration: 1ms !important;
+  }
+}
