@@ -17,16 +17,20 @@ export function Badge({
   children,
   className,
   dot = false,
+  wrap = false,
 }: {
   tone?: BadgeTone
   children: ReactNode
   className?: string
   dot?: boolean
+  /** Permite que un texto largo pase a otra línea en vez de desbordar celdas estrechas. */
+  wrap?: boolean
 }) {
   return (
     <span
       className={cn(
-        'inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap ring-1 ring-inset',
+        'inline-flex items-center gap-1.5 px-2 py-0.5 text-xs font-medium ring-1 ring-inset',
+        wrap ? 'rounded-lg break-words whitespace-normal' : 'rounded-full whitespace-nowrap',
         tones[tone],
         className,
       )}
