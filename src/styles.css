@@ -40,10 +40,12 @@
   --color-leaf-50: #eef8f1;
 
   --color-amber-800: #7a4a06;
+  --color-amber-500: #d39017;
   --color-amber-100: #fcefd2;
   --color-amber-50: #fef8ea;
 
   --color-rose-700: #b42335;
+  --color-rose-300: #e996a3;
   --color-rose-100: #fbe0e4;
   --color-rose-50: #fdf1f3;
 
@@ -117,4 +119,16 @@
     animation-duration: 1ms !important;
     transition-duration: 1ms !important;
   }
+}
+
+/* Tiempo no disponible en la agenda (fuera de jornada, descanso). */
+@utility bg-hatch {
+  background-color: var(--color-ink-50);
+  background-image: repeating-linear-gradient(
+    135deg,
+    transparent 0,
+    transparent 6px,
+    rgb(16 44 64 / 0.05) 6px,
+    rgb(16 44 64 / 0.05) 12px
+  );
 }

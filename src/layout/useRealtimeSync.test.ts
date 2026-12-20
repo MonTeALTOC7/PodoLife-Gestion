@@ -1,18 +1,31 @@
 import { describe, expect, it } from 'vitest'
 import { TABLE_QUERY_KEYS } from './useRealtimeSync'
 
-const migrations = import.meta.glob('../../supabase/migrations/*_sincronizacion.sql', {
+const migrations = import.meta.glob('../../supabase/migrations/*.sql', {
   query: '?raw',
   import: 'default',
   eager: true,
 }) as Record<string, string>
 
+/** Tablas que alguna migración agrega a la publicación supabase_realtime. */
+function publishedTables(): string[] {
+  const tables = new Set<string>()
+  for (const sql of Object.values(migrations)) {
+    if (!sql.includes('supabase_realtime')) continue
+    for (const block of sql.matchAll(/foreach t in array array\[([\s\S]*?)\]/g)) {
+      for (const m of block[1]!.matchAll(/'([a-z_]+)'/g)) tables.add(m[1]!)
+    }
+  }
+  return [...tables]
+}
+
 describe('sincronización entre dispositivos', () => {
   it('cada tabla publicada en Realtime invalida al menos una consulta', () => {
-    const sql = Object.values(migrations)[0] ?? ''
-    const list = /foreach t in array array\[([\s\S]*?)\]/.exec(sql)?.[1] ?? ''
-    const tables = [...list.matchAll(/'([a-z_]+)'/g)].map((m) => m[1]!)
-    expect(tables.length).toBeGreaterThan(10)
+    const tables = publishedTables()
+    expect(tables.length).toBeGreaterThan(18)
+    for (const table of ['appointments', 'appointment_reminders', 'patients', 'staff_schedules']) {
+      expect(tables).toContain(table)
+    }
     for (const table of tables) expect(TABLE_QUERY_KEYS[table], table).toBeDefined()
   })
 })

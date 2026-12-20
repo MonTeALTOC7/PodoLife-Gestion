@@ -3,13 +3,16 @@
  * Solo se incluye en el bundle cuando se compila con `--mode qa`.
  * Escenarios por parámetro de URL al cargar: ?qa=vacio | ?qa=error.
  */
-import { clinicDateKey } from '@/lib/format'
+import { addDays, clinicDateKey } from '@/lib/format'
+import { pickCurrentPrice as pickRow } from './current-price'
+import { createQaPatientsAndAgenda, emptyAgenda, seedDemoAgenda, type QaAgendaState } from './qa-agenda'
 import type {
   Branch,
   BranchInput,
   ClinicSettings,
   CommissionRule,
-  Compensation,
+  EffectiveVersion,
+  ServiceCategory,
   ImportRun,
   ItemRow,
   PaymentMethod,
@@ -37,12 +40,17 @@ interface QaState {
   warehouses: Warehouse[]
   paymentMethods: PaymentMethod[]
   staff: StaffMember[]
-  compensation: Record<string, Compensation>
   services: ServiceRow[]
   items: ItemRow[]
   commissionRules: CommissionRule[]
   reviewFlags: ReviewFlag[]
   importRuns: ImportRun[]
+  categories: ServiceCategory[]
+  /** Historiales con vigencia (id del artículo, servicio o empleado → versiones). */
+  itemPrices: Record<string, EffectiveVersion[]>
+  servicePrices: Record<string, EffectiveVersion[]>
+  salaries: Record<string, (EffectiveVersion & { salaryDayDivisor: number })[]>
+  agenda: QaAgendaState
 }
 
 const QA_UNITS: Unit[] = [
@@ -51,7 +59,7 @@ const QA_UNITS: Unit[] = [
   { code: 'unidad', name: 'Unidad' },
 ]
 
-const STATE_KEY = 'podolife-qa-state-v2'
+const STATE_KEY = 'podolife-qa-state-v3'
 const SESSION_KEY = 'podolife-qa-session'
 
 function seed(scenario: Scenario): QaState {
@@ -75,19 +83,25 @@ function seed(scenario: Scenario): QaState {
       warehouses: [],
       paymentMethods: [],
       staff: [],
-      compensation: {},
       services: [],
       items: [],
       commissionRules: [],
       reviewFlags: [],
       importRuns: [],
+      categories: [],
+      itemPrices: {},
+      servicePrices: {},
+      salaries: {},
+      agenda: emptyAgenda(),
     }
   }
+  const v = (validFrom: string, value: string | null): EffectiveVersion => ({ validFrom, value, notes: null })
   return {
     scenario,
     settings: { ...settings, phone: '0000-0000', address: 'Dirección ficticia de prueba' },
     branches: [
       { id: 'qa-b1', code: 'QA-CENTRAL', name: 'Sucursal Demo QA', address: null, phone: null, isActive: true },
+      { id: 'qa-b2', code: 'QA-NORTE', name: 'Sucursal Norte QA', address: null, phone: null, isActive: true },
     ],
     warehouses: [
       { id: 'qa-w1', branchId: 'qa-b1', code: 'QA-VITRINA', name: 'Vitrina demo', purpose: 'venta', isActive: true },
@@ -127,6 +141,8 @@ function seed(scenario: Scenario): QaState {
         roleTitle: 'Podólogo(a)',
         isTechnician: true,
         isActive: true,
+        phone: '8888-1001',
+        hireDate: '2024-01-15',
         hasBaseSalary: true,
         fromInitialLoad: true,
         sourceKey: 'staff:qa-tecnico-a',
@@ -137,6 +153,8 @@ function seed(scenario: Scenario): QaState {
         roleTitle: 'Podólogo(a)',
         isTechnician: true,
         isActive: true,
+        phone: null,
+        hireDate: null,
         hasBaseSalary: false,
         fromInitialLoad: true,
         sourceKey: 'staff:qa-tecnico-b',
@@ -147,21 +165,21 @@ function seed(scenario: Scenario): QaState {
         roleTitle: 'Recepción',
         isTechnician: false,
         isActive: true,
+        phone: null,
+        hireDate: null,
         hasBaseSalary: true,
         fromInitialLoad: false,
         sourceKey: null,
       },
     ],
-    compensation: {
-      'qa-s1': { validFrom: '2026-06-15', monthlyBaseSalary: '1000.00', salaryDayDivisor: 30 },
-      'qa-s2': { validFrom: '2026-06-15', monthlyBaseSalary: null, salaryDayDivisor: 30 },
-      'qa-s3': { validFrom: '2026-06-15', monthlyBaseSalary: '900.00', salaryDayDivisor: 30 },
-    },
     services: [
       {
         id: 'qa-sv1',
         name: 'Servicio demo con tarifa',
+        categoryId: 'qa-cat1',
         categoryName: 'Categoría demo',
+        description: 'Descripción ficticia del servicio.',
+        staffIds: ['qa-s1', 'qa-s2'],
         durationMinutes: 45,
         currentPrice: '100.00',
         isActive: true,
@@ -171,7 +189,10 @@ function seed(scenario: Scenario): QaState {
       {
         id: 'qa-sv2',
         name: 'Servicio demo sin tarifa',
+        categoryId: 'qa-cat1',
         categoryName: 'Categoría demo',
+        description: null,
+        staffIds: ['qa-s1'],
         durationMinutes: null,
         currentPrice: null,
         isActive: true,
@@ -181,7 +202,10 @@ function seed(scenario: Scenario): QaState {
       {
         id: 'qa-sv3',
         name: 'Servicio demo inactivo',
+        categoryId: null,
         categoryName: null,
+        description: null,
+        staffIds: [],
         durationMinutes: 30,
         currentPrice: '50.00',
         isActive: false,
@@ -238,6 +262,8 @@ function seed(scenario: Scenario): QaState {
         rate: '0.1',
         serviceId: null,
         serviceName: null,
+        staffId: null,
+        staffName: null,
         validFrom: '2026-06-15',
         validTo: null,
         notes: 'Regla ficticia de QA.',
@@ -252,6 +278,8 @@ function seed(scenario: Scenario): QaState {
         rate: '0.04',
         serviceId: null,
         serviceName: null,
+        staffId: null,
+        staffName: null,
         validFrom: '2026-06-15',
         validTo: null,
         notes: 'Propuesta ficticia de QA. Inactiva hasta confirmar la base de cálculo.',
@@ -326,6 +354,18 @@ function seed(scenario: Scenario): QaState {
       ),
     ],
     importRuns: [],
+    categories: [
+      { id: 'qa-cat1', name: 'Categoría demo' },
+      { id: 'qa-cat2', name: 'Otra categoría demo' },
+    ],
+    itemPrices: { 'qa-i1': [v('2026-06-15', '75.00')] },
+    servicePrices: { 'qa-sv1': [v('2026-06-15', '100.00')], 'qa-sv3': [v('2026-06-15', '50.00')] },
+    salaries: {
+      'qa-s1': [{ ...v('2026-06-15', '1000.00'), salaryDayDivisor: 30 }],
+      'qa-s2': [{ ...v('2026-06-15', null), salaryDayDivisor: 30 }],
+      'qa-s3': [{ ...v('2026-06-15', '900.00'), salaryDayDivisor: 30 }],
+    },
+    agenda: seedDemoAgenda(clinicDateKey()),
   }
 }
 
@@ -370,12 +410,53 @@ function persist(state: QaState) {
   }
 }
 
+/** Valor vigente de un historial con vigencias. */
+function pickCurrentPrice(versions: readonly EffectiveVersion[], today: string): string | null {
+  return pickRow(
+    versions.map((x) => ({ valid_from: x.validFrom, value: x.value })),
+    (x) => x.value,
+    today,
+  )
+}
+const formatKey = (key: string) => key.split('-').reverse().join('/')
 const delay = (ms = 120) => new Promise((resolve) => setTimeout(resolve, ms))
 const newId = () => `qa-${Math.random().toString(36).slice(2, 10)}`
+
+/** Réplica de `_commission_scope`: destino, servicio y empleado. */
+function commissionScope(r: Pick<CommissionRule, 'appliesTo' | 'serviceId' | 'staffId'>) {
+  return [r.appliesTo, r.serviceId ?? '*', r.staffId ?? '*'].join('|')
+}
+
+/** Superposición de períodos de fechas cerrados (`daterange '[]'`); `null` = sin fin. */
+function periodsOverlap(aFrom: string, aTo: string | null, bFrom: string, bTo: string | null) {
+  return (aTo === null || bFrom <= aTo) && (bTo === null || aFrom <= bTo)
+}
 
 export function createQaGateway(): DataGateway {
   const state = loadState()
   const listeners = new Set<(u: SessionUser | null) => void>()
+  /** Réplica de una transacción de PostgreSQL: si algo falla, el estado vuelve atrás por completo. */
+  const transaction = async <T>(fn: () => Promise<T>): Promise<T> => {
+    const snapshot = structuredClone(state)
+    try {
+      const result = await fn()
+      persist(state)
+      return result
+    } catch (error) {
+      Object.assign(state, snapshot)
+      persist(state)
+      throw error
+    }
+  }
+  /** Id del alta: el del cliente (reintentos) o uno nuevo. Un reintento de alta ya creada actualiza. */
+  const targetId = (id: string | null, draftId: string | undefined, exists: (x: string) => boolean) => {
+    if (id) {
+      if (!exists(id)) throw new AppError('not_found', 'No se encontró el registro solicitado.')
+      return { id, create: false }
+    }
+    const draft = draftId ?? newId()
+    return { id: draft, create: !exists(draft) }
+  }
 
   const readSession = (): SessionUser | null => {
     try {
@@ -468,6 +549,32 @@ export function createQaGateway(): DataGateway {
     persist(state)
   }
 
+  const qaAgenda = createQaPatientsAndAgenda(
+    () => ({ staff: state.staff, services: state.services, branches: state.branches, agenda: state.agenda }),
+    { guard, persist: () => persist(state), today: () => clinicDateKey(), clinicName: () => state.settings.tradeName },
+  )
+
+  /** Réplica de guard_effective_history: solo se crean o cambian vigencias desde hoy. */
+  function assertEditableVersion(validFrom: string, creating = false) {
+    if (validFrom < clinicDateKey()) {
+      throw new AppError(
+        'invalid',
+        creating
+          ? 'Las vigencias se registran desde hoy o una fecha futura.'
+          : `La vigencia desde el ${formatKey(validFrom)} ya está en curso o cerrada y forma parte del historial. Registre una nueva vigencia.`,
+      )
+    }
+  }
+
+  function upsertVersion(list: Record<string, EffectiveVersion[]>, id: string, validFrom: string, value: string) {
+    assertEditableVersion(validFrom, true)
+    const versions = (list[id] ??= [])
+    const existing = versions.find((x) => x.validFrom === validFrom)
+    if (existing) existing.value = value
+    else versions.push({ validFrom, value, notes: null })
+    persist(state)
+  }
+
   return {
     kind: 'qa',
     auth: {
@@ -499,6 +606,32 @@ export function createQaGateway(): DataGateway {
         await delay(60)
         return readSession()?.id === 'qa-admin'
       },
+      async requestPasswordReset(email) {
+        await delay(200)
+        // Igual que Supabase: no revela si el correo existe.
+        if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim())) {
+          throw new AppError('invalid', 'Indique un correo válido.')
+        }
+      },
+      async updatePassword(newPassword) {
+        await delay(200)
+        if (!readSession()) throw new AppError('auth', 'No fue posible validar la sesión. Ingrese nuevamente.')
+        if (newPassword.length < 10) throw new AppError('invalid', 'La contraseña no cumple los requisitos mínimos.')
+        if (newPassword === QA_CREDENTIALS.password) {
+          throw new AppError('invalid', 'La nueva contraseña debe ser distinta de la anterior.')
+        }
+      },
+      async signOutOthers() {
+        await delay(120)
+      },
+      onPasswordRecovery(listener) {
+        // QA: ?qa-recuperacion=1 simula la apertura de un enlace de recuperación.
+        if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('qa-recuperacion')) {
+          writeSession({ id: 'qa-admin', email: QA_CREDENTIALS.email })
+          setTimeout(listener, 0)
+        }
+        return () => {}
+      },
     },
     settings: {
       async get() {
@@ -518,21 +651,34 @@ export function createQaGateway(): DataGateway {
       'paymentMethods',
       (a, b) => a.sortOrder - b.sortOrder || byName(a, b),
     ),
+    patients: qaAgenda.patients,
+    agenda: qaAgenda.agenda,
     catalog: {
       async staff() {
         await guard()
+        const today = clinicDateKey()
         return state.staff.map((m) => ({
           ...m,
-          hasBaseSalary: Boolean(state.compensation[m.id]?.monthlyBaseSalary),
+          hasBaseSalary: pickCurrentPrice(state.salaries[m.id] ?? [], today) !== null,
         }))
       },
       async services() {
         await guard()
-        return [...state.services]
+        const today = clinicDateKey()
+        return state.services.map((sv) => ({
+          ...sv,
+          staffIds: [...sv.staffIds],
+          categoryName: state.categories.find((c) => c.id === sv.categoryId)?.name ?? null,
+          currentPrice: pickCurrentPrice(state.servicePrices[sv.id] ?? [], today),
+        }))
       },
       async items() {
         await guard()
-        return [...state.items]
+        const today = clinicDateKey()
+        return state.items.map((i) => ({
+          ...i,
+          currentPrice: pickCurrentPrice(state.itemPrices[i.id] ?? [], today),
+        }))
       },
       async units() {
         await guard()
@@ -542,8 +688,10 @@ export function createQaGateway(): DataGateway {
         await guard()
         return [...state.importRuns]
       },
-      async saveItem(id, input) {
+      async saveItem(requestedId, input, extra) {
         await guard()
+        const t = targetId(requestedId, extra?.draftId, (x) => state.items.some((i) => i.id === x))
+        const id = t.id
         if (input.sku && state.items.some((i) => i.sku === input.sku && i.id !== id)) {
           throw new AppError('duplicate', 'Ya existe un registro con ese código o nombre.')
         }
@@ -557,73 +705,151 @@ export function createQaGateway(): DataGateway {
           minStock: input.minStock === null ? null : String(input.minStock),
           isActive: input.isActive,
         }
-        if (id) {
-          state.items = state.items.map((i) => (i.id === id ? { ...i, ...fields } : i))
-        } else {
-          id = newId()
-          state.items.push({ id, ...fields, currentPrice: null, fromInitialLoad: false, sourceKey: null })
-        }
-        persist(state)
-        return id
+        return transaction(async () => {
+          if (!t.create) {
+            state.items = state.items.map((i) => (i.id === id ? { ...i, ...fields } : i))
+          } else {
+            state.items.push({ id, ...fields, currentPrice: null, fromInitialLoad: false, sourceKey: null })
+          }
+          if (extra?.price) await this.setItemPrice(id, extra.price.amount, extra.price.validFrom)
+          return id
+        })
       },
-      async setItemPrice(itemId, price) {
+      async setItemPrice(itemId, price, validFrom) {
         await guard()
         const item = state.items.find((i) => i.id === itemId)
         if (!item) throw new AppError('not_found', 'No se encontró el registro solicitado.')
-        item.currentPrice = price.toFixed(2)
+        if (item.kind !== 'producto') {
+          throw new AppError('invalid', 'Algún dato no cumple las reglas de validación.')
+        }
+        upsertVersion(state.itemPrices, itemId, validFrom ?? clinicDateKey(), price.toFixed(2))
         resolveFlags(item.sourceKey, ['sale_price'])
       },
-      async saveService(id, input) {
+      async saveService(requestedId, input, extra) {
         await guard()
-        if (id) {
-          state.services = state.services.map((sv) => (sv.id === id ? { ...sv, ...input } : sv))
-          const service = state.services.find((sv) => sv.id === id)
-          if (input.durationMinutes !== null) resolveFlags(service?.sourceKey ?? null, ['duration_minutes'])
-        } else {
-          id = newId()
-          state.services.push({
-            id,
-            ...input,
-            categoryName: null,
-            currentPrice: null,
-            fromInitialLoad: false,
-            sourceKey: null,
-          })
+        const t = targetId(requestedId, extra?.draftId, (x) => state.services.some((sv) => sv.id === x))
+        const id = t.id
+        const fields = {
+          name: input.name,
+          durationMinutes: input.durationMinutes,
+          isActive: input.isActive,
+          ...(input.categoryId !== undefined ? { categoryId: input.categoryId } : {}),
+          ...(input.description !== undefined ? { description: input.description } : {}),
         }
-        persist(state)
-        return id
+        return transaction(async () => {
+          if (!t.create) {
+            state.services = state.services.map((sv) => (sv.id === id ? { ...sv, ...fields } : sv))
+            const service = state.services.find((sv) => sv.id === id)
+            if (input.durationMinutes !== null) resolveFlags(service?.sourceKey ?? null, ['duration_minutes'])
+          } else {
+            state.services.push({
+              id,
+              categoryId: null,
+              description: null,
+              ...fields,
+              staffIds: [],
+              categoryName: null,
+              currentPrice: null,
+              fromInitialLoad: false,
+              sourceKey: null,
+            })
+          }
+          if (extra?.staffIds) await this.setServiceStaff(id, extra.staffIds)
+          if (extra?.price) await this.setServicePrice(id, extra.price.amount, extra.price.validFrom)
+          return id
+        })
       },
-      async setServicePrice(serviceId, price) {
+      async setServicePrice(serviceId, price, validFrom) {
         await guard()
         const service = state.services.find((sv) => sv.id === serviceId)
         if (!service) throw new AppError('not_found', 'No se encontró el registro solicitado.')
-        service.currentPrice = price.toFixed(2)
+        upsertVersion(state.servicePrices, serviceId, validFrom ?? clinicDateKey(), price.toFixed(2))
         resolveFlags(service.sourceKey, ['price'])
       },
-      async saveStaff(id, input) {
+      async serviceCategories() {
         await guard()
-        if (id) {
-          const before = state.staff.find((m) => m.id === id)
-          state.staff = state.staff.map((m) => (m.id === id ? { ...m, ...input } : m))
-          if (before && before.isTechnician !== input.isTechnician) resolveFlags(before.sourceKey, ['is_technician'])
-        } else {
-          id = newId()
-          state.staff.push({ id, ...input, hasBaseSalary: false, fromInitialLoad: false, sourceKey: null })
-        }
+        return [...state.categories]
+      },
+      async setServiceStaff(serviceId, staffIds) {
+        await guard()
+        const service = state.services.find((sv) => sv.id === serviceId)
+        if (!service) throw new AppError('not_found', 'No se encontró el registro solicitado.')
+        service.staffIds = [...new Set(staffIds)]
         persist(state)
-        return id
+      },
+      async versions(target, id) {
+        await guard()
+        const list = target === 'item' ? state.itemPrices : target === 'service' ? state.servicePrices : state.salaries
+        return [...(list[id] ?? [])]
+          .sort((a, b) => b.validFrom.localeCompare(a.validFrom))
+          .map((x) => ({ validFrom: x.validFrom, value: x.value, notes: x.notes }))
+      },
+      async removeVersion(target, id, validFrom) {
+        await guard()
+        const list = target === 'item' ? state.itemPrices : target === 'service' ? state.servicePrices : state.salaries
+        const versions = list[id] ?? []
+        if (!versions.some((x) => x.validFrom === validFrom)) {
+          throw new AppError('not_found', 'No se encontró la vigencia a eliminar.')
+        }
+        assertEditableVersion(validFrom)
+        list[id] = versions.filter((x) => x.validFrom !== validFrom) as never
+        persist(state)
+      },
+      async saveStaff(requestedId, input, extra) {
+        await guard()
+        const t = targetId(requestedId, extra?.draftId, (x) => state.staff.some((m) => m.id === x))
+        const id = t.id
+        const fields = {
+          fullName: input.fullName,
+          roleTitle: input.roleTitle,
+          isTechnician: input.isTechnician,
+          isActive: input.isActive,
+          ...(input.phone !== undefined ? { phone: input.phone } : {}),
+          ...(input.hireDate !== undefined ? { hireDate: input.hireDate } : {}),
+        }
+        return transaction(async () => {
+          if (!t.create) {
+            const before = state.staff.find((m) => m.id === id)
+            state.staff = state.staff.map((m) => (m.id === id ? { ...m, ...fields } : m))
+            if (before && before.isTechnician !== input.isTechnician) resolveFlags(before.sourceKey, ['is_technician'])
+          } else {
+            state.staff.push({
+              id,
+              phone: null,
+              hireDate: null,
+              ...fields,
+              hasBaseSalary: false,
+              fromInitialLoad: false,
+              sourceKey: null,
+            })
+          }
+          if (extra?.compensation) await this.setCompensation(id, extra.compensation)
+          return id
+        })
       },
       async compensation(staffId) {
         await guard()
-        return state.compensation[staffId] ?? null
+        const today = clinicDateKey()
+        const current = [...(state.salaries[staffId] ?? [])]
+          .filter((x) => x.validFrom <= today)
+          .sort((a, b) => b.validFrom.localeCompare(a.validFrom))[0]
+        return current
+          ? {
+              validFrom: current.validFrom,
+              monthlyBaseSalary: current.value,
+              salaryDayDivisor: current.salaryDayDivisor,
+            }
+          : null
       },
       async setCompensation(staffId, input) {
         await guard()
-        state.compensation[staffId] = {
-          validFrom: clinicDateKey(),
-          monthlyBaseSalary: input.monthlyBaseSalary === null ? null : input.monthlyBaseSalary.toFixed(2),
-          salaryDayDivisor: input.salaryDayDivisor,
-        }
+        const validFrom = input.validFrom ?? clinicDateKey()
+        assertEditableVersion(validFrom, true)
+        const versions = (state.salaries[staffId] ??= [])
+        const value = input.monthlyBaseSalary === null ? null : input.monthlyBaseSalary.toFixed(2)
+        const existing = versions.find((x) => x.validFrom === validFrom)
+        if (existing) Object.assign(existing, { value, salaryDayDivisor: input.salaryDayDivisor })
+        else versions.push({ validFrom, value, notes: null, salaryDayDivisor: input.salaryDayDivisor })
         if (input.monthlyBaseSalary !== null) {
           resolveFlags(state.staff.find((m) => m.id === staffId)?.sourceKey ?? null, ['monthly_base_salary'])
         }
@@ -631,10 +857,14 @@ export function createQaGateway(): DataGateway {
       },
       async commissionRules() {
         await guard()
-        return [...state.commissionRules]
+        return state.commissionRules.map((r) => ({
+          ...r,
+          staffName: state.staff.find((m) => m.id === r.staffId)?.fullName ?? null,
+        }))
       },
       async saveCommissionRule(id, input) {
         await guard()
+        const today = clinicDateKey()
         const serviceName = state.services.find((sv) => sv.id === input.serviceId)?.name ?? null
         const fields = {
           name: input.name,
@@ -642,17 +872,75 @@ export function createQaGateway(): DataGateway {
           rate: String(input.rate),
           serviceId: input.appliesTo === 'servicio' ? input.serviceId : null,
           serviceName: input.appliesTo === 'servicio' ? serviceName : null,
+          ...(input.staffId !== undefined ? { staffId: input.staffId } : {}),
           validFrom: input.validFrom,
+          ...(input.validTo !== undefined ? { validTo: input.validTo } : {}),
           notes: input.notes,
           isActive: input.isActive,
         }
         let rule: CommissionRule
-        const wasActive = id ? state.commissionRules.find((r) => r.id === id)?.isActive : false
+        const before = id ? state.commissionRules.find((r) => r.id === id) : undefined
+        const wasActive = before?.isActive ?? false
+        // Réplica de guard_commission_history.
+        if (!before && input.validFrom < today) {
+          throw new AppError('invalid', 'Las reglas se registran con vigencia desde hoy o una fecha futura.')
+        }
+        if (before && before.validFrom <= today) {
+          const changed =
+            Number(before.rate) !== Number(fields.rate) ||
+            before.appliesTo !== fields.appliesTo ||
+            before.serviceId !== fields.serviceId ||
+            (fields.staffId !== undefined && before.staffId !== fields.staffId) ||
+            before.validFrom !== fields.validFrom
+          if (changed) {
+            throw new AppError(
+              'invalid',
+              'La regla ya está vigente: para cambiar porcentaje, destino o empleado registre una nueva vigencia.',
+            )
+          }
+          if (fields.validTo && fields.validTo < addDays(today, -1)) {
+            throw new AppError('invalid', 'La fecha de cierre no puede ser anterior a ayer.')
+          }
+        } else if (before && input.validFrom < today) {
+          throw new AppError('invalid', 'Las reglas se registran con vigencia desde hoy o una fecha futura.')
+        }
+        if (fields.validTo && fields.validTo < fields.validFrom) {
+          throw new AppError('invalid', 'Algún dato no cumple las reglas de validación.')
+        }
+        // Réplica de guard_commission_overlap: una sola regla activa por alcance y fecha.
+        const candidate = { staffId: null, validTo: null, ...before, ...fields }
+        const unchanged =
+          before?.isActive &&
+          before.appliesTo === candidate.appliesTo &&
+          before.serviceId === candidate.serviceId &&
+          before.staffId === candidate.staffId &&
+          before.validFrom === candidate.validFrom &&
+          before.validTo === candidate.validTo
+        if (candidate.isActive && !unchanged) {
+          const clash = state.commissionRules
+            .filter((r) => r.id !== id && r.isActive && commissionScope(r) === commissionScope(candidate))
+            .filter((r) => periodsOverlap(r.validFrom, r.validTo, candidate.validFrom, candidate.validTo))
+            .sort((x, y) => x.validFrom.localeCompare(y.validFrom))[0]
+          if (clash) {
+            throw new AppError(
+              'conflict',
+              `Ya existe una regla activa con el mismo alcance en ese período («${clash.name}», desde el ${formatKey(clash.validFrom)}). Ajuste las fechas o registre una nueva vigencia de esa regla.`,
+            )
+          }
+        }
         if (id) {
           state.commissionRules = state.commissionRules.map((r) => (r.id === id ? { ...r, ...fields } : r))
           rule = state.commissionRules.find((r) => r.id === id)!
         } else {
-          rule = { id: newId(), ...fields, validTo: null, fromInitialLoad: false, sourceKey: null }
+          rule = {
+            id: newId(),
+            staffId: null,
+            staffName: null,
+            validTo: null,
+            ...fields,
+            fromInitialLoad: false,
+            sourceKey: null,
+          }
           state.commissionRules.push(rule)
         }
         resolveFlags(rule.sourceKey, ['rate'])
@@ -667,6 +955,48 @@ export function createQaGateway(): DataGateway {
           resolveFlags(rule.sourceKey, ['activation'])
           resolveFlags(targetKey, ['activation'])
         }
+      },
+      async newCommissionVersion(id, validFrom, rate, notes) {
+        await guard()
+        const today = clinicDateKey()
+        const old = state.commissionRules.find((r) => r.id === id)
+        if (!old) throw new AppError('not_found', 'No se encontró la regla.')
+        if (validFrom < today)
+          throw new AppError('invalid', 'La nueva vigencia debe comenzar hoy o en una fecha futura.')
+        if (validFrom <= old.validFrom) {
+          throw new AppError('invalid', `La nueva vigencia debe comenzar después del ${formatKey(old.validFrom)}.`)
+        }
+        if (old.validTo && old.validTo < validFrom) {
+          throw new AppError('invalid', 'La regla ya está cerrada; cree una regla nueva.')
+        }
+        // Vigencia intercalada: la nueva termina antes de la siguiente ya programada del mismo alcance.
+        const next = state.commissionRules
+          .filter((r) => r.id !== old.id && r.isActive && r.validFrom > old.validFrom)
+          .filter((r) => commissionScope(r) === commissionScope(old))
+          .map((r) => r.validFrom)
+          .sort()[0]
+        if (next && validFrom >= next) {
+          throw new AppError(
+            'invalid',
+            `Ya hay una vigencia programada desde el ${formatKey(next)}; registre el cambio sobre esa vigencia.`,
+          )
+        }
+        const nextTo = next ? addDays(next, -1) : null
+        const to = [old.validTo, nextTo].filter((x): x is string => x !== null).sort()[0] ?? null
+        old.validTo = addDays(validFrom, -1)
+        const copy: CommissionRule = {
+          ...old,
+          id: newId(),
+          rate: String(rate),
+          validFrom,
+          validTo: to,
+          notes: notes ?? old.notes,
+          fromInitialLoad: false,
+          sourceKey: null,
+        }
+        state.commissionRules.push(copy)
+        persist(state)
+        return copy.id
       },
       async reviewFlags() {
         await guard()

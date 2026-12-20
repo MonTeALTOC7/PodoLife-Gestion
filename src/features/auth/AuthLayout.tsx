@@ -28,7 +28,7 @@ export function AuthLayout({ children }: { children: ReactNode }) {
               Agenda, atención, ventas, inventario, caja y planilla conectados en un mismo sistema.
             </p>
           </div>
-          <p className="relative text-xs text-ink-400">Uso interno · Podo Life Clínica Podológica</p>
+          <p className="relative text-xs text-ink-300">Uso interno · Podo Life Clínica Podológica</p>
         </aside>
         <main className="flex items-center justify-center px-4 py-10 sm:px-8">
           <div className="w-full max-w-sm">

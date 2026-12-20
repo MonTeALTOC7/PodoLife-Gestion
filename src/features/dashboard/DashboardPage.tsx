@@ -15,10 +15,11 @@ import { Card, CardHeader } from '@/components/ui/Card'
 import { PageHeader } from '@/components/ui/PageHeader'
 import { SegmentedControl } from '@/components/ui/SegmentedControl'
 import { Skeleton } from '@/components/ui/Skeleton'
-import { useSettings } from '@/data/queries'
+import { useAppointments, useSettings } from '@/data/queries'
+import { clinicInstant } from '@/lib/clinic-time'
 import { cn } from '@/lib/cn'
-import { clinicDateKey, formatDateKey, greetingFor } from '@/lib/format'
-import { QUICK_ACTIONS, getModule, quickActionHref, type ModuleId } from '@/navigation/modules'
+import { addDays, clinicDateKey, formatDateKey, greetingFor } from '@/lib/format'
+import { CURRENT_PHASE, QUICK_ACTIONS, getModule, quickActionHref, type ModuleId } from '@/navigation/modules'
 import { useReadiness, type CheckId } from '../readiness'
 import { ReadinessList } from '../ReadinessList'
 import { PendingReviewNotice } from './PendingReviewNotice'
@@ -70,6 +71,22 @@ export function DashboardPage() {
   const [period, setPeriod] = useState<Period>('hoy')
   const today = clinicDateKey()
   const range = periodRange(period, today)
+  const appointments = useAppointments({
+    from: clinicInstant(range.from, '00:00'),
+    to: clinicInstant(addDays(range.to, 1), '00:00'),
+  })
+  const agendaValues: Record<string, { value: number; hint: string } | undefined> = appointments.data
+    ? {
+        citas: {
+          value: appointments.data.filter((a) => a.status !== 'cancelada' && a.status !== 'no_asistio').length,
+          hint: `${appointments.data.filter((a) => a.status === 'programada').length} sin confirmar · ${appointments.data.filter((a) => a.status === 'cancelada').length} cancelada(s)`,
+        },
+        atenciones: {
+          value: appointments.data.filter((a) => a.status === 'finalizada').length,
+          hint: `${appointments.data.filter((a) => a.status === 'en_atencion').length} en atención · ${appointments.data.filter((a) => a.status === 'no_asistio').length} inasistencia(s)`,
+        },
+      }
+    : {}
 
   const setup = SETUP_CHECKS.map((id) => readiness.checks[id])
   const completed = setup.filter((c) => c.done).length
@@ -131,8 +148,21 @@ export function DashboardPage() {
                   </span>
                   <span className="text-xs text-ink-500">{m.label}</span>
                 </div>
-                <p className="mt-3 font-display text-lg font-semibold text-ink-500">Sin datos</p>
-                <p className="text-xs text-ink-500">Se calcula con operaciones reales desde la fase {m.phase}.</p>
+                {agendaValues[ind.id] ? (
+                  <>
+                    <p className="mt-2 font-display text-3xl font-bold text-ink-900 tabular-nums">
+                      {agendaValues[ind.id]!.value}
+                    </p>
+                    <p className="text-xs text-ink-500">{agendaValues[ind.id]!.hint}</p>
+                  </>
+                ) : m.phase <= CURRENT_PHASE && appointments.isPending ? (
+                  <Skeleton className="mt-3 h-8 w-16" />
+                ) : (
+                  <>
+                    <p className="mt-3 font-display text-lg font-semibold text-ink-500">Sin datos</p>
+                    <p className="text-xs text-ink-500">Se calcula con operaciones reales desde la fase {m.phase}.</p>
+                  </>
+                )}
               </Link>
             )
           })}
@@ -188,8 +218,8 @@ export function DashboardPage() {
                       <Plus className="size-4" />
                     </span>
                     <span className="flex-1 font-medium">{a.label}</span>
-                    <span className={cn('text-xs', m.phase > 1 ? 'text-ink-500' : 'text-leaf-700')}>
-                      {m.phase > 1 ? `Fase ${m.phase}` : 'Disponible'}
+                    <span className={cn('text-xs', m.phase > CURRENT_PHASE ? 'text-ink-500' : 'text-leaf-700')}>
+                      {m.phase > CURRENT_PHASE ? `Fase ${m.phase}` : 'Disponible'}
                     </span>
                   </Link>
                 </li>

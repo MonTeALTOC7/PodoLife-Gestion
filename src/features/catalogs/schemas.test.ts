@@ -36,13 +36,17 @@ describe('validaciones de catálogos', () => {
       appliesTo: 'producto',
       ratePercent: '20',
       serviceId: 'x',
+      staffId: '',
       validFrom: '2026-12-20',
+      validTo: '',
       notes: '',
       isActive: true,
     }
     expect(commissionSchema.parse(rule)).toMatchObject({ rate: 0.2, serviceId: null })
     expect(commissionSchema.parse({ ...rule, ratePercent: '4,5 %' }).rate).toBe(0.045)
     expect(commissionSchema.safeParse({ ...rule, ratePercent: '120' }).success).toBe(false)
+    expect(commissionSchema.parse({ ...rule, staffId: 's1' })).toMatchObject({ staffId: 's1', validTo: null })
+    expect(commissionSchema.safeParse({ ...rule, validTo: '2026-12-01' }).success).toBe(false)
     expect(percentFromRate('0.040000')).toBe('4')
   })
 })

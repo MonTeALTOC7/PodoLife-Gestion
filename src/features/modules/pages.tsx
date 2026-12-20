@@ -1,15 +1,5 @@
 import { ModulePage } from './ModulePage'
 
-export function PacientesPage() {
-  return (
-    <ModulePage
-      id="pacientes"
-      emptyTitle="Aún no hay pacientes registrados"
-      emptyDescription="Los pacientes se registran desde la agenda o directamente aquí a partir de la fase 2. No se importan pacientes históricos."
-    />
-  )
-}
-
 export function VentasPage() {
   return (
     <ModulePage

@@ -1,4 +1,5 @@
 import {
+  Bell,
   Building2,
   ClipboardCheck,
   CreditCard,
@@ -18,6 +19,7 @@ import { AccountSection } from './AccountSection'
 import { ClinicSection } from './ClinicSection'
 import { CommissionSection } from './CommissionSection'
 import { ImportSection } from './ImportSection'
+import { RemindersSection } from './RemindersSection'
 import { ReviewSection } from './ReviewSection'
 import { BranchesSection, PaymentMethodsSection, WarehousesSection } from './sections'
 
@@ -48,6 +50,12 @@ const SETTINGS_TABS: SettingsTab[] = [
     label: 'Comisiones',
     icon: <Percent className="size-4" />,
     render: () => <CommissionSection />,
+  },
+  {
+    slug: 'recordatorios',
+    label: 'Recordatorios',
+    icon: <Bell className="size-4" />,
+    render: () => <RemindersSection />,
   },
   {
     slug: 'pendientes',

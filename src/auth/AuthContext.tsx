@@ -2,6 +2,7 @@ import { createContext, use, useCallback, useEffect, useMemo, useState, type Rea
 import { useQueryClient } from '@tanstack/react-query'
 import { toAppError } from '@/data/errors'
 import { useGateway } from '@/data/GatewayContext'
+import { clearActivity, markActivity } from './activity'
 import type { SessionUser } from '@/types/domain'
 
 export type AuthStatus = 'loading' | 'signed-out' | 'authorized' | 'unauthorized' | 'error'
@@ -76,12 +77,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       error,
       async signIn(email, password) {
         const next = await gateway.auth.signIn(email, password)
+        markActivity()
         await resolve(next)
       },
       async signOut() {
-        await gateway.auth.signOut()
-        queryClient.clear()
-        await resolve(null)
+        // Cierre solo en este equipo; aunque falle la red, la interfaz queda bloqueada y sin datos en memoria.
+        try {
+          await gateway.auth.signOut()
+        } catch {
+          /* la sesión local ya se retiró en el gateway */
+        } finally {
+          queryClient.clear()
+          clearActivity()
+          await resolve(null)
+        }
       },
       retry() {
         setStatus('loading')

@@ -1,4 +1,4 @@
-import { Pencil, Plus, UserRoundCog } from 'lucide-react'
+import { CalendarClock, Pencil, Plus, UserRoundCog } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router'
 import { Alert } from '@/components/ui/Alert'
@@ -16,6 +16,7 @@ import type { StaffMember } from '@/types/domain'
 import { PhaseBadge } from '../PhaseBadge'
 import { ActiveBadge } from './StatusBadge'
 import { StaffEditor } from './editors'
+import { ScheduleDialog } from './ScheduleDialog'
 import { FlagBadge } from './review'
 import { useOpenFlags } from './review-flags'
 import { useEditTarget } from './useEditTarget'
@@ -79,6 +80,7 @@ export function PersonalPage() {
   const [status, setStatus] = useState<StatusFilter>('activos')
   const flags = useOpenFlags()
   const editor = useEditTarget(query.data)
+  const [scheduleFor, setScheduleFor] = useState<StaffMember | null>(null)
 
   const rows = useMemo(() => {
     const q = normalizeSearch(search)
@@ -103,8 +105,9 @@ export function PersonalPage() {
         }
       />
       <Alert tone="info" title="Datos sensibles">
-        Los montos salariales no se muestran en listados: se consultan y editan en la ficha de cada persona. Horarios,
-        contratos y asistencia se habilitan en la fase 5; la agenda usará a los técnicos activos desde la fase 2.
+        Los montos salariales no se muestran en listados: se consultan y editan en la ficha de cada persona. Las
+        jornadas, descansos y ausencias de cada técnico definen la disponibilidad real de la agenda. Contratos y
+        asistencia se habilitan en la fase 5.
       </Alert>
 
       {query.data && query.data.length > 0 && (
@@ -150,9 +153,20 @@ export function PersonalPage() {
                     getRowKey={(r) => r.id}
                     caption="Personal"
                     actions={(r) => (
-                      <IconButton label={`Editar ${r.fullName}`} size="sm" onClick={() => editor.open(r)}>
-                        <Pencil className="size-4" />
-                      </IconButton>
+                      <>
+                        {r.isTechnician && (
+                          <IconButton
+                            label={`Horario y ausencias de ${r.fullName}`}
+                            size="sm"
+                            onClick={() => setScheduleFor(r)}
+                          >
+                            <CalendarClock className="size-4" />
+                          </IconButton>
+                        )}
+                        <IconButton label={`Editar ${r.fullName}`} size="sm" onClick={() => editor.open(r)}>
+                          <Pencil className="size-4" />
+                        </IconButton>
+                      </>
                     )}
                   />
                 )}
@@ -162,6 +176,7 @@ export function PersonalPage() {
         </QueryState>
       </Card>
       <StaffEditor target={editor.target} onClose={editor.close} />
+      <ScheduleDialog member={scheduleFor} onClose={() => setScheduleFor(null)} />
     </div>
   )
 }

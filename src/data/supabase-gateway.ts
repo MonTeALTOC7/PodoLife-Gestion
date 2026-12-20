@@ -17,12 +17,31 @@ import type {
 import { pickCurrentPrice } from './current-price'
 import { AppError, toAppError } from './errors'
 import type { CrudRepository, DataGateway } from './gateway'
+import { createSupabaseAgenda, createSupabasePatients } from './supabase-agenda'
+
+/** Tabla, columna de referencia y columna de valor de cada historial con vigencias. */
+const VERSIONED = {
+  item: { table: 'item_prices', key: 'item_id', value: 'sale_price' },
+  service: { table: 'service_prices', key: 'service_id', value: 'price' },
+  salary: { table: 'staff_compensation', key: 'staff_id', value: 'monthly_base_salary' },
+} as const
 
 type Row = Record<string, unknown>
 
 function toSessionUser(user: User | null | undefined): SessionUser | null {
   if (!user) return null
   return { id: user.id, email: user.email ?? '' }
+}
+
+/** RPC sin valor de retorno (void). */
+async function call(promise: PromiseLike<{ data: unknown; error: unknown }>): Promise<void> {
+  let result: { data: unknown; error: unknown }
+  try {
+    result = await promise
+  } catch (error) {
+    throw toAppError(error)
+  }
+  if (result.error) throw toAppError(result.error)
 }
 
 async function run<T>(promise: PromiseLike<{ data: T | null; error: unknown }>): Promise<T> {
@@ -134,9 +153,27 @@ function crud<T, I>(
   }
 }
 
-export function createSupabaseGateway(config: SupabaseClientConfig): DataGateway {
+/** Clave de almacenamiento predeterminada de supabase-js (`sb-<ref>-auth-token`). */
+export function defaultStorageKey(url: string) {
+  return `sb-${new URL(url).hostname.split('.')[0]}-auth-token`
+}
+
+export function createSupabaseGateway(
+  config: SupabaseClientConfig,
+  options: { /** Tamaño de página de las lecturas (pruebas). */ pageSize?: number } = {},
+): DataGateway {
+  // El enlace de recuperación llega con `type=recovery` en el fragmento; el cliente lo consume al
+  // iniciar y emite PASSWORD_RECOVERY antes de que la página /restablecer se suscriba: se recuerda aquí.
+  let recoveryPending =
+    typeof window !== 'undefined' && /(^|[#&])type=recovery(&|$)/.test(window.location.hash.replace(/^#/, '&'))
+  const recoveryListeners = new Set<() => void>()
   const client = createClient(config.url, config.publishableKey, {
     auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
+  })
+  client.auth.onAuthStateChange((event) => {
+    if (event !== 'PASSWORD_RECOVERY') return
+    recoveryPending = true
+    for (const listener of recoveryListeners) setTimeout(listener, 0)
   })
 
   return {
@@ -159,14 +196,57 @@ export function createSupabaseGateway(config: SupabaseClientConfig): DataGateway
         return user
       },
       async signOut() {
-        const { error } = await client.auth.signOut()
-        if (error) throw toAppError(error)
+        // Solo este dispositivo: la sesión local se elimina antes de la solicitud de red, que únicamente
+        // revoca el token de renovación de esta sesión. Las demás sesiones siguen activas
+        // («Cerrar sesión en otros dispositivos» usa el alcance `others`).
+        recoveryPending = false
+        const { error } = await client.auth.signOut({ scope: 'local' })
+        if (!error) return
+        const { data } = await client.auth.getSession().catch(() => ({ data: { session: null } }))
+        if (data.session) {
+          // Último recurso sin red: retirar la sesión guardada en este navegador.
+          try {
+            localStorage.removeItem(defaultStorageKey(config.url))
+          } catch {
+            /* sin almacenamiento */
+          }
+        }
+        // Un fallo de red al revocar no impide salir de este equipo; el token de acceso emitido
+        // caduca por sí solo y el de renovación ya no está en este dispositivo.
       },
       async isAdmin() {
         const value = await run<boolean>(client.rpc('is_admin'))
         return value === true
       },
+      async requestPasswordReset(email, redirectTo) {
+        const { error } = await client.auth.resetPasswordForEmail(email, { redirectTo })
+        if (error) throw toAppError(error)
+      },
+      async updatePassword(newPassword) {
+        const { error } = await client.auth.updateUser({ password: newPassword })
+        if (error) {
+          if (/should be different/i.test(error.message)) {
+            throw new AppError('invalid', 'La nueva contraseña debe ser distinta de la anterior.', error.message)
+          }
+          if (/password/i.test(error.message) && /(least|weak|short|character)/i.test(error.message)) {
+            throw new AppError('invalid', 'La contraseña no cumple los requisitos mínimos.', error.message)
+          }
+          throw toAppError(error)
+        }
+        recoveryPending = false
+      },
+      async signOutOthers() {
+        const { error } = await client.auth.signOut({ scope: 'others' })
+        if (error) throw toAppError(error)
+      },
+      onPasswordRecovery(listener) {
+        recoveryListeners.add(listener)
+        if (recoveryPending) setTimeout(listener, 0)
+        return () => recoveryListeners.delete(listener)
+      },
     },
+    patients: createSupabasePatients(client, options.pageSize),
+    agenda: createSupabaseAgenda(client, options.pageSize),
     settings: {
       async get() {
         return settingsFromRow(await run<Row>(client.from('clinic_settings').select('*').eq('id', 1).single()))
@@ -207,7 +287,7 @@ export function createSupabaseGateway(config: SupabaseClientConfig): DataGateway
           client
             .from('staff_members')
             .select(
-              'id, full_name, role_title, is_technician, is_active, source_key, staff_compensation(valid_from, monthly_base_salary)',
+              'id, full_name, role_title, is_technician, is_active, phone, hire_date, source_key, staff_compensation(valid_from, monthly_base_salary)',
             )
             .order('full_name'),
         )
@@ -219,6 +299,8 @@ export function createSupabaseGateway(config: SupabaseClientConfig): DataGateway
             roleTitle: (r.role_title as string | null) ?? null,
             isTechnician: r.is_technician as boolean,
             isActive: r.is_active as boolean,
+            phone: (r.phone as string | null) ?? null,
+            hireDate: (r.hire_date as string | null) ?? null,
             hasBaseSalary: pickCurrentPrice(comp, (c) => c.monthly_base_salary, today) !== null,
             fromInitialLoad: r.source_key !== null,
             sourceKey: (r.source_key as string | null) ?? null,
@@ -231,14 +313,17 @@ export function createSupabaseGateway(config: SupabaseClientConfig): DataGateway
           client
             .from('services')
             .select(
-              'id, name, duration_minutes, is_active, source_key, service_categories(name), service_prices(valid_from, price)',
+              'id, name, description, category_id, duration_minutes, is_active, source_key, service_categories(name), service_prices(valid_from, price), service_staff(staff_id)',
             )
             .order('name'),
         )
         return rows.map((r) => ({
           id: r.id as string,
           name: r.name as string,
+          categoryId: (r.category_id as string | null) ?? null,
           categoryName: (r.service_categories as { name: string } | null)?.name ?? null,
+          description: (r.description as string | null) ?? null,
+          staffIds: ((r.service_staff as { staff_id: string }[]) ?? []).map((x) => x.staff_id),
           durationMinutes: (r.duration_minutes as number | null) ?? null,
           currentPrice: pickCurrentPrice(
             (r.service_prices as { valid_from: string; price: string }[]) ?? [],
@@ -298,8 +383,8 @@ export function createSupabaseGateway(config: SupabaseClientConfig): DataGateway
           }),
         )
       },
-      async saveItem(id, input) {
-        const row = {
+      async saveItem(id, input, extra) {
+        const fields = {
           name: input.name,
           sku: input.sku,
           kind: input.kind,
@@ -307,44 +392,115 @@ export function createSupabaseGateway(config: SupabaseClientConfig): DataGateway
           min_stock: input.minStock,
           is_active: input.isActive,
         }
-        return save(client, 'items', id, row)
+        // Una sola transacción (save_item): artículo y precio, o nada.
+        return run<string>(
+          client.rpc('save_item', {
+            p_id: id ?? extra?.draftId ?? crypto.randomUUID(),
+            p_create: id === null,
+            p_fields: fields,
+            p_price: extra?.price?.amount ?? null,
+            p_valid_from: extra?.price ? (extra.price.validFrom ?? clinicDateKey()) : null,
+          }),
+        )
       },
-      async setItemPrice(itemId, price) {
+      async setItemPrice(itemId, price, validFrom) {
         await run(
           client
             .from('item_prices')
             .upsert(
-              { item_id: itemId, valid_from: clinicDateKey(), sale_price: price },
+              { item_id: itemId, valid_from: validFrom ?? clinicDateKey(), sale_price: price },
               { onConflict: 'item_id,valid_from' },
             )
             .select('id'),
         )
       },
-      async saveService(id, input) {
-        return save(client, 'services', id, {
+      async saveService(id, input, extra) {
+        const row: Record<string, unknown> = {
           name: input.name,
           duration_minutes: input.durationMinutes,
           is_active: input.isActive,
-        })
+        }
+        if (input.categoryId !== undefined) row.category_id = input.categoryId
+        if (input.description !== undefined) row.description = input.description
+        // Una sola transacción (save_service): servicio, técnicos habilitados y precio.
+        return run<string>(
+          client.rpc('save_service', {
+            p_id: id ?? extra?.draftId ?? crypto.randomUUID(),
+            p_create: id === null,
+            p_fields: row,
+            p_staff_ids: extra?.staffIds ? [...new Set(extra.staffIds)] : null,
+            p_price: extra?.price?.amount ?? null,
+            p_valid_from: extra?.price ? (extra.price.validFrom ?? clinicDateKey()) : null,
+          }),
+        )
       },
-      async setServicePrice(serviceId, price) {
+      async serviceCategories() {
+        const rows = await run<Row[]>(
+          client.from('service_categories').select('id, name').eq('is_active', true).order('sort_order').order('name'),
+        )
+        return rows.map((r) => ({ id: r.id as string, name: r.name as string }))
+      },
+      async setServiceStaff(serviceId, staffIds) {
+        // Reemplazo atómico del conjunto (antes eran solicitudes separadas).
+        await call(client.rpc('set_service_staff', { p_service_id: serviceId, p_staff_ids: [...new Set(staffIds)] }))
+      },
+      async versions(target, id) {
+        const t = VERSIONED[target]
+        const rows = await run<Row[]>(
+          client
+            .from(t.table)
+            .select(`valid_from, ${t.value}, notes`)
+            .eq(t.key, id)
+            .order('valid_from', { ascending: false }),
+        )
+        return rows.map((r) => ({
+          validFrom: r.valid_from as string,
+          value: r[t.value] === null ? null : String(r[t.value]),
+          notes: (r.notes as string | null) ?? null,
+        }))
+      },
+      async removeVersion(target, id, validFrom) {
+        const t = VERSIONED[target]
+        const result = await client.from(t.table).delete({ count: 'exact' }).eq(t.key, id).eq('valid_from', validFrom)
+        if (result.error) throw toAppError(result.error)
+        if (result.count === 0) throw new AppError('not_found', 'No se encontró la vigencia a eliminar.')
+      },
+      async setServicePrice(serviceId, price, validFrom) {
         await run(
           client
             .from('service_prices')
             .upsert(
-              { service_id: serviceId, valid_from: clinicDateKey(), price },
+              { service_id: serviceId, valid_from: validFrom ?? clinicDateKey(), price },
               { onConflict: 'service_id,valid_from' },
             )
             .select('id'),
         )
       },
-      async saveStaff(id, input) {
-        return save(client, 'staff_members', id, {
+      async saveStaff(id, input, extra) {
+        const fields = {
           full_name: input.fullName,
           role_title: input.roleTitle,
           is_technician: input.isTechnician,
           is_active: input.isActive,
-        })
+          ...(input.phone !== undefined ? { phone: input.phone } : {}),
+          ...(input.hireDate !== undefined ? { hire_date: input.hireDate } : {}),
+        }
+        const comp = extra?.compensation
+        // Una sola transacción (save_staff): empleado y base salarial.
+        return run<string>(
+          client.rpc('save_staff', {
+            p_id: id ?? extra?.draftId ?? crypto.randomUUID(),
+            p_create: id === null,
+            p_fields: fields,
+            p_compensation: comp
+              ? {
+                  valid_from: comp.validFrom ?? clinicDateKey(),
+                  monthly_base_salary: comp.monthlyBaseSalary,
+                  salary_day_divisor: comp.salaryDayDivisor,
+                }
+              : null,
+          }),
+        )
       },
       async compensation(staffId) {
         const rows = await run<Row[]>(
@@ -372,7 +528,7 @@ export function createSupabaseGateway(config: SupabaseClientConfig): DataGateway
             .upsert(
               {
                 staff_id: staffId,
-                valid_from: clinicDateKey(),
+                valid_from: input.validFrom ?? clinicDateKey(),
                 monthly_base_salary: input.monthlyBaseSalary,
                 salary_day_divisor: input.salaryDayDivisor,
               },
@@ -386,7 +542,7 @@ export function createSupabaseGateway(config: SupabaseClientConfig): DataGateway
           client
             .from('commission_rules')
             .select(
-              'id, name, applies_to, rate, service_id, valid_from, valid_to, notes, is_active, source_key, services(name)',
+              'id, name, applies_to, rate, service_id, staff_id, valid_from, valid_to, notes, is_active, source_key, services(name), staff_members(full_name)',
             )
             .order('applies_to')
             .order('name'),
@@ -399,6 +555,8 @@ export function createSupabaseGateway(config: SupabaseClientConfig): DataGateway
             rate: String(r.rate),
             serviceId: (r.service_id as string | null) ?? null,
             serviceName: (r.services as { name: string } | null)?.name ?? null,
+            staffId: (r.staff_id as string | null) ?? null,
+            staffName: (r.staff_members as { full_name: string } | null)?.full_name ?? null,
             validFrom: r.valid_from as string,
             validTo: (r.valid_to as string | null) ?? null,
             notes: (r.notes as string | null) ?? null,
@@ -414,10 +572,23 @@ export function createSupabaseGateway(config: SupabaseClientConfig): DataGateway
           applies_to: input.appliesTo,
           rate: input.rate,
           service_id: input.appliesTo === 'servicio' ? input.serviceId : null,
+          ...(input.staffId !== undefined ? { staff_id: input.staffId } : {}),
           valid_from: input.validFrom,
+          ...(input.validTo !== undefined ? { valid_to: input.validTo } : {}),
           notes: input.notes,
           is_active: input.isActive,
         })
+      },
+      async newCommissionVersion(id, validFrom, rate, notes) {
+        const newId = await run<string>(
+          client.rpc('new_commission_rule_version', {
+            p_id: id,
+            p_valid_from: validFrom,
+            p_rate: rate,
+            p_notes: notes,
+          }),
+        )
+        return newId
       },
       async reviewFlags() {
         const rows = await run<Row[]>(

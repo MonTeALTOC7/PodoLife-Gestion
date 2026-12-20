@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isDateKey, monthCells, rangeLabel, shiftDate } from './calendar'
+import { isDateKey, layoutLanes, monthCells, rangeLabel, shiftDate, viewRange } from './calendar'
 
 describe('calendario de agenda', () => {
   it('genera semanas completas que empiezan en lunes', () => {
@@ -27,5 +27,31 @@ describe('calendario de agenda', () => {
     expect(isDateKey('2026-13-40')).toBe(false)
     expect(isDateKey('hoy')).toBe(false)
     expect(isDateKey(null)).toBe(false)
+  })
+})
+
+describe('carriles de citas superpuestas', () => {
+  const ev = (s: number, e: number) => ({ s, e })
+  it('asigna carriles solo dentro de cada grupo superpuesto', () => {
+    const placed = layoutLanes(
+      [ev(0, 60), ev(30, 90), ev(60, 120), ev(200, 230)],
+      (x) => x.s,
+      (x) => x.e,
+    )
+    const by = (s: number) => placed.find((p) => p.item.s === s)!
+    expect(by(0)).toMatchObject({ lane: 0, lanes: 2 })
+    expect(by(30)).toMatchObject({ lane: 1, lanes: 2 })
+    expect(by(60)).toMatchObject({ lane: 0, lanes: 2 })
+    expect(by(200)).toMatchObject({ lane: 0, lanes: 1 })
+  })
+})
+
+describe('rango de la vista', () => {
+  it('la semana cubre de lunes a lunes en hora local', () => {
+    const r = viewRange('semana', '2026-12-23')
+    expect(r.days[0]).toBe('2026-12-21')
+    expect(r.days).toHaveLength(7)
+    expect(r.from).toBe('2026-12-21T06:00:00.000Z')
+    expect(r.to).toBe('2026-12-28T06:00:00.000Z')
   })
 })

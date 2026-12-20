@@ -8,6 +8,7 @@ import { randomBytes } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createSupabaseGateway } from '@/data/supabase-gateway'
 import type { DataGateway } from '@/data/gateway'
+import { clinicDateKey } from '@/lib/format'
 import { applyPayload } from '../../scripts/import/cli.ts'
 import { fictitiousPayload } from '../../scripts/import/fixture-payload.ts'
 import type { ImportPayload } from '../../scripts/import/payload.ts'
@@ -211,7 +212,7 @@ describe('carga inicial', () => {
       appliesTo: 'servicio',
       rate: 0.42,
       serviceId: podologia.id,
-      validFrom: '2026-12-01',
+      validFrom: clinicDateKey(),
       notes: null,
       isActive: true,
     })

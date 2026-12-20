@@ -57,6 +57,8 @@ export interface StaffMember {
   roleTitle: string | null
   isTechnician: boolean
   isActive: boolean
+  phone: string | null
+  hireDate: string | null
   /** Hay base salarial vigente registrada (el monto no se expone en listados). */
   hasBaseSalary: boolean
   fromInitialLoad: boolean
@@ -69,6 +71,8 @@ export interface StaffInput {
   roleTitle: string | null
   isTechnician: boolean
   isActive: boolean
+  phone?: string | null
+  hireDate?: string | null
 }
 
 /** Base salarial vigente de una persona (solo se consulta al editarla). */
@@ -81,12 +85,28 @@ export interface Compensation {
 export interface CompensationInput {
   monthlyBaseSalary: number | null
   salaryDayDivisor: number
+  /** Inicio de la vigencia (AAAA-MM-DD); por defecto, hoy. Nunca anterior a hoy. */
+  validFrom?: string
 }
+
+/** Versión de un valor con vigencia (precio, tarifa o salario). */
+export interface EffectiveVersion {
+  validFrom: string
+  /** Importe exacto de la base de datos; null = pendiente (solo salarios). */
+  value: string | null
+  notes: string | null
+}
+
+export type VersionedTarget = 'item' | 'service' | 'salary'
 
 export interface ServiceRow {
   id: string
   name: string
+  categoryId: string | null
   categoryName: string | null
+  description: string | null
+  /** Técnicos habilitados para atender el servicio. */
+  staffIds: string[]
   durationMinutes: number | null
   /** Tarifa vigente; null = pendiente de definir. */
   currentPrice: string | null
@@ -99,6 +119,13 @@ export interface ServiceInput {
   name: string
   durationMinutes: number | null
   isActive: boolean
+  categoryId?: string | null
+  description?: string | null
+}
+
+export interface ServiceCategory {
+  id: string
+  name: string
 }
 
 export type ItemKind = 'producto' | 'suministro'
@@ -141,6 +168,9 @@ export interface CommissionRule {
   rate: string
   serviceId: string | null
   serviceName: string | null
+  /** Regla individual de un empleado (null = general). */
+  staffId: string | null
+  staffName: string | null
   validFrom: string
   validTo: string | null
   notes: string | null
@@ -154,7 +184,9 @@ export interface CommissionRuleInput {
   appliesTo: CommissionTarget
   rate: number
   serviceId: string | null
+  staffId?: string | null
   validFrom: string
+  validTo?: string | null
   notes: string | null
   isActive: boolean
 }
@@ -185,4 +217,166 @@ export interface ImportRun {
 export interface SessionUser {
   id: string
   email: string
+}
+
+// ── Fase 2: pacientes y agenda ──────────────────────────────────────────────
+
+export interface Patient {
+  id: string
+  code: string
+  fullName: string
+  phone: string | null
+  phoneAlt: string | null
+  email: string | null
+  nationalId: string | null
+  birthDate: string | null
+  address: string | null
+  notes: string | null
+  whatsappConsent: boolean
+  isActive: boolean
+  createdAt: string
+}
+
+export type PatientInput = Omit<Patient, 'id' | 'code' | 'createdAt'>
+
+export type AppointmentStatus = 'programada' | 'confirmada' | 'en_atencion' | 'finalizada' | 'cancelada' | 'no_asistio'
+export type AppointmentChannel = 'presencial' | 'telefono' | 'whatsapp' | 'otro'
+
+/** Estados que ocupan el horario del técnico. */
+export const OCCUPYING_STATUSES: readonly AppointmentStatus[] = [
+  'programada',
+  'confirmada',
+  'en_atencion',
+  'finalizada',
+]
+
+export interface Appointment {
+  id: string
+  branchId: string
+  branchName: string
+  staffId: string
+  staffName: string
+  patientId: string
+  patientName: string
+  patientCode: string
+  patientPhone: string | null
+  whatsappConsent: boolean
+  serviceId: string
+  serviceName: string
+  /** Instantes ISO 8601 (UTC). */
+  startsAt: string
+  endsAt: string
+  status: AppointmentStatus
+  channel: AppointmentChannel
+  notes: string | null
+  outsideSchedule: boolean
+  statusReason: string | null
+  /** Versión para concurrencia optimista entre dispositivos. */
+  version: number
+}
+
+export type AppointmentEventKind =
+  | 'creada'
+  | 'confirmada'
+  | 'reprogramada'
+  | 'iniciada'
+  | 'finalizada'
+  | 'cancelada'
+  | 'no_asistio'
+  | 'editada'
+
+export interface AppointmentEvent {
+  id: number
+  appointmentId: string
+  event: AppointmentEventKind
+  fromStatus: AppointmentStatus | null
+  toStatus: AppointmentStatus | null
+  reason: string | null
+  details: Record<string, unknown>
+  createdAt: string
+}
+
+export interface AvailabilityIssue {
+  code: string
+  message: string
+  /** true: impide agendar; false: requiere confirmación (sobreturno). */
+  blocking: boolean
+}
+
+export interface AvailabilityQuery {
+  staffId: string
+  branchId: string
+  serviceId: string
+  patientId: string | null
+  startsAt: string
+  endsAt: string
+  excludeId?: string | null
+}
+
+export interface ScheduleAppointmentInput {
+  patientId: string
+  serviceId: string
+  staffId: string
+  branchId: string
+  startsAt: string
+  /** null = duración del servicio. */
+  durationMinutes: number | null
+  channel: AppointmentChannel
+  notes: string | null
+  /** Acepta avisos no bloqueantes (fuera de jornada, descanso, paciente ocupado). */
+  force: boolean
+  /** Identificador de la solicitud: un reintento no duplica la cita. */
+  requestId: string
+}
+
+export interface RescheduleInput {
+  startsAt: string
+  staffId: string
+  branchId: string
+  durationMinutes: number
+  reason: string | null
+  force: boolean
+}
+
+/** Jornada semanal (1 = lunes … 7 = domingo), horas HH:MM. */
+export interface ScheduleBlock {
+  id: string
+  staffId: string
+  branchId: string
+  weekday: number
+  startTime: string
+  endTime: string
+  breakStart: string | null
+  breakEnd: string | null
+}
+export type ScheduleBlockInput = Omit<ScheduleBlock, 'id'>
+
+export type TimeOffKind = 'vacaciones' | 'permiso' | 'incapacidad' | 'capacitacion' | 'otro'
+export interface TimeOff {
+  id: string
+  staffId: string
+  startsAt: string
+  endsAt: string
+  kind: TimeOffKind
+  notes: string | null
+}
+export type TimeOffInput = Omit<TimeOff, 'id'>
+
+export interface ReminderSettings {
+  enabled: boolean
+  offsetsMinutes: number[]
+  whatsappTemplate: string
+  countryCode: string
+}
+
+export type ReminderStatus = 'pendiente' | 'enviado' | 'descartado' | 'anulado'
+export interface Reminder {
+  id: string
+  appointmentId: string
+  offsetMinutes: number
+  dueAt: string
+  status: ReminderStatus
+  channel: 'whatsapp' | 'llamada' | 'otro' | null
+  handledAt: string | null
+  appointment: Appointment
 }
