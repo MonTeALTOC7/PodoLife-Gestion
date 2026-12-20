@@ -1,0 +1,67 @@
+name: Demo web (QA, datos ficticios)
+
+# Publica una demostración navegable en GitHub Pages con el modo QA: datos ficticios en memoria del
+# navegador, sin conexión con Supabase. Solo se ejecuta a mano (Actions → «Demo web» → Run workflow)
+# y por eso cada publicación requiere una decisión explícita del propietario.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Rama o commit que se publica como demo
+        required: true
+        default: claude/fase-3-ventas-inventario
+
+permissions:
+  contents: read
+
+concurrency:
+  group: demo-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Compilar demo QA y verificar aislamiento
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Compilar en modo QA bajo la subruta del repositorio
+        env:
+          BASE_PATH: /${{ github.event.repository.name }}/
+          # Vacías a propósito: el modo QA no usa Supabase.
+          VITE_SUPABASE_URL: ''
+          VITE_SUPABASE_PUBLISHABLE_KEY: ''
+        run: npx vite build --mode qa --outDir site
+      - name: Rutas internas (enlaces directos y recarga)
+        # GitHub Pages sirve 404.html para rutas desconocidas; la app resuelve la ruta en el navegador.
+        run: cp site/index.html site/404.html && touch site/.nojekyll
+      - name: Verificar que la demo no contiene conexión con Supabase
+        run: |
+          if grep -rlE 'supabase\.co|ahovrulqrbrsrwsflqfs|sb_publishable_|createClient' site; then
+            echo '::error::El paquete de la demo contiene referencias a Supabase.'
+            exit 1
+          fi
+          grep -q 'Modo QA' -r site/assets || { echo '::error::El paquete no es de QA.'; exit 1; }
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    name: Publicar en GitHub Pages
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
