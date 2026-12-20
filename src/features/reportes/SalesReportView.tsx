@@ -118,7 +118,9 @@ function Tables({ data }: { data: SalesReport }) {
 
 function Summary({ data }: { data: SalesReport }) {
   const s = data.summary
-  const margin = s.productCost === null ? null : Number(s.productsNet) - Number(s.productCost)
+  // Solo se calcula la ganancia si todas las líneas de producto tienen costo verificable.
+  const margin =
+    s.productLinesWithoutCost > 0 ? null : Math.round((Number(s.productsNet) - Number(s.productCost ?? 0)) * 100) / 100
   return (
     <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
       <StatTile
@@ -134,7 +136,7 @@ function Summary({ data }: { data: SalesReport }) {
         hint={
           margin === null
             ? `${s.productLinesWithoutCost} línea(s) sin costo verificable`
-            : `Costo ${formatCurrency(s.productCost)}`
+            : `Costo ${formatCurrency(s.productCost ?? 0)}`
         }
       />
     </div>
@@ -211,7 +213,7 @@ export function SalesReportView({ from, to, branchId }: { from: string; to: stri
             />
           </div>
           <Summary data={data} />
-          {data.summary.productCost === null && data.summary.productLinesWithoutCost > 0 && (
+          {data.summary.productLinesWithoutCost > 0 && (
             <p className="flex items-start gap-2 text-xs text-ink-600">
               <Info aria-hidden className="mt-0.5 size-4 shrink-0 text-amber-800" />
               Algunos productos vendidos no tienen costo de compra registrado; la ganancia queda pendiente hasta

@@ -400,11 +400,14 @@ export function PosScreen({ onSold }: { onSold: (saleId: string) => void }) {
           >
             {visible.map((e) => {
               const out = e.kind === 'producto' && (e.available === null || e.available <= 0)
+              // El precio de un producto es el del catálogo: sin precio vigente no se puede vender.
+              const unpriced = e.kind === 'producto' && e.priceCents === null
               return (
                 <li key={`${e.kind}-${e.id}`}>
                   <button
                     type="button"
-                    disabled={out}
+                    disabled={out || unpriced}
+                    title={unpriced ? 'Defina el precio de venta en Inventario para poder venderlo' : undefined}
                     onClick={() => add(e)}
                     className={cn(
                       'flex h-full w-full flex-col gap-1 rounded-xl border border-line bg-surface p-3 text-left transition-colors',
@@ -442,7 +445,7 @@ export function PosScreen({ onSold }: { onSold: (saleId: string) => void }) {
       </Card>
 
       {/* Detalle de cobro */}
-      <Card className="flex flex-col lg:sticky lg:top-4">
+      <Card className="flex flex-col lg:sticky lg:top-20">
         <div className="flex items-center justify-between gap-2 border-b border-line px-4 py-3">
           <h2 className="text-base font-semibold text-ink-900">Detalle de cobro</h2>
           {lines.length > 0 && (

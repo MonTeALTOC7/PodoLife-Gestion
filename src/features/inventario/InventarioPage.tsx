@@ -24,6 +24,8 @@ import { formatCurrency, normalizeSearch } from '@/lib/format'
 import { getModule } from '@/navigation/modules'
 import type { ItemKind } from '@/types/domain'
 import { ItemEditor } from '../catalogs/editors'
+import { FlagBadge } from '../catalogs/review'
+import { useOpenFlags } from '../catalogs/review-flags'
 import { StatTile } from '../catalogs/CatalogToolbar'
 import { useEditTarget } from '../catalogs/useEditTarget'
 import { PhaseBadge } from '../PhaseBadge'
@@ -52,6 +54,8 @@ export function InventarioPage() {
   const items = useItems()
   const warehousesQuery = useWarehouses()
   const editor = useEditTarget(items.data)
+  const flags = useOpenFlags()
+  const sourceKeys = useMemo(() => new Map((items.data ?? []).map((i) => [i.id, i.sourceKey])), [items.data])
   const [kind, setKind] = useState<ItemKind>('producto')
   const [search, setSearch] = useState('')
   const [warehouseId, setWarehouseId] = useState<string>('')
@@ -59,7 +63,7 @@ export function InventarioPage() {
   const [movementState, setMovement] = useState<MovementRequest | null>(null)
   // Acceso rápido «Entrada de inventario» desde el menú (?nuevo=entrada).
   const movement: MovementRequest | null =
-    movementState ?? (params.get('nuevo') === 'entrada' ? { mode: 'entrada' } : null)
+    movementState ?? (params.get('nuevo') === 'entrada' ? { mode: 'entrada', kind } : null)
   const closeMovement = () => {
     setMovement(null)
     if (params.has('nuevo')) setParams({}, { replace: true })
@@ -116,7 +120,7 @@ export function InventarioPage() {
     {
       key: 'min',
       header: 'Mínimo',
-      className: 'text-right tabular-nums',
+      className: 'hidden text-right tabular-nums lg:table-cell',
       cell: (r) => (r.minStock === null ? <span className="text-ink-500">—</span> : qty(r.minStock)),
     },
     {
@@ -138,7 +142,7 @@ export function InventarioPage() {
             className: 'text-right tabular-nums',
             cell: (r: ItemStock) =>
               r.salePrice === null ? (
-                <span className="text-xs text-amber-800">Sin precio</span>
+                <FlagBadge flag={flags.find(sourceKeys.get(r.itemId) ?? null, 'sale_price')} fallback="Sin precio" />
               ) : (
                 formatCurrency(r.salePrice)
               ),
@@ -148,7 +152,7 @@ export function InventarioPage() {
     {
       key: 'value',
       header: 'Valor al costo',
-      className: 'text-right tabular-nums',
+      className: 'hidden text-right tabular-nums xl:table-cell',
       hideOnCard: true,
       cell: (r) =>
         r.costStatus === 'pendiente' ? (
@@ -179,21 +183,21 @@ export function InventarioPage() {
             <Button
               variant="accent"
               icon={<ArrowDownToLine className="size-4" />}
-              onClick={() => setMovement({ mode: 'entrada' })}
+              onClick={() => setMovement({ mode: 'entrada', kind })}
             >
               Entrada
             </Button>
             <Button
               variant="secondary"
               icon={<ArrowUpFromLine className="size-4" />}
-              onClick={() => setMovement({ mode: 'salida' })}
+              onClick={() => setMovement({ mode: 'salida', kind })}
             >
               Salida
             </Button>
             <Button
               variant="secondary"
               icon={<ClipboardCheck className="size-4" />}
-              onClick={() => setMovement({ mode: 'ajuste' })}
+              onClick={() => setMovement({ mode: 'ajuste', kind })}
             >
               Ajuste
             </Button>
@@ -201,7 +205,7 @@ export function InventarioPage() {
               <Button
                 variant="secondary"
                 icon={<ArrowLeftRight className="size-4" />}
-                onClick={() => setMovement({ mode: 'transferir' })}
+                onClick={() => setMovement({ mode: 'transferir', kind })}
               >
                 Transferir
               </Button>
@@ -239,9 +243,9 @@ export function InventarioPage() {
       )}
 
       <Card>
-        <div className="flex flex-col gap-3 border-b border-line p-4 md:flex-row md:items-center md:justify-between">
+        <div className="flex flex-col gap-3 border-b border-line p-4 xl:flex-row xl:items-center xl:justify-between">
           <SegmentedControl label="Tipo de artículo" value={kind} onChange={setKind} options={KIND_OPTIONS} />
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
             {warehouses.length > 1 && (
               <select
                 aria-label="Almacén"

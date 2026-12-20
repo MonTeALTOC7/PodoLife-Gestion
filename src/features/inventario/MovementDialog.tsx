@@ -55,13 +55,21 @@ const DONE: Record<MovementMode, string> = {
 export interface MovementRequest {
   mode: MovementMode
   itemId?: string
+  /** Tipo de artículo que se está viendo: define el almacén propuesto. */
+  kind?: ItemKind
 }
 
 function initialForm(request: MovementRequest, warehouses: Warehouse[], stock: ItemStock[]): MovementForm {
   const item = stock.find((s) => s.itemId === request.itemId)
-  const warehouse = warehouses.find((w) => (item ? fitsWarehouse(item.kind, w) : true)) ?? warehouses[0]
+  const kind = item?.kind ?? request.kind
+  // Se propone el almacén propio del tipo de artículo (venta para productos, clínico para insumos).
+  const preferred = kind === 'producto' ? 'venta' : 'clinico'
+  const warehouse =
+    warehouses.find((w) => kind && w.purpose === preferred) ??
+    warehouses.find((w) => (kind ? fitsWarehouse(kind, w) : true)) ??
+    warehouses[0]
   const countedHere = item?.warehouses.find((w) => w.id === warehouse?.id)?.counted ?? false
-  const exitReason: ExitReason = item?.kind === 'producto' ? 'danado' : 'consumo'
+  const exitReason: ExitReason = kind === 'producto' ? 'danado' : 'consumo'
   return {
     mode: request.mode,
     entryType: item && !countedHere ? 'inicial' : 'compra',
@@ -99,7 +107,7 @@ export function MovementDialog({
     >
       {request && (
         <MovementForm
-          key={`${request.mode}-${request.itemId ?? ''}`}
+          key={`${request.mode}-${request.itemId ?? ''}-${request.kind ?? ''}`}
           request={request}
           onDone={onClose}
           warehouses={warehouses}

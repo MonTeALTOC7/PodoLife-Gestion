@@ -94,7 +94,7 @@ test.describe('teclado', () => {
     await page.keyboard.press('Control+k')
     const search = page.getByRole('combobox', { name: 'Buscar' })
     await expect(search).toBeFocused()
-    await search.fill('lotes')
+    await search.fill('kardex')
     await expect(page.getByRole('option')).toHaveCount(1)
     await page.keyboard.press('Enter')
     await expect(page).toHaveURL(/\/inventario$/)
