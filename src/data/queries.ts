@@ -1,6 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query'
 import { useToast } from '@/components/ui/Toast'
-import type { ClinicSettingsInput, VersionedTarget } from '@/types/domain'
+import type { ClinicSettingsInput, SalesQuery, VersionedTarget } from '@/types/domain'
 import { toAppError } from './errors'
 import type { CrudRepository, InstantRange, PatientSearch } from './gateway'
 import { useGateway } from './GatewayContext'
@@ -32,6 +32,11 @@ export const queryKeys = {
   timeOff: ['agenda', 'time-off'] as const,
   reminders: ['agenda', 'reminders'] as const,
   reminderSettings: ['agenda', 'reminder-settings'] as const,
+  commerce: ['commerce'] as const,
+  stock: ['commerce', 'stock'] as const,
+  sales: ['commerce', 'sales'] as const,
+  sale: (id: string) => ['commerce', 'sales', 'detail', id] as const,
+  reports: ['commerce', 'reports'] as const,
 }
 
 export function useSettings() {
@@ -244,4 +249,97 @@ export function useCrudMutations<T, I>(
 
 function capitalize(s: string) {
   return s.charAt(0).toUpperCase() + s.slice(1)
+}
+
+// ── Fase 3: inventario, ventas y reportes ───────────────────────────────────
+
+export const useStock = () => {
+  const g = useGateway()
+  return useQuery({ queryKey: queryKeys.stock, queryFn: () => g.commerce.stock() })
+}
+
+export const useSales = (query: SalesQuery) => {
+  const g = useGateway()
+  return useQuery({
+    queryKey: [...queryKeys.sales, 'list', query] as const,
+    queryFn: () => g.commerce.sales(query),
+    placeholderData: keepPreviousData,
+  })
+}
+
+export const useSale = (id: string | null) => {
+  const g = useGateway()
+  return useQuery({
+    queryKey: queryKeys.sale(id ?? '-'),
+    queryFn: () => g.commerce.sale(id!),
+    enabled: Boolean(id),
+  })
+}
+
+export const useMovements = (query: {
+  from: string
+  to: string
+  warehouseId?: string | null
+  itemId?: string | null
+}) => {
+  const g = useGateway()
+  return useQuery({
+    queryKey: [...queryKeys.reports, 'movements', query] as const,
+    queryFn: () => g.commerce.movements(query),
+    placeholderData: keepPreviousData,
+  })
+}
+
+export const useKardex = (query: { itemId: string | null; from: string; to: string; warehouseId?: string | null }) => {
+  const g = useGateway()
+  return useQuery({
+    queryKey: [...queryKeys.reports, 'kardex', query] as const,
+    queryFn: () => g.commerce.kardex({ ...query, itemId: query.itemId! }),
+    enabled: Boolean(query.itemId),
+    placeholderData: keepPreviousData,
+  })
+}
+
+export const useSalesReport = (query: { from: string; to: string; branchId?: string | null }) => {
+  const g = useGateway()
+  return useQuery({
+    queryKey: [...queryKeys.reports, 'sales', query] as const,
+    queryFn: () => g.commerce.salesReport(query),
+    placeholderData: keepPreviousData,
+  })
+}
+
+export const useRotation = (query: { from: string; to: string; branchId?: string | null }) => {
+  const g = useGateway()
+  return useQuery({
+    queryKey: [...queryKeys.reports, 'rotation', query] as const,
+    queryFn: () => g.commerce.rotation(query),
+    placeholderData: keepPreviousData,
+  })
+}
+
+export const useCommissionEntries = (query: { from: string; to: string; staffId?: string | null }) => {
+  const g = useGateway()
+  return useQuery({
+    queryKey: [...queryKeys.reports, 'commissions', query] as const,
+    queryFn: () => g.commerce.commissions(query),
+    placeholderData: keepPreviousData,
+  })
+}
+
+/** Escrituras comerciales: al terminar, toda la información comercial derivada se actualiza. */
+export function useCommerceAction<V, R>(action: (g: ReturnType<typeof useGateway>, vars: V) => Promise<R>) {
+  const g = useGateway()
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (vars: V) => action(g, vars),
+    onSettled: () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: queryKeys.commerce }),
+        qc.invalidateQueries({ queryKey: queryKeys.agenda }),
+        // Un rechazo por precio desactualizado debe traer la tarifa vigente.
+        qc.invalidateQueries({ queryKey: queryKeys.items }),
+        qc.invalidateQueries({ queryKey: queryKeys.services }),
+      ]),
+  })
 }

@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { useState } from 'react'
 import { RouterProvider } from 'react-router'
 import { AuthProvider } from '@/auth/AuthContext'
+import { PrintProvider } from '@/components/print/PrintProvider'
 import { ToastProvider } from '@/components/ui/Toast'
 import { AppError } from '@/data/errors'
 import type { DataGateway } from '@/data/gateway'
@@ -31,10 +32,12 @@ export function App({ gateway }: { gateway: DataGateway }) {
     <GatewayProvider gateway={gateway}>
       <QueryClientProvider client={queryClient}>
         <ToastProvider>
-          <AuthProvider>
-            <RouterProvider router={router} />
-            <UpdatePrompt />
-          </AuthProvider>
+          <PrintProvider>
+            <AuthProvider>
+              <RouterProvider router={router} />
+              <UpdatePrompt />
+            </AuthProvider>
+          </PrintProvider>
         </ToastProvider>
       </QueryClientProvider>
     </GatewayProvider>

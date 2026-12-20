@@ -22,7 +22,7 @@ export function Dialog({
   description?: ReactNode
   children?: ReactNode
   footer?: ReactNode
-  size?: 'sm' | 'md' | 'lg'
+  size?: 'sm' | 'md' | 'lg' | 'xl'
   className?: string
 }) {
   const ref = useRef<HTMLDialogElement>(null)
@@ -54,6 +54,7 @@ export function Dialog({
         size === 'sm' && 'max-w-md',
         size === 'md' && 'max-w-lg',
         size === 'lg' && 'max-w-2xl',
+        size === 'xl' && 'max-w-4xl',
         className,
       )}
     >

@@ -19,6 +19,9 @@ describe('toAppError', () => {
   it('distingue conflictos de versión y confirmaciones', () => {
     expect(toAppError({ code: 'P0001', hint: 'agenda_version', message: 'x' }).kind).toBe('conflict')
     expect(toAppError({ code: 'P0001', hint: 'comision_superpuesta', message: 'x' }).kind).toBe('conflict')
+    for (const hint of ['venta_precio', 'inventario_insuficiente', 'cita_cobrada', 'solicitud_distinta'])
+      expect(toAppError({ code: 'P0001', hint, message: 'x' }).kind).toBe('conflict')
+    expect(toAppError({ code: 'P0001', hint: 'venta_pagos', message: 'Pagos' }).kind).toBe('invalid')
     expect(toAppError({ code: 'P0001', hint: 'agenda_solicitud_distinta', message: 'x' }).kind).toBe('invalid')
     expect(toAppError({ code: 'P0001', hint: 'agenda_requiere_confirmacion', message: 'x' }).kind).toBe(
       'needs_confirmation',

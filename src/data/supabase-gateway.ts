@@ -18,6 +18,7 @@ import { pickCurrentPrice } from './current-price'
 import { AppError, toAppError } from './errors'
 import type { CrudRepository, DataGateway } from './gateway'
 import { createSupabaseAgenda, createSupabasePatients } from './supabase-agenda'
+import { createSupabaseCommerce } from './supabase-commerce'
 
 /** Tabla, columna de referencia y columna de valor de cada historial con vigencias. */
 const VERSIONED = {
@@ -247,6 +248,7 @@ export function createSupabaseGateway(
     },
     patients: createSupabasePatients(client, options.pageSize),
     agenda: createSupabaseAgenda(client, options.pageSize),
+    commerce: createSupabaseCommerce(client, options.pageSize),
     settings: {
       async get() {
         return settingsFromRow(await run<Row>(client.from('clinic_settings').select('*').eq('id', 1).single()))
