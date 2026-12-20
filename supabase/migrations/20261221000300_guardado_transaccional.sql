@@ -11,7 +11,12 @@
 -- =============================================================================
 
 -- Inserta (p_create) o actualiza la fila `p_id` de `p_table` con los campos presentes en `p_fields`.
--- Un reintento de alta con el mismo identificador se convierte en actualización.
+-- Semántica del identificador de borrador (documentada a propósito; NO es una huella inmutable):
+--   * un reintento de alta con el mismo identificador se convierte en actualización: con el mismo
+--     contenido el resultado es idéntico y todas las llamadas devuelven el mismo id;
+--   * si el mismo borrador se guarda con contenido distinto (el usuario corrigió el formulario antes
+--     de que llegara la respuesta), gana el último guardado, como en cualquier edición;
+--   * editar (p_create = false) un registro inexistente sigue fallando con P0002.
 create or replace function public._upsert_catalog_row(p_table text, p_id uuid, p_create boolean, p_fields jsonb)
 returns void
 language plpgsql
@@ -28,6 +33,10 @@ begin
   if p_id is null then
     raise exception 'Falta el identificador del registro.' using errcode = '22023';
   end if;
+  -- Serializa por tabla e identificador hasta el fin de la transacción: dos guardados simultáneos
+  -- del mismo registro (p. ej., un reintento en paralelo del mismo alta) se ejecutan uno tras otro,
+  -- y el segundo ve la fila del primero y la actualiza en vez de fallar o duplicarla.
+  perform pg_advisory_xact_lock(hashtextextended('catalogo:' || p_table || ':' || p_id::text, 0));
   execute format('select exists (select 1 from public.%I where id = $1)', p_table) into v_exists using p_id;
   if not v_exists and not p_create then
     raise exception 'No se encontró el registro solicitado.' using errcode = 'P0002';
@@ -74,6 +83,7 @@ language plpgsql
 set search_path = ''
 as $$
 begin
+  perform pg_advisory_xact_lock(hashtextextended('catalogo:services:' || p_service_id::text, 0));
   delete from public.service_staff
    where service_id = p_service_id and staff_id <> all (coalesce(p_staff_ids, '{}'));
   insert into public.service_staff (service_id, staff_id)

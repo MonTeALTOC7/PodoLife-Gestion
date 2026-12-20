@@ -46,7 +46,8 @@ Las seis migraciones de la fase 1 **no se modificaron**.
    - `new_commission_rule_version` cierra la regla actual el día anterior y crea la nueva; si ya hay
      una vigencia programada del mismo alcance, la nueva termina el día anterior a ella.
    - `guard_commission_overlap`: una sola regla activa por alcance y fecha. `effective_commission_rule`
-     resuelve la regla aplicable con precedencia explícita.
+     resuelve la regla aplicable con precedencia explícita; es `security invoker`, de modo que la RLS de
+     `commission_rules` decide quién ve la regla.
    - La carga inicial (`app.importing`) conserva su comportamiento y las reglas precargadas no se tocan.
 3. `20261221000300_guardado_transaccional.sql`
    - `save_item`, `save_service`, `save_staff` y `set_service_staff`: cada registro de catálogo se guarda
@@ -104,6 +105,74 @@ pruebas unitarias de la réplica del modo de demostración.
 Los textos de error nuevos de la base se traducen en el cliente: `comision_superpuesta` → conflicto;
 `agenda_solicitud_distinta` → dato inválido.
 
+## Ajustes de la reauditoría del PR #3
+
+Tres ajustes puntuales, sin ampliar el alcance. Solo cambian las tres migraciones de la fase 2 (aún no
+aplicadas en la nube); las seis de la fase 1 siguen intactas.
+
+### 1. Permisos de `effective_commission_rule` y ACL explícitas
+
+- `effective_commission_rule` pasa a `security invoker`: la RLS de `commission_rules` se aplica al
+  usuario que llama. Contrato:
+
+  | Quién llama | Resultado |
+  | --- | --- |
+  | Administrador | La regla vigente |
+  | Usuario autenticado sin perfil de administrador | Ninguna regla (RLS) |
+  | Anónimo | Sin permiso de ejecución (42501) |
+  | `service_role` (procesos del servidor) | La regla vigente |
+
+- Cada función de la fase 2 declara su ACL sin depender de los privilegios predeterminados del proyecto
+  (la pila local, a diferencia de la nube, sí concede `execute` automáticamente):
+  - las funciones internas y de disparador (`_appointment_for_request`, `_appointment_request_fingerprint`,
+    `_lock_appointment`, `_ensure_appointment_reminders`, `_assert_appointment_available`, `_schedule_end`,
+    `_commission_scope`, `guard_*`, `patients_before_write`, `sync_appointment_reminders`,
+    `resync_reminders_on_settings`) se revocan de `public`, `anon` y `authenticated`;
+  - las expuestas se revocan de `public` y `anon` y se conceden solo a `authenticated` (y
+    `effective_commission_rule` también a `service_role`).
+- Pruebas:
+  - SQL: `has_function_privilege` para cada función y `prosecdef = false`; un usuario no administrador
+    no obtiene reglas.
+  - Integración: los cuatro casos del contrato. Las funciones internas devuelven 42501 a anon, a un
+    usuario ajeno y también al administrador por la API. Las expuestas devuelven 42501 a anon.
+  - Control negativo: con `security definer`, la prueba del usuario ajeno falla.
+
+### 2. Contrato estricto de idempotencia de citas
+
+- `_appointment_request_fingerprint` calcula una huella canónica de la solicitud original:
+  - paciente, servicio, técnico, sucursal, inicio, canal, notas normalizadas (`trim`, vacío = sin notas)
+    y sobreturno;
+  - la intención de duración: `null` (usar la del servicio) es distinto de una duración explícita,
+    aunque coincidan en minutos.
+- La huella se guarda en el evento `creada` (`details.request`).
+- Mismo identificador y misma huella devuelve la cita, incluso después de reprogramarla. Cualquier
+  diferencia se rechaza con `agenda_solicitud_distinta`.
+- La réplica QA usa la misma huella.
+- Pruebas:
+  - SQL: cada variante (duración explícita igual a la del servicio, canal, notas, sin notas, sin
+    sobreturno) y las notas normalizadas;
+  - Integración: seis variantes en carrera (exactamente una se acepta) y el reintento idéntico tras
+    reprogramar;
+  - QA: las mismas variantes y la reprogramación.
+
+### 3. Guardado concurrente de catálogos
+
+- `_upsert_catalog_row` toma un bloqueo consultivo por tabla e identificador antes de comprobar la
+  existencia. `set_service_staff` se serializa por servicio.
+- Los guardados simultáneos con el mismo identificador se ejecutan uno tras otro y todos responden
+  con ese identificador: ya no hay respuestas `duplicate`.
+- Se conservan la RLS (`security invoker`), la reversión completa ante un fallo intermedio y el error
+  al editar un registro inexistente.
+- Semántica del borrador:
+  - el identificador se genera al abrir el formulario;
+  - un reintento con el mismo contenido devuelve el mismo registro;
+  - si el mismo borrador se guarda con contenido distinto, se actualiza y prevalece el último guardado;
+  - no es una huella inmutable como en las citas.
+- Pruebas:
+  - Integración: tres guardados simultáneos con el mismo borrador devuelven los tres el mismo
+    identificador, con una sola fila y un solo precio;
+  - control negativo: sin el bloqueo, la prueba falla.
+
 ## Modelo de conexión con las fases siguientes (sin duplicar operaciones financieras)
 
 ```
@@ -135,7 +204,7 @@ reportes (fase 6): vistas de lectura sobre lo anterior, sin tablas de importes p
 | --- | --- | --- |
 | Unitarias (Vitest) | `npm test` | 22 archivos, 143 pruebas ✓ |
 | SQL (PostgreSQL local) | `npm run test:db` | `test_agenda`, `test_auditoria_fase2`, `test_vigencias`, `test_carga_inicial`, `test_revision`, `test_seguridad` y el contrato del importador ✓ |
-| Integración (pila local de Supabase en Docker) | `npm run test:supabase` | 3 archivos, 48 pruebas ✓ (3 ejecuciones completas consecutivas sin fallos) |
+| Integración (pila local de Supabase en Docker) | `npm run test:supabase` | 3 archivos, 55 pruebas ✓ (ejecuciones completas consecutivas sin fallos) |
 | Extremo a extremo y accesibilidad (Playwright + axe) | `npm run test:e2e` | 106 ✓, 2 omitidas por diseño (atajos de teclado en teléfono), en escritorio 1440×900, tablet 820×1180 y teléfono Pixel 7 |
 
 Pruebas de integración de la fase 2 (`tests/integration/agenda.int.test.ts`):
@@ -167,10 +236,10 @@ Capturas en `docs/evidencia/fase-2/`, en los tres tamaños, todas sin errores de
 
 ## Pendientes y decisiones del propietario
 
-1. **Aplicar a la nube** las dos migraciones nuevas y la configuración de autenticación, solo con
-   autorización. Se usa el flujo manual `supabase-nube.yml`: primero `verificar`, luego
-   `aplicar-migraciones` y `configurar-auth`.
-   - Son tres migraciones nuevas (agenda, vigencias y guardado transaccional).
+1. **Aplicar a la nube** las tres migraciones nuevas (agenda, vigencias y guardado transaccional) y la
+   configuración de autenticación, solo con autorización. Se usa el flujo manual `supabase-nube.yml`:
+   primero `verificar`, luego `aplicar-migraciones` y `configurar-auth`. En total el proyecto queda con
+   nueve migraciones.
    - `supabase/config.jsonc` solo agrega destinos locales de recuperación. **La Site URL y el destino
      público de recuperación quedan pendientes** hasta decidir el alojamiento y verificar el flujo real.
    - Supabase incluye la extensión `btree_gist`.

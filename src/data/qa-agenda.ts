@@ -19,6 +19,7 @@ import type {
   PatientInput,
   Reminder,
   ReminderSettings,
+  ScheduleAppointmentInput,
   ScheduleBlock,
   ServiceRow,
   StaffMember,
@@ -171,6 +172,24 @@ export function resyncRemindersOnSettings(
     return
   }
   for (const appt of future) ensureReminders(agenda, appt, now)
+}
+
+/**
+ * Réplica de `_appointment_request_fingerprint`: todo lo que define la solicitud original, incluida la
+ * intención de usar la duración del servicio (null) frente a una duración explícita.
+ */
+function requestFingerprint(input: ScheduleAppointmentInput) {
+  return {
+    patient_id: input.patientId,
+    service_id: input.serviceId,
+    staff_id: input.staffId,
+    branch_id: input.branchId,
+    starts_at: new Date(input.startsAt).getTime(),
+    duration_minutes: input.durationMinutes,
+    channel: input.channel,
+    notes: input.notes?.trim() || null,
+    force: input.force,
+  }
 }
 
 function randomId() {
@@ -388,20 +407,11 @@ export function createQaPatientsAndAgenda(
       const a = ag()
       const existing = a.appointments.find((x) => x.requestId === input.requestId)
       if (existing) {
-        // Réplica de `_appointment_for_request`: se compara con los datos de creación.
+        // Réplica de `_appointment_for_request`: huella canónica de la solicitud original.
         const created = a.events.find((e) => e.appointmentId === existing.id && e.event === 'creada')?.details as
           | Record<string, unknown>
           | undefined
-        const startsAt = String(created?.starts_at ?? existing.startsAt)
-        const endsAt = String(created?.ends_at ?? existing.endsAt)
-        const same =
-          existing.patientId === input.patientId &&
-          (created?.service_id ?? existing.serviceId) === input.serviceId &&
-          (created?.staff_id ?? existing.staffId) === input.staffId &&
-          (created?.branch_id ?? existing.branchId) === input.branchId &&
-          new Date(startsAt).getTime() === new Date(input.startsAt).getTime() &&
-          (input.durationMinutes === null ||
-            new Date(endsAt).getTime() - new Date(startsAt).getTime() === input.durationMinutes * 60_000)
+        const same = JSON.stringify(created?.request ?? null) === JSON.stringify(requestFingerprint(input))
         if (!same) {
           throw new AppError(
             'invalid',
@@ -458,6 +468,7 @@ export function createQaPatientsAndAgenda(
         branch_id: appt.branchId,
         service_id: appt.serviceId,
         outside_schedule: outside,
+        request: requestFingerprint(input),
       })
       syncReminders(a, appt)
       io.persist()

@@ -546,15 +546,31 @@ begin
 end;
 $$;
 
--- Cita ya creada con un identificador de solicitud. Si existe pero la solicitud trae otro
--- contenido (paciente, servicio, técnico, sucursal, inicio o duración indicada al crearla), se
--- rechaza: un mismo identificador no puede describir dos citas distintas. Se compara con los datos
--- de creación (evento «creada»), no con los actuales, para que un reintento tardío tras una
--- reprogramación siga devolviendo la misma cita.
-create or replace function public._appointment_for_request(
-  p_request_id uuid, p_patient_id uuid, p_service_id uuid, p_staff_id uuid, p_branch_id uuid,
-  p_starts_at timestamptz, p_duration_minutes integer
+-- Huella canónica de una solicitud de cita: todo lo que el cliente envía, normalizado igual que al
+-- guardar. `duration_minutes` null significa «usar la duración del servicio» y se conserva así (no se
+-- sustituye por el valor resuelto), de modo que null y una duración explícita son solicitudes distintas.
+-- El inicio se guarda como época para que la comparación no dependa de la zona horaria de la sesión.
+create or replace function public._appointment_request_fingerprint(
+  p_patient_id uuid, p_service_id uuid, p_staff_id uuid, p_branch_id uuid, p_starts_at timestamptz,
+  p_duration_minutes integer, p_channel text, p_notes text, p_force boolean
 )
+returns jsonb
+language sql
+immutable
+set search_path = ''
+as $$
+  select jsonb_build_object(
+    'patient_id', p_patient_id, 'service_id', p_service_id, 'staff_id', p_staff_id, 'branch_id', p_branch_id,
+    'starts_at_epoch', extract(epoch from p_starts_at), 'duration_minutes', p_duration_minutes,
+    'channel', coalesce(p_channel, 'presencial'), 'notes', nullif(trim(p_notes), ''),
+    'force', coalesce(p_force, false))
+$$;
+
+-- Contrato de idempotencia de schedule_appointment. Con el mismo identificador de solicitud:
+--   * misma huella (ver _appointment_request_fingerprint) → devuelve la cita ya creada, aunque después
+--     se haya reprogramado, confirmado o cancelado (la huella se toma del evento «creada», inmutable);
+--   * huella distinta → se rechaza: un identificador no puede describir dos solicitudes distintas.
+create or replace function public._appointment_for_request(p_request_id uuid, p_fingerprint jsonb)
 returns uuid
 language plpgsql
 stable
@@ -562,26 +578,20 @@ security definer
 set search_path = ''
 as $$
 declare
-  v public.appointments;
-  d jsonb;
+  v_id uuid;
+  v_request jsonb;
 begin
-  select * into v from public.appointments where client_request_id = p_request_id;
-  if v.id is null then
+  select a.id into v_id from public.appointments a where a.client_request_id = p_request_id;
+  if v_id is null then
     return null;
   end if;
-  select e.details into d from public.appointment_events e
-   where e.appointment_id = v.id and e.event = 'creada' order by e.id limit 1;
-  if v.patient_id is distinct from p_patient_id
-     or (d->>'service_id')::uuid is distinct from p_service_id
-     or (d->>'staff_id')::uuid is distinct from p_staff_id
-     or (d->>'branch_id')::uuid is distinct from p_branch_id
-     or (d->>'starts_at')::timestamptz is distinct from p_starts_at
-     or (p_duration_minutes is not null
-         and (d->>'ends_at')::timestamptz - (d->>'starts_at')::timestamptz <> make_interval(mins => p_duration_minutes)) then
+  select e.details -> 'request' into v_request from public.appointment_events e
+   where e.appointment_id = v_id and e.event = 'creada' order by e.id limit 1;
+  if v_request is distinct from p_fingerprint then
     raise exception 'El identificador de la solicitud ya se usó para otra cita con datos distintos.'
       using errcode = 'P0001', hint = 'agenda_solicitud_distinta';
   end if;
-  return v.id;
+  return v_id;
 end;
 $$;
 
@@ -610,6 +620,8 @@ declare
   v_duration integer;
   v_ends timestamptz;
   v_outside boolean;
+  v_fingerprint jsonb := public._appointment_request_fingerprint(
+    p_patient_id, p_service_id, p_staff_id, p_branch_id, p_starts_at, p_duration_minutes, p_channel, p_notes, p_force);
 begin
   if not public.is_admin() then
     raise exception 'Su usuario no tiene permiso para esta operación.' using errcode = '42501';
@@ -618,8 +630,7 @@ begin
     -- Serializa las solicitudes con el mismo identificador: la segunda espera a que la primera
     -- confirme o falle, y luego ve su resultado (evita la carrera entre la comprobación y el alta).
     perform pg_advisory_xact_lock(hashtextextended('schedule_appointment:' || p_request_id::text, 0));
-    v_id := public._appointment_for_request(p_request_id, p_patient_id, p_service_id, p_staff_id, p_branch_id,
-                                            p_starts_at, p_duration_minutes);
+    v_id := public._appointment_for_request(p_request_id, v_fingerprint);
     if v_id is not null then
       return v_id;
     end if;
@@ -651,8 +662,7 @@ begin
         using errcode = '23P01';
     when unique_violation then
       -- Defensa adicional (el bloqueo consultivo ya serializa el mismo identificador).
-      v_id := public._appointment_for_request(p_request_id, p_patient_id, p_service_id, p_staff_id, p_branch_id,
-                                              p_starts_at, p_duration_minutes);
+      v_id := public._appointment_for_request(p_request_id, v_fingerprint);
       if v_id is null then
         raise;
       end if;
@@ -662,7 +672,7 @@ begin
   insert into public.appointment_events (appointment_id, event, to_status, details)
   values (v_id, 'creada', 'programada', jsonb_build_object(
     'starts_at', p_starts_at, 'ends_at', v_ends, 'staff_id', p_staff_id, 'branch_id', p_branch_id,
-    'service_id', p_service_id, 'outside_schedule', v_outside));
+    'service_id', p_service_id, 'outside_schedule', v_outside, 'request', v_fingerprint));
   return v_id;
 end;
 $$;
@@ -875,7 +885,8 @@ revoke execute on function public.resync_reminders_on_settings() from public;
 revoke execute on function public._schedule_end(timestamp, time) from public;
 revoke execute on function public.appointment_issues(uuid, uuid, uuid, uuid, timestamptz, timestamptz, uuid) from public;
 revoke execute on function public._assert_appointment_available(uuid, uuid, uuid, uuid, timestamptz, timestamptz, uuid, boolean) from public;
-revoke execute on function public._appointment_for_request(uuid, uuid, uuid, uuid, uuid, timestamptz, integer) from public;
+revoke execute on function public._appointment_request_fingerprint(uuid, uuid, uuid, uuid, timestamptz, integer, text, text, boolean) from public;
+revoke execute on function public._appointment_for_request(uuid, jsonb) from public;
 revoke execute on function public.schedule_appointment(uuid, uuid, uuid, uuid, timestamptz, integer, text, text, boolean, uuid) from public;
 revoke execute on function public._lock_appointment(uuid, integer) from public;
 revoke execute on function public.reschedule_appointment(uuid, integer, timestamptz, uuid, uuid, integer, text, boolean) from public;
@@ -893,6 +904,28 @@ grant execute on function public.update_appointment_details(uuid, integer, text,
 grant execute on function public.set_reminder_status(uuid, text, text) to authenticated;
 
 grant usage on sequence public.patient_code_seq to authenticated, service_role;
+
+-- ACL explícitas. En Supabase, las funciones nuevas del esquema public reciben EXECUTE para anon y
+-- authenticated por privilegios predeterminados del proyecto: revocar solo de PUBLIC no basta.
+-- Funciones internas (disparadores y auxiliares de las RPC SECURITY DEFINER): nadie las invoca directamente.
+revoke execute on function public.patients_before_write() from anon, authenticated;
+revoke execute on function public.sync_appointment_reminders() from anon, authenticated;
+revoke execute on function public._ensure_appointment_reminders(uuid) from anon, authenticated;
+revoke execute on function public.resync_reminders_on_settings() from anon, authenticated;
+revoke execute on function public._schedule_end(timestamp, time) from anon, authenticated;
+revoke execute on function public._assert_appointment_available(uuid, uuid, uuid, uuid, timestamptz, timestamptz, uuid, boolean) from anon, authenticated;
+revoke execute on function public._appointment_request_fingerprint(uuid, uuid, uuid, uuid, timestamptz, integer, text, text, boolean) from anon, authenticated;
+revoke execute on function public._appointment_for_request(uuid, jsonb) from anon, authenticated;
+revoke execute on function public._lock_appointment(uuid, integer) from anon, authenticated;
+-- Funciones expuestas a la aplicación: solo authenticated (cada una exige is_admin() o se apoya en RLS).
+revoke execute on function public.clinic_today() from anon;
+revoke execute on function public.normalize_search(text) from anon;
+revoke execute on function public.appointment_issues(uuid, uuid, uuid, uuid, timestamptz, timestamptz, uuid) from anon;
+revoke execute on function public.schedule_appointment(uuid, uuid, uuid, uuid, timestamptz, integer, text, text, boolean, uuid) from anon;
+revoke execute on function public.reschedule_appointment(uuid, integer, timestamptz, uuid, uuid, integer, text, boolean) from anon;
+revoke execute on function public.set_appointment_status(uuid, integer, text, text) from anon;
+revoke execute on function public.update_appointment_details(uuid, integer, text, text) from anon;
+revoke execute on function public.set_reminder_status(uuid, text, text) from anon;
 
 -- CRUD directo para el administrador.
 do $$

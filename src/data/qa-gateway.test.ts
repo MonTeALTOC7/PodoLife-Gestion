@@ -200,6 +200,17 @@ describe('agenda QA (réplica de las reglas de PostgreSQL)', () => {
     await expect(
       g.agenda.schedule({ ...base(), patientId: 'qa-pt3', startsAt, requestId: 'req-1' }),
     ).rejects.toMatchObject({ kind: 'invalid' })
+    // Reauditoría: canal, notas, sobreturno y duración explícita (aunque coincida) forman parte de la huella.
+    for (const variant of [
+      { channel: 'whatsapp' as const },
+      { notes: 'Otra nota' },
+      { force: true },
+      { durationMinutes: 45 },
+    ]) {
+      await expect(g.agenda.schedule({ ...base(), startsAt, requestId: 'req-1', ...variant })).rejects.toMatchObject({
+        kind: 'invalid',
+      })
+    }
     const appt = await g.agenda.appointment(id)
     expect(appt).toMatchObject({ status: 'programada', version: 1, staffName: 'Técnico Demo A' })
     expect(new Date(appt.endsAt).getTime() - new Date(appt.startsAt).getTime()).toBe(45 * 60_000)
@@ -220,6 +231,16 @@ describe('agenda QA (réplica de las reglas de PostgreSQL)', () => {
     })
     const reminders = await g.agenda.reminders({ from: clinicInstant(addDays(monday(), -2), '00:00'), to: startsAt })
     expect(reminders.filter((r) => r.appointmentId === id).map((r) => r.offsetMinutes)).toEqual([1440, 120])
+    // Tras reprogramar, la misma solicitud sigue devolviendo la cita original.
+    await g.agenda.reschedule(id, 1, {
+      startsAt: clinicInstant(addDays(monday(), 7), '09:00'),
+      staffId: 'qa-s1',
+      branchId: 'qa-b1',
+      durationMinutes: 45,
+      reason: null,
+      force: false,
+    })
+    expect(await g.agenda.schedule({ ...base(), startsAt, requestId: 'req-1', notes: '  ' })).toBe(id)
   })
   it('descanso exige confirmación; sin duración, no habilitado o en el pasado se rechaza', async () => {
     const g = createQaGateway()

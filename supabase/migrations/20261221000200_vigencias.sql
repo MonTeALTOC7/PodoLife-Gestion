@@ -136,7 +136,9 @@ create trigger commission_rules_guard_overlap
   before insert or update on public.commission_rules
   for each row execute function public.guard_commission_overlap();
 
--- Regla aplicable a una operación (fases 3 y 5). Precedencia, de mayor a menor:
+-- Regla aplicable a una operación (fases 3 y 5). SECURITY INVOKER: se aplica la RLS de
+-- commission_rules (solo el administrador las lee; service_role la omite por diseño de Supabase).
+-- Precedencia, de mayor a menor:
 -- 1) regla del empleado sobre la general; 2) regla del servicio o producto concreto sobre la del destino.
 -- Dentro de un mismo alcance la vigencia es única (ver guard_commission_overlap).
 create or replace function public.effective_commission_rule(
@@ -145,7 +147,7 @@ create or replace function public.effective_commission_rule(
 returns public.commission_rules
 language sql
 stable
-security definer
+security invoker
 set search_path = ''
 as $$
   select r.* from public.commission_rules r
@@ -224,3 +226,11 @@ revoke execute on function public.effective_commission_rule(text, uuid, uuid, uu
 grant execute on function public.effective_commission_rule(text, uuid, uuid, uuid, date) to authenticated, service_role;
 revoke execute on function public.new_commission_rule_version(uuid, date, numeric, text) from public;
 grant execute on function public.new_commission_rule_version(uuid, date, numeric, text) to authenticated;
+
+-- ACL explícitas (ver la nota de la migración de agenda sobre los privilegios predeterminados).
+revoke execute on function public.guard_effective_history() from anon, authenticated;
+revoke execute on function public.guard_commission_history() from anon, authenticated;
+revoke execute on function public.guard_commission_overlap() from anon, authenticated;
+revoke execute on function public._commission_scope(text, uuid, uuid, uuid) from anon, authenticated;
+revoke execute on function public.effective_commission_rule(text, uuid, uuid, uuid, date) from anon;
+revoke execute on function public.new_commission_rule_version(uuid, date, numeric, text) from anon;

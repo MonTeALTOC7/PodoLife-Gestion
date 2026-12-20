@@ -211,6 +211,48 @@ begin
     'una sola cita por identificador';
 end $$;
 
+-- Reauditoría: la huella incluye canal, notas, sobreturno y la intención de usar la duración del
+-- servicio (null) frente a una duración explícita, aunque coincidan en minutos.
+do $$
+declare
+  v_at timestamptz := pg_temp.at_local(pg_temp.next_dow(3), '10:00');
+  v_req uuid := '50000000-0000-4000-8000-0000000000bb';
+  v_id uuid;
+  v_hint text;
+  v_case record;
+begin
+  -- Duración null = la del servicio (60 min).
+  v_id := public.schedule_appointment('40000000-0000-4000-8000-000000000001', '30000000-0000-4000-8000-000000000001',
+    '20000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000001', v_at, null, 'whatsapp',
+    'Nota QA', true, v_req);
+  -- Mismo contenido (las notas se normalizan igual que al guardar): misma cita.
+  assert public.schedule_appointment('40000000-0000-4000-8000-000000000001', '30000000-0000-4000-8000-000000000001',
+    '20000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000001', v_at, null, 'whatsapp',
+    '  Nota QA ', true, v_req) = v_id, 'misma huella con notas normalizadas';
+  for v_case in
+    select * from (values
+      ('duración explícita igual a la del servicio', 60, 'whatsapp', 'Nota QA', true),
+      ('canal distinto', null, 'telefono', 'Nota QA', true),
+      ('notas distintas', null, 'whatsapp', 'Otra nota', true),
+      ('sin notas', null, 'whatsapp', null, true),
+      ('sin sobreturno', null, 'whatsapp', 'Nota QA', false)
+    ) as t(label, duration, channel, notes, force)
+  loop
+    begin
+      perform public.schedule_appointment('40000000-0000-4000-8000-000000000001',
+        '30000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001',
+        '10000000-0000-4000-8000-000000000001', v_at, v_case.duration, v_case.channel, v_case.notes, v_case.force, v_req);
+      raise exception 'debió rechazar: %', v_case.label;
+    exception when raise_exception then
+      get stacked diagnostics v_hint = pg_exception_hint;
+      assert v_hint = 'agenda_solicitud_distinta', v_case.label;
+    end;
+  end loop;
+  assert (select count(*) from public.appointments where client_request_id = v_req) = 1, 'una sola cita';
+  assert (select details ? 'request' from public.appointment_events where appointment_id = v_id and event = 'creada'),
+    'la huella se guarda en el evento de creación';
+end $$;
+
 -- ───────────────────────────── Hallazgo 4: comisiones por vigencia y alcance
 reset role;
 select set_config('app.importing', 'on', true);
@@ -300,5 +342,53 @@ select set_config('app.importing', 'on', true);
 insert into public.commission_rules (name, applies_to, rate, valid_from, source_key)
 values ('Carga QA', 'producto', 0.10, public.clinic_today() - 60, 'rule:carga-qa');
 select set_config('app.importing', 'off', true);
+
+-- Reauditoría: ACL explícitas de las funciones de la fase 2 (sin depender de privilegios predeterminados).
+do $$
+declare
+  f text;
+begin
+  -- Internas: ni anon ni authenticated.
+  foreach f in array array[
+    'public.patients_before_write()', 'public.sync_appointment_reminders()',
+    'public._ensure_appointment_reminders(uuid)', 'public.resync_reminders_on_settings()',
+    'public._schedule_end(timestamp, time)',
+    'public._assert_appointment_available(uuid, uuid, uuid, uuid, timestamptz, timestamptz, uuid, boolean)',
+    'public._appointment_request_fingerprint(uuid, uuid, uuid, uuid, timestamptz, integer, text, text, boolean)',
+    'public._appointment_for_request(uuid, jsonb)', 'public._lock_appointment(uuid, integer)',
+    'public.guard_effective_history()', 'public.guard_commission_history()', 'public.guard_commission_overlap()',
+    'public._commission_scope(text, uuid, uuid, uuid)'] loop
+    assert not has_function_privilege('anon', f, 'execute'), 'anon ejecuta ' || f;
+    assert not has_function_privilege('authenticated', f, 'execute'), 'authenticated ejecuta ' || f;
+  end loop;
+  -- Expuestas: authenticated sí, anon no.
+  foreach f in array array[
+    'public.appointment_issues(uuid, uuid, uuid, uuid, timestamptz, timestamptz, uuid)',
+    'public.schedule_appointment(uuid, uuid, uuid, uuid, timestamptz, integer, text, text, boolean, uuid)',
+    'public.reschedule_appointment(uuid, integer, timestamptz, uuid, uuid, integer, text, boolean)',
+    'public.set_appointment_status(uuid, integer, text, text)',
+    'public.update_appointment_details(uuid, integer, text, text)', 'public.set_reminder_status(uuid, text, text)',
+    'public.effective_commission_rule(text, uuid, uuid, uuid, date)',
+    'public.new_commission_rule_version(uuid, date, numeric, text)',
+    'public.save_item(uuid, boolean, jsonb, numeric, date)', 'public.set_service_staff(uuid, uuid[])',
+    'public.save_service(uuid, boolean, jsonb, uuid[], numeric, date)', 'public.save_staff(uuid, boolean, jsonb, jsonb)'] loop
+    assert not has_function_privilege('anon', f, 'execute'), 'anon ejecuta ' || f;
+    assert has_function_privilege('authenticated', f, 'execute'), 'authenticated no ejecuta ' || f;
+  end loop;
+  -- La regla efectiva se resuelve con los permisos del usuario (RLS), no como definer.
+  assert not (select prosecdef from pg_proc where oid = 'public.effective_commission_rule(text, uuid, uuid, uuid, date)'::regprocedure),
+    'effective_commission_rule debe ser SECURITY INVOKER';
+end $$;
+
+-- Un usuario autenticado que no es administrador no obtiene reglas por la función (RLS).
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-4000-8000-0000000000ff';
+do $$
+begin
+  assert (public.effective_commission_rule('servicio', null, '30000000-0000-4000-8000-000000000001', null,
+          public.clinic_today() + 400)).id is null, 'no administrador no debe leer reglas';
+  assert (select count(*) from public.commission_rules) = 0, 'no administrador no ve reglas';
+end $$;
+reset role;
 
 rollback;

@@ -12,6 +12,7 @@ import { clinicInstant, weekdayOfKey } from '@/lib/clinic-time'
 import { addDays, clinicDateKey } from '@/lib/format'
 import type { PatientInput, ReminderSettings, ScheduleAppointmentInput } from '@/types/domain'
 import { ensureAdmin } from '../../scripts/supabase/admin.ts'
+import { request, resolveTarget } from '../../scripts/supabase/target.ts'
 
 const URL_LOCAL = process.env.SUPABASE_URL ?? ''
 const PUBLISHABLE = process.env.SUPABASE_PUBLISHABLE_KEY ?? ''
@@ -165,6 +166,64 @@ describe('hallazgo 7: idempotencia de schedule_appointment', () => {
     ]
     const id = await a.agenda.schedule(variants[winner]!)
     expect(id).toMatch(/[0-9a-f-]{36}/)
+  })
+
+  it('reauditoría: canal, notas, sobreturno y duración null/explícita forman parte de la huella, en carrera', async () => {
+    // Duración null = la del servicio (30 min); la variante explícita de 30 min es otra solicitud.
+    const req = input({
+      startsAt: inHours(234),
+      durationMinutes: null,
+      channel: 'whatsapp',
+      notes: 'Nota auditoría',
+      force: true,
+      requestId: randomUUID(),
+    })
+    const variants: ScheduleAppointmentInput[] = [
+      req,
+      { ...req, durationMinutes: 30 },
+      { ...req, channel: 'telefono' },
+      { ...req, notes: 'Otra nota' },
+      { ...req, notes: null },
+      { ...req, force: false },
+    ]
+    const results = await Promise.all(variants.map((v, i) => kindOf((i % 2 ? b : a).agenda.schedule(v))))
+    expect(
+      results.filter((r) => r === 'ok'),
+      results.join(','),
+    ).toHaveLength(1)
+    expect(
+      results.filter((r) => r !== 'ok').every((r) => r === 'invalid'),
+      results.join(','),
+    ).toBe(true)
+    const winner = variants[results.indexOf('ok')]!
+    const id = await a.agenda.schedule(winner)
+    const { count } = await db
+      .from('appointments')
+      .select('id', { count: 'exact', head: true })
+      .eq('client_request_id', req.requestId)
+    expect(count).toBe(1)
+    // Cada variante distinta de la ganadora se sigue rechazando de forma secuencial.
+    for (const v of variants.filter((x) => x !== winner)) {
+      expect(await kindOf(b.agenda.schedule(v))).toBe('invalid')
+    }
+    // Reprogramada la cita, la misma solicitud (contenido idéntico, notas normalizadas) devuelve el mismo id.
+    const current = await a.agenda.appointment(id)
+    await a.agenda.reschedule(id, current.version, {
+      startsAt: inHours(236),
+      staffId,
+      branchId,
+      durationMinutes: 45,
+      reason: null,
+      force: true,
+    })
+    expect(await b.agenda.schedule(winner)).toBe(id)
+    if (winner.notes) expect(await a.agenda.schedule({ ...winner, notes: `  ${winner.notes}  ` })).toBe(id)
+    // Tras reprogramar, una variante distinta sigue rechazándose (no se compara con la cita actual).
+    expect(
+      await kindOf(
+        a.agenda.schedule({ ...winner, channel: winner.channel === 'telefono' ? 'presencial' : 'telefono' }),
+      ),
+    ).toBe('invalid')
   })
 
   it('la exclusión por solapamiento no se confunde con el reintento', async () => {
@@ -376,6 +435,120 @@ describe('hallazgo 4: comisiones por vigencia', () => {
   })
 })
 
+describe('reauditoría: permisos de effective_commission_rule y funciones internas', () => {
+  const args = (on: string) => ({
+    p_applies_to: 'servicio',
+    p_staff_id: staffId,
+    p_service_id: serviceId,
+    p_item_id: null,
+    p_on: on,
+  })
+  const day = () => addDays(clinicDateKey(), 15)
+  let outsider: SupabaseClient
+  let anon: SupabaseClient
+
+  beforeAll(async () => {
+    const creds = {
+      email: `sinacceso-auditoria-${randomBytes(3).toString('hex')}@local.podolife.test`,
+      password: `Prueba-${randomBytes(8).toString('hex')}1`,
+    }
+    await request(resolveTarget('local'), '/auth/v1/admin/users', {
+      method: 'POST',
+      body: JSON.stringify({ ...creds, email_confirm: true }),
+    })
+    outsider = createClient(URL_LOCAL, PUBLISHABLE, { auth: { persistSession: false, autoRefreshToken: false } })
+    const signed = await outsider.auth.signInWithPassword(creds)
+    expect(signed.error).toBeNull()
+    anon = createClient(URL_LOCAL, PUBLISHABLE, { auth: { persistSession: false, autoRefreshToken: false } })
+  })
+  afterAll(async () => {
+    await outsider?.auth.signOut().catch(() => undefined)
+  })
+
+  it('administrador: obtiene la regla vigente', async () => {
+    const { data, error } = await db.rpc('effective_commission_rule', args(day()))
+    expect(error).toBeNull()
+    expect(Number((data as { rate: string }).rate)).toBe(0.12)
+  })
+
+  it('usuario autenticado ajeno: la RLS no le devuelve ninguna regla', async () => {
+    const { data, error } = await outsider.rpc('effective_commission_rule', args(day()))
+    expect(error).toBeNull()
+    const row = data as { id?: string | null } | null
+    expect(row?.id ?? null).toBeNull()
+    expect((await outsider.from('commission_rules').select('id')).data ?? []).toEqual([])
+  })
+
+  it('anónimo: sin permiso de ejecución', async () => {
+    const { data, error } = await anon.rpc('effective_commission_rule', args(day()))
+    expect(error?.code).toBe('42501')
+    expect(data).toBeNull()
+  })
+
+  it('service_role: obtiene la regla (procesos automatizados del servidor)', async () => {
+    const { data, error } = await service.rpc('effective_commission_rule', args(day()))
+    expect(error).toBeNull()
+    expect(Number((data as { rate: string }).rate)).toBe(0.12)
+  })
+
+  it('funciones internas: no las ejecuta anon, ni un usuario ajeno, ni el administrador por API', async () => {
+    const calls: [string, Record<string, unknown>][] = [
+      ['_appointment_for_request', { p_request_id: randomUUID(), p_fingerprint: {} }],
+      [
+        '_appointment_request_fingerprint',
+        {
+          p_patient_id: patientId,
+          p_service_id: serviceId,
+          p_staff_id: staffId,
+          p_branch_id: branchId,
+          p_starts_at: inHours(300),
+          p_duration_minutes: null,
+          p_channel: 'telefono',
+          p_notes: null,
+          p_force: false,
+        },
+      ],
+      ['_ensure_appointment_reminders', { p_appointment_id: randomUUID() }],
+      ['_lock_appointment', { p_id: randomUUID(), p_expected_version: 1 }],
+      ['_commission_scope', { p_applies_to: 'servicio', p_staff_id: null, p_service_id: serviceId, p_item_id: null }],
+    ]
+    for (const [fn, params] of calls) {
+      for (const [who, client] of [
+        ['anon', anon],
+        ['ajeno', outsider],
+        ['admin', db],
+      ] as const) {
+        const { error } = await client.rpc(fn, params)
+        // 42501: permiso denegado (no «función inexistente», que haría la prueba vacía).
+        expect(error?.code, `${who} → ${fn}: ${error?.message}`).toBe('42501')
+      }
+    }
+  })
+
+  it('funciones expuestas: anon no puede ejecutarlas', async () => {
+    const { error } = await anon.rpc('schedule_appointment', {
+      p_patient_id: patientId,
+      p_service_id: serviceId,
+      p_staff_id: staffId,
+      p_branch_id: branchId,
+      p_starts_at: inHours(300),
+      p_duration_minutes: 30,
+      p_channel: 'telefono',
+      p_notes: null,
+      p_force: true,
+      p_request_id: randomUUID(),
+    })
+    expect(error?.code).toBe('42501')
+    const version = await anon.rpc('new_commission_rule_version', {
+      p_id: randomUUID(),
+      p_valid_from: day(),
+      p_rate: 0.1,
+      p_notes: null,
+    })
+    expect(version.error?.code).toBe('42501')
+  })
+})
+
 describe('hallazgo 3: cita que termina a medianoche', () => {
   it('dentro de una jornada hasta el fin del día no se marca fuera de horario', async () => {
     let day = addDays(clinicDateKey(), 20)
@@ -424,7 +597,7 @@ describe('hallazgo 5: guardado transaccional de catálogos', () => {
     expect((await db.from('items').select('id').eq('sku', sku)).data).toEqual([])
   })
 
-  it('reintentar (incluso en paralelo) con el mismo identificador no duplica', async () => {
+  it('reintentar en paralelo con el mismo identificador: todas las respuestas son el mismo id y no duplica', async () => {
     const draftId = randomUUID()
     const product = { ...supply, kind: 'producto' as const }
     const ids = await Promise.all(
@@ -434,8 +607,8 @@ describe('hallazgo 5: guardado transaccional de catálogos', () => {
           .catch((e: unknown) => toAppError(e).kind),
       ),
     )
-    expect(ids.filter((x) => x === draftId).length).toBeGreaterThanOrEqual(1)
-    expect(ids.every((x) => x === draftId || x === 'duplicate')).toBe(true)
+    // Reauditoría: el guardado se serializa por tabla e identificador; todas las respuestas son el mismo id.
+    expect(ids).toEqual([draftId, draftId, draftId])
     expect(await a.catalog.saveItem(null, product, { draftId, price: { amount: 12.5 } })).toBe(draftId)
     const { data: rows } = await db.from('items').select('id').eq('sku', sku)
     expect(rows).toHaveLength(1)
