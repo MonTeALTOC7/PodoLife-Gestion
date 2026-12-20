@@ -55,7 +55,12 @@ vacíos, configuración inicial, esquema base y autenticación del administrador
 
 Las migraciones se verifican de dos formas: PostgreSQL local con un entorno mínimo compatible
 (`npm run test:db`) y la pila local oficial de Supabase en Docker, PostgreSQL 17 (`npm run test:supabase`).
-**No se aplicaron al proyecto cloud.**
+**Estado en la nube (informado por el propietario tras la fusión de la fase 1, commit `f8b4983`):** el
+proyecto Supabase cloud se inicializó con estas seis migraciones y su historial quedó registrado; se precargó
+el catálogo real (8 productos, 13 insumos, 4 servicios, 4 empleados, 3 bases salariales y 6 reglas de
+comisión), se creó el usuario administrador maestro y se verificaron sus permisos. No hay transacciones
+históricas. La fuente Excel ya no se procesa ni se solicita. Estas migraciones no se modifican: los cambios
+de esquema posteriores se agregan como migraciones nuevas (ver `docs/FASE_2.md`).
 
 ## Ejecutar
 
@@ -72,7 +77,7 @@ npm run test:e2e      # Playwright sobre el build de QA (escritorio, tablet, tel
 Modo QA: credenciales visibles en la pantalla de ingreso. Escenarios: `/?qa=demo`, `/?qa=vacio`,
 `/?qa=error`.
 
-## Puesta en marcha con Supabase (requiere autorización del propietario)
+## Puesta en marcha con Supabase (realizada; nuevas acciones requieren autorización del propietario)
 
 Todo se automatiza con el flujo manual **Supabase en la nube** (`.github/workflows/supabase-nube.yml`),
 que solo se ejecuta a mano, en el entorno protegido `supabase-nube`, y exige escribir el identificador del

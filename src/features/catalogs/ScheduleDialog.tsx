@@ -170,7 +170,7 @@ function ScheduleBody({ member }: { member: StaffMember }) {
         <form
           onSubmit={addBlock}
           noValidate
-          className="mt-3 grid gap-3 rounded-xl border border-line bg-ink-50/60 p-4 sm:grid-cols-3"
+          className="mt-3 grid grid-cols-2 gap-3 rounded-xl border border-line bg-ink-50/60 p-4 sm:grid-cols-4"
         >
           <SelectField
             label="Día"
@@ -187,7 +187,7 @@ function ScheduleBody({ member }: { member: StaffMember }) {
             label="Sucursal"
             value={block.branchId || (activeBranches.length === 1 ? activeBranches[0]!.id : '')}
             onChange={(e) => setBlock({ ...block, branchId: e.target.value })}
-            containerClassName="sm:col-span-2"
+            containerClassName="sm:col-span-3"
           >
             <option value="">Seleccione…</option>
             {activeBranches.map((b) => (
@@ -208,22 +208,20 @@ function ScheduleBody({ member }: { member: StaffMember }) {
             value={block.endTime}
             onChange={(e) => setBlock({ ...block, endTime: e.target.value })}
           />
-          <div className="grid grid-cols-2 gap-2">
-            <InputField
-              label="Descanso de"
-              type="time"
-              value={block.breakStart}
-              onChange={(e) => setBlock({ ...block, breakStart: e.target.value })}
-            />
-            <InputField
-              label="a"
-              type="time"
-              value={block.breakEnd}
-              onChange={(e) => setBlock({ ...block, breakEnd: e.target.value })}
-            />
-          </div>
-          {blockError && <p className="text-sm font-medium text-rose-700 sm:col-span-3">{blockError}</p>}
-          <div className="flex justify-end sm:col-span-3">
+          <InputField
+            label="Descanso desde"
+            type="time"
+            value={block.breakStart}
+            onChange={(e) => setBlock({ ...block, breakStart: e.target.value })}
+          />
+          <InputField
+            label="Descanso hasta"
+            type="time"
+            value={block.breakEnd}
+            onChange={(e) => setBlock({ ...block, breakEnd: e.target.value })}
+          />
+          {blockError && <p className="col-span-2 text-sm font-medium text-rose-700 sm:col-span-4">{blockError}</p>}
+          <div className="col-span-2 flex justify-end sm:col-span-4">
             <Button type="submit" size="sm" icon={<Plus className="size-4" />} loading={busy}>
               Agregar jornada
             </Button>
