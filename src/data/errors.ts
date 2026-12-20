@@ -60,6 +60,8 @@ export function toAppError(error: unknown): AppError {
       // Reglas de negocio de PostgreSQL: su mensaje ya está redactado para el usuario.
       if (e.hint === 'agenda_version') return new AppError('conflict', message, message)
       if (e.hint === 'agenda_requiere_confirmacion') return new AppError('needs_confirmation', message, message)
+      // Otra regla activa del mismo alcance ya cubre esas fechas (posible edición simultánea).
+      if (e.hint === 'comision_superpuesta') return new AppError('conflict', message, message)
       return new AppError('invalid', message || 'La operación no cumple las reglas de la clínica.', message)
     case 'P0002':
       return new AppError('not_found', message || 'No se encontró el registro solicitado.', message)

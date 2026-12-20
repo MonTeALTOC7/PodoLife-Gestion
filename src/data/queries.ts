@@ -1,8 +1,8 @@
-import { useMutation, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query'
+import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query'
 import { useToast } from '@/components/ui/Toast'
 import type { ClinicSettingsInput, VersionedTarget } from '@/types/domain'
 import { toAppError } from './errors'
-import type { CrudRepository, InstantRange } from './gateway'
+import type { CrudRepository, InstantRange, PatientSearch } from './gateway'
 import { useGateway } from './GatewayContext'
 
 export const queryKeys = {
@@ -138,6 +138,19 @@ export const useVersions = (target: VersionedTarget, id: string | null) => {
 export const usePatients = () => {
   const g = useGateway()
   return useQuery({ queryKey: queryKeys.patients, queryFn: () => g.patients.list() })
+}
+/** Búsqueda paginada de pacientes en el servidor (conserva la página anterior mientras carga). */
+export const usePatientSearch = (search: PatientSearch) => {
+  const g = useGateway()
+  return useQuery({
+    queryKey: [...queryKeys.patients, 'search', search] as const,
+    queryFn: () => g.patients.search(search),
+    placeholderData: keepPreviousData,
+  })
+}
+export const usePatientCounts = () => {
+  const g = useGateway()
+  return useQuery({ queryKey: [...queryKeys.patients, 'counts'] as const, queryFn: () => g.patients.counts() })
 }
 export const usePatient = (id: string) => {
   const g = useGateway()

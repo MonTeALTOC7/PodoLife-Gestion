@@ -34,8 +34,8 @@ Las seis migraciones de la fase 1 **no se modificaron**.
      - validan disponibilidad (`appointment_issues`) y las transiciones de estado;
      - usan versión optimista (`version`) e idempotencia por `client_request_id`.
    - El cliente solo lee las tablas de citas y eventos; el historial no admite cambios ni bajas.
-   - Recordatorios sincronizados por disparador: se anulan al cancelar o atender la cita y se
-     recalculan al reprogramar.
+   - Recordatorios sincronizados por disparador, con identidad única (cita, hora de la cita,
+     anticipación) y conservación del historial (ver «Correcciones de la auditoría»).
    - RLS en todas las tablas, solo para el administrador registrado. Se agregan a la publicación en
      tiempo real.
 2. `20261221000200_vigencias.sql`
@@ -43,8 +43,16 @@ Las seis migraciones de la fase 1 **no se modificaron**.
      empiezan hoy o después.
    - Protege el historial de reglas de comisión: una regla vigente solo cambia nombre, notas, estado
      y cierre.
-   - `new_commission_rule_version` cierra la regla actual el día anterior y crea la nueva.
-   - La carga inicial (`app.importing`) conserva su comportamiento.
+   - `new_commission_rule_version` cierra la regla actual el día anterior y crea la nueva; si ya hay
+     una vigencia programada del mismo alcance, la nueva termina el día anterior a ella.
+   - `guard_commission_overlap`: una sola regla activa por alcance y fecha. `effective_commission_rule`
+     resuelve la regla aplicable con precedencia explícita.
+   - La carga inicial (`app.importing`) conserva su comportamiento y las reglas precargadas no se tocan.
+3. `20261221000300_guardado_transaccional.sql`
+   - `save_item`, `save_service`, `save_staff` y `set_service_staff`: cada registro de catálogo se guarda
+     junto con su precio, técnicos o base salarial en una sola transacción, con identificador del
+     cliente para reintentos sin duplicados. Se ejecutan con los permisos del usuario (RLS y
+     disparadores de vigencias siguen aplicando).
 
 ## Decisiones
 
@@ -66,11 +74,35 @@ Las seis migraciones de la fase 1 **no se modificaron**.
 - Reprogramar devuelve la cita a «programada». Cancelar exige motivo. «En atención» solo desde el día
   de la cita. «No asistió» solo después de la hora de inicio.
 - Las citas **no guardan importes**. Ver el modelo de conexión más abajo.
-- Cambiar la configuración de recordatorios afecta a las citas nuevas o reprogramadas, no a las ya
-  creadas.
+- **Criterios operativos aprobados por el propietario** (auditoría del PR #3):
+  - recordatorios internos configurables, con 24 h y 2 h por defecto;
+  - cierre por inactividad a los 30 minutos, **solo en el dispositivo actual**;
+  - WhatsApp manual (`wa.me`), sin servicios pagados ni envío automático.
+- Desactivar los recordatorios anula de forma visible los pendientes de las citas futuras; volver a
+  activarlos, o cambiar las anticipaciones, los recalcula sin duplicar ni reabrir los ya atendidos.
 - Si un número local tiene 8 dígitos o menos, se le antepone el código de país configurado (505 por
   defecto).
 - Un solo administrador. No se agregan roles.
+
+## Correcciones de la auditoría técnica del PR #3
+
+Cada hallazgo tiene pruebas de regresión específicas. `SQL` es `supabase/tests/test_auditoria_fase2.sql`,
+`Integración` es `tests/integration/auditoria.int.test.ts` (pila local de Supabase) y `QA` son las
+pruebas unitarias de la réplica del modo de demostración.
+
+| # | Hallazgo | Corrección | Pruebas |
+| --- | --- | --- | --- |
+| 1 | Confirmar re-sincronizaba y anulaba recordatorios vencidos; uno atendido podía volver a pendiente | Cambio de estado, reprogramación y envío separados. Identidad única `(cita, for_starts_at, anticipación)`: un atendido nunca se reabre ni se duplica; reprogramar anula los de la hora anterior y conserva el historial. Activar/desactivar en Configuración tiene efecto inmediato y visible (`reminder_settings_resync`) | SQL, Integración y QA: confirmar tras el vencimiento, confirmar tras marcar enviado, reprogramar (ida y vuelta), cancelar, desactivar y reactivar |
+| 2 | El cierre de sesión era global y el temporizador se reiniciaba al recargar | `signOut({ scope: 'local' })` en el cierre normal y por inactividad; solo «Cerrar sesión en otros dispositivos» usa `others`. Sin red, la sesión local se elimina igual y la interfaz queda bloqueada. La actividad se registra al iniciar sesión e interactuar; montar o recargar no cuenta | Integración: dos sesiones, revocación comprobada con `refreshSession` (no solo con el JWT vigente), cierre sin red. Unitarias y e2e: recarga tras 31 minutos → `/ingresar` con aviso |
+| 3 | Citas que terminan a medianoche se comparaban como 00:00 | `appointment_issues` compara intervalos completos del día de la clínica (`_schedule_end`) | SQL, Integración y unitarias (`availability.test.ts`) |
+| 4 | Una vigencia intermedia quedaba abierta y se superponía; altas o ediciones podían dejar dos reglas activas del mismo alcance | Alcance = destino + servicio/producto + empleado. Disparador con bloqueo consultivo por alcance que rechaza superposiciones (`comision_superpuesta`); vigencia intercalada acotada; precedencia: empleado > servicio/producto > general | SQL, Integración (altas simultáneas: una sola activa; intercalada; regla inactiva de equipo; precedencia) y QA |
+| 5 | Registro y precio/técnicos/salario en llamadas separadas | RPC transaccionales con identificador generado al abrir el formulario y reutilizado en los reintentos | Integración: fallo intermedio (precio de suministro, precio negativo, técnico inexistente, salario con fecha pasada) sin registro parcial; reintentos simultáneos sin duplicados. QA con reversión |
+| 6 | Listas sin paginar frente a `max_rows = 1000` | Lectura por páginas con orden estable (`id` como desempate) en pacientes, historial, agenda, eventos, horarios, ausencias y recordatorios. Búsqueda de pacientes en el servidor con total exacto y conteos del panel | Integración con 1105 pacientes sintéticos y páginas reducidas (3 y 97 filas): mismo resultado sin cortes ni repetidos |
+| 7 | Carrera entre la búsqueda del identificador y la inserción | Bloqueo consultivo por `client_request_id`; mismo identificador y mismos datos devuelven la cita; datos distintos se rechazan (`agenda_solicitud_distinta`), también cuando la exclusión se adelanta | SQL e Integración: 10 rondas de 4 solicitudes simultáneas; variantes en carrera |
+| 8 | Recuperación sin verificar con correo real; WhatsApp compacto sin aviso | La URL pública definitiva queda pendiente (solo destinos locales en `config.jsonc`). Un enlace de recuperación que llega a cualquier ruta lleva a `/restablecer`. WhatsApp muestra el aviso de consentimiento también en modo compacto y exige confirmación explícita antes de abrir el mensaje | Unitarias (`WhatsAppPrep.test.tsx`) y e2e (redirección de recuperación) |
+
+Los textos de error nuevos de la base se traducen en el cliente: `comision_superpuesta` → conflicto;
+`agenda_solicitud_distinta` → dato inválido.
 
 ## Modelo de conexión con las fases siguientes (sin duplicar operaciones financieras)
 
@@ -101,10 +133,10 @@ reportes (fase 6): vistas de lectura sobre lo anterior, sin tablas de importes p
 
 | Conjunto | Comando | Resultado |
 | --- | --- | --- |
-| Unitarias (Vitest) | `npm test` | 19 archivos, 124 pruebas ✓ |
-| SQL (PostgreSQL local) | `npm run test:db` | `test_agenda`, `test_vigencias`, `test_carga_inicial`, `test_revision`, `test_seguridad` y el contrato del importador ✓ |
-| Integración (pila local de Supabase en Docker) | `npm run test:supabase` | 26 pruebas ✓ (ver detalle) |
-| Extremo a extremo y accesibilidad (Playwright + axe) | `npm run test:e2e` | 100 ✓, 2 omitidas por diseño (atajos de teclado en teléfono), en escritorio 1440×900, tablet 820×1180 y teléfono Pixel 7 |
+| Unitarias (Vitest) | `npm test` | 22 archivos, 143 pruebas ✓ |
+| SQL (PostgreSQL local) | `npm run test:db` | `test_agenda`, `test_auditoria_fase2`, `test_vigencias`, `test_carga_inicial`, `test_revision`, `test_seguridad` y el contrato del importador ✓ |
+| Integración (pila local de Supabase en Docker) | `npm run test:supabase` | 3 archivos, 48 pruebas ✓ (3 ejecuciones completas consecutivas sin fallos) |
+| Extremo a extremo y accesibilidad (Playwright + axe) | `npm run test:e2e` | 106 ✓, 2 omitidas por diseño (atajos de teclado en teléfono), en escritorio 1440×900, tablet 820×1180 y teléfono Pixel 7 |
 
 Pruebas de integración de la fase 2 (`tests/integration/agenda.int.test.ts`):
 
@@ -138,13 +170,17 @@ Capturas en `docs/evidencia/fase-2/`, en los tres tamaños, todas sin errores de
 1. **Aplicar a la nube** las dos migraciones nuevas y la configuración de autenticación, solo con
    autorización. Se usa el flujo manual `supabase-nube.yml`: primero `verificar`, luego
    `aplicar-migraciones` y `configurar-auth`.
-   - `supabase/config.jsonc` agrega como redirecciones permitidas
-     `https://montealtoc7.github.io/PodoLife-Gestion/**` y las direcciones locales; el enlace de
-     recuperación lo necesita.
+   - Son tres migraciones nuevas (agenda, vigencias y guardado transaccional).
+   - `supabase/config.jsonc` solo agrega destinos locales de recuperación. **La Site URL y el destino
+     público de recuperación quedan pendientes** hasta decidir el alojamiento y verificar el flujo real.
    - Supabase incluye la extensión `btree_gist`.
-2. **Envío de correos de recuperación.** El servicio de correo integrado de Supabase tiene un límite
-   bajo de envíos por hora. Para producción conviene configurar SMTP propio, sin costo si se usa el
-   correo de la clínica.
+2. **Envío real de correos de recuperación (sin verificar todavía).** El correo integrado de Supabase
+   solo entrega a direcciones del equipo del proyecto y tiene un límite de 2 correos por hora. La prueba
+   local usó un enlace generado con la API administrativa, no un correo real ni la ruta pública. Antes de
+   depender de la recuperación hay que:
+   - decidir el alojamiento y fijar la Site URL;
+   - configurar SMTP propio, sin costo si se usa el correo de la clínica;
+   - verificar el recorrido completo con un correo real.
 3. **Datos operativos que el propietario debe completar en la aplicación** (la carga inicial no los
    trae y no se inventan):
    - duración de cada servicio;
@@ -154,6 +190,7 @@ Capturas en `docs/evidencia/fase-2/`, en los tres tamaños, todas sin errores de
    Mientras falten, la agenda bloquea o marca como sobreturno, según la regla correspondiente.
 4. **Plantilla de recordatorio y anticipaciones.** Los valores por defecto (24 h y 2 h) son una
    propuesta que el propietario puede ajustar en Configuración → Recordatorios.
-5. **Cierre por inactividad.** Está fijado en 30 minutos; se puede cambiar si el propietario lo pide.
+5. **Cierre por inactividad.** Aprobado: 30 minutos, solo en el dispositivo actual. Las demás sesiones
+   se cierran únicamente con «Cerrar sesión en otros dispositivos».
 6. **Validación posterior a la fusión.** CI debe pasar sobre `main` y, después de aplicar a la nube,
    hay que hacer una prueba manual con datos ficticios del propietario que luego se eliminen.

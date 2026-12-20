@@ -53,6 +53,32 @@ const query = (start: string, end: string, over = {}) => ({
 const codes = (c: AvailabilityContext, q: ReturnType<typeof query>) => appointmentIssues(c, q).map((i) => i.code)
 
 describe('disponibilidad (réplica de appointment_issues)', () => {
+  // Hallazgo 3 de la auditoría: una cita que termina a medianoche se compara como intervalo
+  // completo del día de la clínica, no como hora 00:00.
+  describe('citas que terminan a medianoche', () => {
+    const night = (over: Partial<ScheduleBlock> = {}) =>
+      block({ id: 'n1', startTime: '18:00', endTime: '23:59:59', breakStart: null, breakEnd: null, ...over })
+    const midnight = (start: string, over = {}) => ({
+      ...query(start, '00:00', over),
+      endsAt: at('00:00', '2026-12-22'),
+    })
+    it('dentro de una jornada que llega al fin del día no queda fuera de horario', () => {
+      expect(codes(ctx({ schedules: [night()] }), midnight('23:30'))).toEqual([])
+    })
+    it('jornada que termina antes de medianoche: fuera de horario', () => {
+      expect(codes(ctx({ schedules: [night({ endTime: '23:00' })] }), midnight('22:30'))).toEqual(['fuera_horario'])
+    })
+    it('detecta otra sucursal en el tramo final del día', () => {
+      const c = ctx({
+        schedules: [night({ endTime: '23:00' }), night({ id: 'n2', branchId: 'b2', startTime: '23:00' })],
+      })
+      expect(codes(c, midnight('22:30'))).toEqual(expect.arrayContaining(['otra_sucursal', 'fuera_horario']))
+    })
+    it('descanso al final del día', () => {
+      const c = ctx({ schedules: [night({ breakStart: '23:30', breakEnd: '23:59:59' })] })
+      expect(codes(c, midnight('23:15'))).toEqual(['descanso'])
+    })
+  })
   it('sin avisos dentro de la jornada', () => {
     expect(codes(ctx(), query('09:00', '09:45'))).toEqual([])
   })

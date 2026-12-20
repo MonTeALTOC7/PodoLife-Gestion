@@ -33,6 +33,17 @@ function toSessionUser(user: User | null | undefined): SessionUser | null {
   return { id: user.id, email: user.email ?? '' }
 }
 
+/** RPC sin valor de retorno (void). */
+async function call(promise: PromiseLike<{ data: unknown; error: unknown }>): Promise<void> {
+  let result: { data: unknown; error: unknown }
+  try {
+    result = await promise
+  } catch (error) {
+    throw toAppError(error)
+  }
+  if (result.error) throw toAppError(result.error)
+}
+
 async function run<T>(promise: PromiseLike<{ data: T | null; error: unknown }>): Promise<T> {
   let result: { data: T | null; error: unknown }
   try {
@@ -142,7 +153,15 @@ function crud<T, I>(
   }
 }
 
-export function createSupabaseGateway(config: SupabaseClientConfig): DataGateway {
+/** Clave de almacenamiento predeterminada de supabase-js (`sb-<ref>-auth-token`). */
+export function defaultStorageKey(url: string) {
+  return `sb-${new URL(url).hostname.split('.')[0]}-auth-token`
+}
+
+export function createSupabaseGateway(
+  config: SupabaseClientConfig,
+  options: { /** Tamaño de página de las lecturas (pruebas). */ pageSize?: number } = {},
+): DataGateway {
   // El enlace de recuperación llega con `type=recovery` en el fragmento; el cliente lo consume al
   // iniciar y emite PASSWORD_RECOVERY antes de que la página /restablecer se suscriba: se recuerda aquí.
   let recoveryPending =
@@ -177,8 +196,23 @@ export function createSupabaseGateway(config: SupabaseClientConfig): DataGateway
         return user
       },
       async signOut() {
-        const { error } = await client.auth.signOut()
-        if (error) throw toAppError(error)
+        // Solo este dispositivo: la sesión local se elimina antes de la solicitud de red, que únicamente
+        // revoca el token de renovación de esta sesión. Las demás sesiones siguen activas
+        // («Cerrar sesión en otros dispositivos» usa el alcance `others`).
+        recoveryPending = false
+        const { error } = await client.auth.signOut({ scope: 'local' })
+        if (!error) return
+        const { data } = await client.auth.getSession().catch(() => ({ data: { session: null } }))
+        if (data.session) {
+          // Último recurso sin red: retirar la sesión guardada en este navegador.
+          try {
+            localStorage.removeItem(defaultStorageKey(config.url))
+          } catch {
+            /* sin almacenamiento */
+          }
+        }
+        // Un fallo de red al revocar no impide salir de este equipo; el token de acceso emitido
+        // caduca por sí solo y el de renovación ya no está en este dispositivo.
       },
       async isAdmin() {
         const value = await run<boolean>(client.rpc('is_admin'))
@@ -211,8 +245,8 @@ export function createSupabaseGateway(config: SupabaseClientConfig): DataGateway
         return () => recoveryListeners.delete(listener)
       },
     },
-    patients: createSupabasePatients(client),
-    agenda: createSupabaseAgenda(client),
+    patients: createSupabasePatients(client, options.pageSize),
+    agenda: createSupabaseAgenda(client, options.pageSize),
     settings: {
       async get() {
         return settingsFromRow(await run<Row>(client.from('clinic_settings').select('*').eq('id', 1).single()))
@@ -349,8 +383,8 @@ export function createSupabaseGateway(config: SupabaseClientConfig): DataGateway
           }),
         )
       },
-      async saveItem(id, input) {
-        const row = {
+      async saveItem(id, input, extra) {
+        const fields = {
           name: input.name,
           sku: input.sku,
           kind: input.kind,
@@ -358,7 +392,16 @@ export function createSupabaseGateway(config: SupabaseClientConfig): DataGateway
           min_stock: input.minStock,
           is_active: input.isActive,
         }
-        return save(client, 'items', id, row)
+        // Una sola transacción (save_item): artículo y precio, o nada.
+        return run<string>(
+          client.rpc('save_item', {
+            p_id: id ?? extra?.draftId ?? crypto.randomUUID(),
+            p_create: id === null,
+            p_fields: fields,
+            p_price: extra?.price?.amount ?? null,
+            p_valid_from: extra?.price ? (extra.price.validFrom ?? clinicDateKey()) : null,
+          }),
+        )
       },
       async setItemPrice(itemId, price, validFrom) {
         await run(
@@ -371,7 +414,7 @@ export function createSupabaseGateway(config: SupabaseClientConfig): DataGateway
             .select('id'),
         )
       },
-      async saveService(id, input) {
+      async saveService(id, input, extra) {
         const row: Record<string, unknown> = {
           name: input.name,
           duration_minutes: input.durationMinutes,
@@ -379,7 +422,17 @@ export function createSupabaseGateway(config: SupabaseClientConfig): DataGateway
         }
         if (input.categoryId !== undefined) row.category_id = input.categoryId
         if (input.description !== undefined) row.description = input.description
-        return save(client, 'services', id, row)
+        // Una sola transacción (save_service): servicio, técnicos habilitados y precio.
+        return run<string>(
+          client.rpc('save_service', {
+            p_id: id ?? extra?.draftId ?? crypto.randomUUID(),
+            p_create: id === null,
+            p_fields: row,
+            p_staff_ids: extra?.staffIds ? [...new Set(extra.staffIds)] : null,
+            p_price: extra?.price?.amount ?? null,
+            p_valid_from: extra?.price ? (extra.price.validFrom ?? clinicDateKey()) : null,
+          }),
+        )
       },
       async serviceCategories() {
         const rows = await run<Row[]>(
@@ -388,30 +441,8 @@ export function createSupabaseGateway(config: SupabaseClientConfig): DataGateway
         return rows.map((r) => ({ id: r.id as string, name: r.name as string }))
       },
       async setServiceStaff(serviceId, staffIds) {
-        const current = await run<Row[]>(client.from('service_staff').select('staff_id').eq('service_id', serviceId))
-        const have = new Set(current.map((r) => r.staff_id as string))
-        const want = new Set(staffIds)
-        const toRemove = [...have].filter((id) => !want.has(id))
-        const toAdd = [...want].filter((id) => !have.has(id))
-        if (toAdd.length) {
-          await run(
-            client
-              .from('service_staff')
-              .upsert(
-                toAdd.map((staff_id) => ({ service_id: serviceId, staff_id })),
-                { onConflict: 'service_id,staff_id', ignoreDuplicates: true },
-              )
-              .select('staff_id'),
-          )
-        }
-        if (toRemove.length) {
-          const result = await client
-            .from('service_staff')
-            .delete()
-            .eq('service_id', serviceId)
-            .in('staff_id', toRemove)
-          if (result.error) throw toAppError(result.error)
-        }
+        // Reemplazo atómico del conjunto (antes eran solicitudes separadas).
+        await call(client.rpc('set_service_staff', { p_service_id: serviceId, p_staff_ids: [...new Set(staffIds)] }))
       },
       async versions(target, id) {
         const t = VERSIONED[target]
@@ -445,15 +476,31 @@ export function createSupabaseGateway(config: SupabaseClientConfig): DataGateway
             .select('id'),
         )
       },
-      async saveStaff(id, input) {
-        return save(client, 'staff_members', id, {
+      async saveStaff(id, input, extra) {
+        const fields = {
           full_name: input.fullName,
           role_title: input.roleTitle,
           is_technician: input.isTechnician,
           is_active: input.isActive,
           ...(input.phone !== undefined ? { phone: input.phone } : {}),
           ...(input.hireDate !== undefined ? { hire_date: input.hireDate } : {}),
-        })
+        }
+        const comp = extra?.compensation
+        // Una sola transacción (save_staff): empleado y base salarial.
+        return run<string>(
+          client.rpc('save_staff', {
+            p_id: id ?? extra?.draftId ?? crypto.randomUUID(),
+            p_create: id === null,
+            p_fields: fields,
+            p_compensation: comp
+              ? {
+                  valid_from: comp.validFrom ?? clinicDateKey(),
+                  monthly_base_salary: comp.monthlyBaseSalary,
+                  salary_day_divisor: comp.salaryDayDivisor,
+                }
+              : null,
+          }),
+        )
       },
       async compensation(staffId) {
         const rows = await run<Row[]>(

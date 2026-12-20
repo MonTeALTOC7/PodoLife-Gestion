@@ -5,6 +5,7 @@
  * La autoridad sigue siendo la base de datos: las pruebas SQL cubren las mismas reglas.
  */
 import { appointmentIssues, transitionBlocker } from '@/features/agenda/availability'
+import { patientMatches } from '@/features/patients/search'
 import { addMinutes, clinicInstant } from '@/lib/clinic-time'
 import { addDays } from '@/lib/format'
 import type {
@@ -98,39 +99,78 @@ interface Host {
 const ACTIVE_FOR_REMINDERS: AppointmentStatus[] = ['programada', 'confirmada']
 const PAST_TOLERANCE_MS = 15 * 60_000
 
-/** Réplica de `sync_appointment_reminders`. */
-export function syncReminders(agenda: QaAgendaState, appt: QaAppointment, now = Date.now(), newId = randomId) {
+/** Réplica de `_ensure_appointment_reminders`: crea los que faltan, reactiva anulados, respeta enviados. */
+export function ensureReminders(agenda: QaAgendaState, appt: QaAppointment, now = Date.now(), newId = randomId) {
   const settings = agenda.reminderSettings
-  const pending = agenda.reminders.filter((r) => r.appointmentId === appt.id && r.status === 'pendiente')
-  if (!ACTIVE_FOR_REMINDERS.includes(appt.status) || !settings.enabled) {
-    pending.forEach((r) => (r.status = 'anulado'))
-    return
-  }
+  if (!ACTIVE_FOR_REMINDERS.includes(appt.status) || !settings.enabled) return
+  const mine = agenda.reminders.filter((r) => r.appointmentId === appt.id)
+  mine
+    .filter((r) => r.status === 'pendiente' && !settings.offsetsMinutes.includes(r.offsetMinutes))
+    .forEach((r) => (r.status = 'anulado'))
   const start = new Date(appt.startsAt).getTime()
   for (const offset of settings.offsetsMinutes) {
     const due = start - offset * 60_000
-    const current = pending.find((r) => r.offsetMinutes === offset)
-    if (due <= now) {
-      if (current) current.status = 'anulado'
+    if (due <= now) continue
+    const same = mine.find((r) => r.offsetMinutes === offset && new Date(r.forStartsAt).getTime() === start)
+    if (same) {
+      if (same.status === 'anulado') Object.assign(same, { status: 'pendiente', channel: null, handledAt: null })
       continue
     }
-    if (current) {
-      current.forStartsAt = appt.startsAt
-      current.dueAt = new Date(due).toISOString()
-    } else {
-      agenda.reminders.push({
-        id: newId(),
-        appointmentId: appt.id,
-        offsetMinutes: offset,
-        forStartsAt: appt.startsAt,
-        dueAt: new Date(due).toISOString(),
-        status: 'pendiente',
-        channel: null,
-        handledAt: null,
-      })
-    }
+    agenda.reminders.push({
+      id: newId(),
+      appointmentId: appt.id,
+      offsetMinutes: offset,
+      forStartsAt: new Date(start).toISOString(),
+      dueAt: new Date(due).toISOString(),
+      status: 'pendiente',
+      channel: null,
+      handledAt: null,
+    })
   }
-  pending.filter((r) => !settings.offsetsMinutes.includes(r.offsetMinutes)).forEach((r) => (r.status = 'anulado'))
+}
+
+/**
+ * Réplica de `sync_appointment_reminders`. `previousStart` es la hora anterior (cambio de hora real)
+ * o `undefined` en el alta y `null` en un cambio de estado sin cambio de hora.
+ */
+export function syncReminders(
+  agenda: QaAgendaState,
+  appt: QaAppointment,
+  previousStart?: string | null,
+  now = Date.now(),
+  newId = randomId,
+) {
+  const pending = agenda.reminders.filter((r) => r.appointmentId === appt.id && r.status === 'pendiente')
+  if (!ACTIVE_FOR_REMINDERS.includes(appt.status)) {
+    pending.forEach((r) => (r.status = 'anulado'))
+    return
+  }
+  if (previousStart === undefined) {
+    ensureReminders(agenda, appt, now, newId)
+  } else if (previousStart !== null && new Date(previousStart).getTime() !== new Date(appt.startsAt).getTime()) {
+    const start = new Date(appt.startsAt).getTime()
+    pending.filter((r) => new Date(r.forStartsAt).getTime() !== start).forEach((r) => (r.status = 'anulado'))
+    ensureReminders(agenda, appt, now, newId)
+  }
+}
+
+/** Réplica de `resync_reminders_on_settings`. */
+export function resyncRemindersOnSettings(
+  agenda: QaAgendaState,
+  previous: { enabled: boolean; offsetsMinutes: number[] },
+  now = Date.now(),
+) {
+  const next = agenda.reminderSettings
+  if (previous.enabled === next.enabled && previous.offsetsMinutes.join() === next.offsetsMinutes.join()) return
+  const future = agenda.appointments.filter((x) => new Date(x.startsAt).getTime() > now)
+  if (!next.enabled) {
+    const ids = new Set(future.map((x) => x.id))
+    agenda.reminders
+      .filter((r) => r.status === 'pendiente' && ids.has(r.appointmentId))
+      .forEach((r) => (r.status = 'anulado'))
+    return
+  }
+  for (const appt of future) ensureReminders(agenda, appt, now)
 }
 
 function randomId() {
@@ -264,6 +304,24 @@ export function createQaPatientsAndAgenda(
       await io.guard()
       return [...ag().patients].sort((a, b) => a.fullName.localeCompare(b.fullName, 'es'))
     },
+    async search({ text, status, offset, limit }) {
+      await io.guard()
+      const all = [...ag().patients]
+        .filter((p) => (status === 'todos' ? true : p.isActive === (status === 'activos')))
+        .filter((p) => patientMatches(p, text))
+        .sort((a, b) => a.fullName.localeCompare(b.fullName, 'es') || a.id.localeCompare(b.id))
+      return { rows: all.slice(offset, offset + limit), total: all.length }
+    },
+    async counts() {
+      await io.guard()
+      const list = ag().patients
+      return {
+        active: list.filter((p) => p.isActive).length,
+        whatsapp: list.filter((p) => p.isActive && p.whatsappConsent).length,
+        noPhone: list.filter((p) => p.isActive && !p.phone).length,
+        inactive: list.filter((p) => !p.isActive).length,
+      }
+    },
     async get(id) {
       await io.guard()
       const p = ag().patients.find((x) => x.id === id)
@@ -329,7 +387,29 @@ export function createQaPatientsAndAgenda(
       await io.guard()
       const a = ag()
       const existing = a.appointments.find((x) => x.requestId === input.requestId)
-      if (existing) return existing.id
+      if (existing) {
+        // Réplica de `_appointment_for_request`: se compara con los datos de creación.
+        const created = a.events.find((e) => e.appointmentId === existing.id && e.event === 'creada')?.details as
+          | Record<string, unknown>
+          | undefined
+        const startsAt = String(created?.starts_at ?? existing.startsAt)
+        const endsAt = String(created?.ends_at ?? existing.endsAt)
+        const same =
+          existing.patientId === input.patientId &&
+          (created?.service_id ?? existing.serviceId) === input.serviceId &&
+          (created?.staff_id ?? existing.staffId) === input.staffId &&
+          (created?.branch_id ?? existing.branchId) === input.branchId &&
+          new Date(startsAt).getTime() === new Date(input.startsAt).getTime() &&
+          (input.durationMinutes === null ||
+            new Date(endsAt).getTime() - new Date(startsAt).getTime() === input.durationMinutes * 60_000)
+        if (!same) {
+          throw new AppError(
+            'invalid',
+            'El identificador de la solicitud ya se usó para otra cita con datos distintos.',
+          )
+        }
+        return existing.id
+      }
       if (new Date(input.startsAt).getTime() < Date.now() - PAST_TOLERANCE_MS) {
         throw new AppError('invalid', 'No se pueden agendar citas en el pasado.')
       }
@@ -376,6 +456,7 @@ export function createQaPatientsAndAgenda(
         ends_at: appt.endsAt,
         staff_id: appt.staffId,
         branch_id: appt.branchId,
+        service_id: appt.serviceId,
         outside_schedule: outside,
       })
       syncReminders(a, appt)
@@ -414,6 +495,7 @@ export function createQaPatientsAndAgenda(
         branch_id: appt.branchId,
       }
       const fromStatus = appt.status
+      const previousStart = appt.startsAt
       Object.assign(appt, {
         startsAt: new Date(input.startsAt).toISOString(),
         endsAt,
@@ -428,7 +510,7 @@ export function createQaPatientsAndAgenda(
         from: before,
         to: { starts_at: appt.startsAt, ends_at: appt.endsAt, staff_id: appt.staffId, branch_id: appt.branchId },
       })
-      syncReminders(ag(), appt)
+      syncReminders(ag(), appt, previousStart)
       io.persist()
       return appt.version
     },
@@ -451,7 +533,7 @@ export function createQaPatientsAndAgenda(
         no_asistio: 'no_asistio',
       }
       logEvent(id, eventName[status] ?? 'editada', fromStatus, status, trimmed)
-      syncReminders(ag(), appt)
+      syncReminders(ag(), appt, null)
       io.persist()
       return appt.version
     },
@@ -593,7 +675,9 @@ export function createQaPatientsAndAgenda(
       ) {
         throw new AppError('invalid', 'Algún dato no cumple las reglas de validación.')
       }
+      const previous = { ...ag().reminderSettings }
       ag().reminderSettings = { ...input, offsetsMinutes: [...new Set(input.offsetsMinutes)].sort((x, y) => y - x) }
+      resyncRemindersOnSettings(ag(), previous)
       io.persist()
       return { ...ag().reminderSettings }
     },

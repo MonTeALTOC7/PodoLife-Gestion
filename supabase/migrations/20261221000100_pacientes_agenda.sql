@@ -259,56 +259,81 @@ create table public.appointment_reminders (
   updated_at     timestamptz not null default now()
 );
 
--- Idempotencia: un solo recordatorio pendiente por cita y anticipación.
-create unique index appointment_reminders_pending_key
-  on public.appointment_reminders (appointment_id, offset_minutes) where status = 'pendiente';
+-- Identidad: un recordatorio por cita, hora de la cita y anticipación, en cualquier estado.
+-- Un recordatorio enviado o descartado nunca vuelve a quedar pendiente para la misma hora; la
+-- reprogramación a otra hora crea los nuevos y conserva los anteriores en el historial.
+create unique index appointment_reminders_identity
+  on public.appointment_reminders (appointment_id, for_starts_at, offset_minutes);
 create index appointment_reminders_due_idx on public.appointment_reminders (due_at) where status = 'pendiente';
 
 create trigger appointment_reminders_updated_at
   before update on public.appointment_reminders
   for each row execute function public.set_updated_at();
 
--- Sincroniza los recordatorios de una cita con su estado y horario actuales.
--- Citas canceladas, no asistidas, en atención o finalizadas: se anulan los pendientes.
--- Reprogramación: los pendientes se recalculan; los ya enviados quedan en el historial y se crea uno nuevo.
-create or replace function public.sync_appointment_reminders()
-returns trigger
+-- Genera los recordatorios que faltan para una cita activa en su hora actual.
+-- Solo crea los que aún no vencen; reactiva los anulados (p. ej. reprogramación de ida y vuelta o
+-- reactivación de los recordatorios) y nunca toca los enviados o descartados.
+create or replace function public._ensure_appointment_reminders(p_appointment_id uuid)
+returns void
 language plpgsql
 security definer
 set search_path = ''
 as $$
 declare
   v_settings public.reminder_settings;
+  v_appt public.appointments;
   v_offset integer;
   v_due timestamptz;
 begin
   select * into v_settings from public.reminder_settings where id = 1;
+  select * into v_appt from public.appointments where id = p_appointment_id;
+  if v_appt.id is null or v_appt.status not in ('programada', 'confirmada') or not coalesce(v_settings.enabled, false) then
+    return;
+  end if;
+  -- Anticipaciones que ya no están configuradas: se anulan solo las pendientes.
+  update public.appointment_reminders
+     set status = 'anulado'
+   where appointment_id = v_appt.id and status = 'pendiente'
+     and not (offset_minutes = any (v_settings.offsets_minutes));
+  foreach v_offset in array v_settings.offsets_minutes loop
+    v_due := v_appt.starts_at - make_interval(mins => v_offset);
+    continue when v_due <= now();
+    insert into public.appointment_reminders (appointment_id, offset_minutes, for_starts_at, due_at)
+    values (v_appt.id, v_offset, v_appt.starts_at, v_due)
+    on conflict (appointment_id, for_starts_at, offset_minutes)
+    do update set status = 'pendiente', handled_at = null, handled_by = null, channel = null
+     where public.appointment_reminders.status = 'anulado';
+  end loop;
+end;
+$$;
 
-  if new.status not in ('programada', 'confirmada') or not coalesce(v_settings.enabled, false) then
+-- Sincroniza los recordatorios con los cambios de la cita, distinguiendo el tipo de cambio:
+-- - Alta: genera los recordatorios que aún no vencen.
+-- - Confirmación (programada → confirmada): no cambia nada; un pendiente vencido sigue pendiente
+--   hasta que se atienda, y uno enviado sigue enviado.
+-- - Cancelación, inasistencia, inicio o fin: anula solo los pendientes.
+-- - Reprogramación (cambio de hora): anula los pendientes de la hora anterior y genera los de la nueva.
+create or replace function public.sync_appointment_reminders()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if new.status not in ('programada', 'confirmada') then
     update public.appointment_reminders
        set status = 'anulado'
      where appointment_id = new.id and status = 'pendiente';
     return new;
   end if;
-
-  update public.appointment_reminders
-     set status = 'anulado'
-   where appointment_id = new.id and status = 'pendiente'
-     and not (offset_minutes = any (v_settings.offsets_minutes));
-
-  foreach v_offset in array v_settings.offsets_minutes loop
-    v_due := new.starts_at - make_interval(mins => v_offset);
-    if v_due <= now() then
-      update public.appointment_reminders
-         set status = 'anulado'
-       where appointment_id = new.id and status = 'pendiente' and offset_minutes = v_offset;
-      continue;
-    end if;
-    insert into public.appointment_reminders (appointment_id, offset_minutes, for_starts_at, due_at)
-    values (new.id, v_offset, new.starts_at, v_due)
-    on conflict (appointment_id, offset_minutes) where status = 'pendiente'
-    do update set for_starts_at = excluded.for_starts_at, due_at = excluded.due_at;
-  end loop;
+  if tg_op = 'INSERT' then
+    perform public._ensure_appointment_reminders(new.id);
+  elsif new.starts_at is distinct from old.starts_at then
+    update public.appointment_reminders
+       set status = 'anulado'
+     where appointment_id = new.id and status = 'pendiente' and for_starts_at <> new.starts_at;
+    perform public._ensure_appointment_reminders(new.id);
+  end if;
   return new;
 end;
 $$;
@@ -316,6 +341,52 @@ $$;
 create trigger appointments_sync_reminders
   after insert or update of starts_at, status on public.appointments
   for each row execute function public.sync_appointment_reminders();
+
+-- Cambios de configuración con efecto visible y coherente sobre las citas futuras activas:
+-- al desactivar se anulan los pendientes; al activar o cambiar anticipaciones se generan los que
+-- falten y se anulan los de anticipaciones retiradas. Los enviados y descartados se conservan.
+create or replace function public.resync_reminders_on_settings()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_id uuid;
+begin
+  if new.enabled is not distinct from old.enabled and new.offsets_minutes is not distinct from old.offsets_minutes then
+    return new;
+  end if;
+  if not new.enabled then
+    update public.appointment_reminders r
+       set status = 'anulado'
+      from public.appointments a
+     where a.id = r.appointment_id and r.status = 'pendiente' and a.starts_at > now();
+    return new;
+  end if;
+  for v_id in
+    select a.id from public.appointments a
+     where a.status in ('programada', 'confirmada') and a.starts_at > now()
+  loop
+    perform public._ensure_appointment_reminders(v_id);
+  end loop;
+  return new;
+end;
+$$;
+
+create trigger reminder_settings_resync
+  after update on public.reminder_settings
+  for each row execute function public.resync_reminders_on_settings();
+
+-- Fin de una jornada como timestamp del día: 23:59:59 representa la medianoche siguiente.
+create or replace function public._schedule_end(p_day timestamp, p_end time)
+returns timestamp
+language sql
+immutable
+set search_path = ''
+as $$
+  select case when p_end = time '23:59:59' then p_day + interval '1 day' else p_day + p_end end
+$$;
 
 -- ---------------------------------------------------------------------------
 -- Disponibilidad: problemas de una cita propuesta.
@@ -340,6 +411,9 @@ declare
   v_start timestamp := p_starts_at at time zone 'America/Managua';
   v_end timestamp := p_ends_at at time zone 'America/Managua';
   v_dow smallint := extract(isodow from (p_starts_at at time zone 'America/Managua'))::smallint;
+  -- Día civil de la cita: jornadas y descansos se comparan como intervalos de timestamps completos
+  -- de ese día (una jornada que termina 23:59:59 llega hasta la medianoche siguiente).
+  v_day timestamp := date_trunc('day', p_starts_at at time zone 'America/Managua');
   v_staff public.staff_members;
   v_service public.services;
   v_branch public.branches;
@@ -409,7 +483,7 @@ begin
   if exists (
     select 1 from public.staff_schedules s
      where s.staff_id = p_staff_id and s.weekday = v_dow and s.branch_id <> p_branch_id
-       and s.start_time < v_end::time and (s.end_time > v_start::time)
+       and tsrange(v_day + s.start_time, public._schedule_end(v_day, s.end_time), '[)') && tsrange(v_start, v_end, '[)')
   ) then
     code := 'otra_sucursal'; message := 'En ese horario el técnico trabaja en otra sucursal.'; blocking := true; return next;
   end if;
@@ -417,14 +491,14 @@ begin
   -- Jornada y descanso.
   select * into v_block from public.staff_schedules s
    where s.staff_id = p_staff_id and s.branch_id = p_branch_id and s.weekday = v_dow
-     and s.start_time <= v_start::time
-     and (s.end_time >= v_end::time or (v_end::time = time '00:00' and s.end_time = time '23:59:59'))
+     and v_day + s.start_time <= v_start
+     and public._schedule_end(v_day, s.end_time) >= v_end
    limit 1;
   if v_block.id is null then
     code := 'fuera_horario'; message := 'Fuera de la jornada registrada del técnico en esta sucursal.';
     blocking := false; return next;
   elsif v_block.break_start is not null
-        and v_block.break_start < v_end::time and v_block.break_end > v_start::time then
+        and tsrange(v_day + v_block.break_start, v_day + v_block.break_end, '[)') && tsrange(v_start, v_end, '[)') then
     code := 'descanso'; message := 'Coincide con el descanso del técnico.'; blocking := false; return next;
   end if;
 
@@ -472,6 +546,45 @@ begin
 end;
 $$;
 
+-- Cita ya creada con un identificador de solicitud. Si existe pero la solicitud trae otro
+-- contenido (paciente, servicio, técnico, sucursal, inicio o duración indicada al crearla), se
+-- rechaza: un mismo identificador no puede describir dos citas distintas. Se compara con los datos
+-- de creación (evento «creada»), no con los actuales, para que un reintento tardío tras una
+-- reprogramación siga devolviendo la misma cita.
+create or replace function public._appointment_for_request(
+  p_request_id uuid, p_patient_id uuid, p_service_id uuid, p_staff_id uuid, p_branch_id uuid,
+  p_starts_at timestamptz, p_duration_minutes integer
+)
+returns uuid
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v public.appointments;
+  d jsonb;
+begin
+  select * into v from public.appointments where client_request_id = p_request_id;
+  if v.id is null then
+    return null;
+  end if;
+  select e.details into d from public.appointment_events e
+   where e.appointment_id = v.id and e.event = 'creada' order by e.id limit 1;
+  if v.patient_id is distinct from p_patient_id
+     or (d->>'service_id')::uuid is distinct from p_service_id
+     or (d->>'staff_id')::uuid is distinct from p_staff_id
+     or (d->>'branch_id')::uuid is distinct from p_branch_id
+     or (d->>'starts_at')::timestamptz is distinct from p_starts_at
+     or (p_duration_minutes is not null
+         and (d->>'ends_at')::timestamptz - (d->>'starts_at')::timestamptz <> make_interval(mins => p_duration_minutes)) then
+    raise exception 'El identificador de la solicitud ya se usó para otra cita con datos distintos.'
+      using errcode = 'P0001', hint = 'agenda_solicitud_distinta';
+  end if;
+  return v.id;
+end;
+$$;
+
 -- ---------------------------------------------------------------------------
 -- Agendar (idempotente por p_request_id: un reintento devuelve la misma cita).
 -- ---------------------------------------------------------------------------
@@ -502,7 +615,11 @@ begin
     raise exception 'Su usuario no tiene permiso para esta operación.' using errcode = '42501';
   end if;
   if p_request_id is not null then
-    select id into v_id from public.appointments where client_request_id = p_request_id;
+    -- Serializa las solicitudes con el mismo identificador: la segunda espera a que la primera
+    -- confirme o falle, y luego ve su resultado (evita la carrera entre la comprobación y el alta).
+    perform pg_advisory_xact_lock(hashtextextended('schedule_appointment:' || p_request_id::text, 0));
+    v_id := public._appointment_for_request(p_request_id, p_patient_id, p_service_id, p_staff_id, p_branch_id,
+                                            p_starts_at, p_duration_minutes);
     if v_id is not null then
       return v_id;
     end if;
@@ -533,8 +650,9 @@ begin
       raise exception 'El técnico ya tiene una cita en ese horario (registrada desde otro dispositivo).'
         using errcode = '23P01';
     when unique_violation then
-      -- Reintento simultáneo con el mismo identificador de solicitud.
-      select id into v_id from public.appointments where client_request_id = p_request_id;
+      -- Defensa adicional (el bloqueo consultivo ya serializa el mismo identificador).
+      v_id := public._appointment_for_request(p_request_id, p_patient_id, p_service_id, p_staff_id, p_branch_id,
+                                              p_starts_at, p_duration_minutes);
       if v_id is null then
         raise;
       end if;
@@ -752,8 +870,12 @@ revoke execute on function public.clinic_today() from public;
 revoke execute on function public.normalize_search(text) from public;
 revoke execute on function public.patients_before_write() from public;
 revoke execute on function public.sync_appointment_reminders() from public;
+revoke execute on function public._ensure_appointment_reminders(uuid) from public;
+revoke execute on function public.resync_reminders_on_settings() from public;
+revoke execute on function public._schedule_end(timestamp, time) from public;
 revoke execute on function public.appointment_issues(uuid, uuid, uuid, uuid, timestamptz, timestamptz, uuid) from public;
 revoke execute on function public._assert_appointment_available(uuid, uuid, uuid, uuid, timestamptz, timestamptz, uuid, boolean) from public;
+revoke execute on function public._appointment_for_request(uuid, uuid, uuid, uuid, uuid, timestamptz, integer) from public;
 revoke execute on function public.schedule_appointment(uuid, uuid, uuid, uuid, timestamptz, integer, text, text, boolean, uuid) from public;
 revoke execute on function public._lock_appointment(uuid, integer) from public;
 revoke execute on function public.reschedule_appointment(uuid, integer, timestamptz, uuid, uuid, integer, text, boolean) from public;

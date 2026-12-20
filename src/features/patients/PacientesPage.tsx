@@ -1,5 +1,5 @@
 import { CalendarPlus, Pencil, UserPlus, Users } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useDeferredValue, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { Badge } from '@/components/ui/Badge'
 import { Button, IconButton } from '@/components/ui/Button'
@@ -8,16 +8,15 @@ import { DataTable, type Column } from '@/components/ui/DataTable'
 import { EmptyState } from '@/components/ui/EmptyState'
 import { PageHeader } from '@/components/ui/PageHeader'
 import { QueryState } from '@/components/ui/QueryState'
-import { usePatients } from '@/data/queries'
+import { usePatientCounts, usePatientSearch } from '@/data/queries'
 import { formatDateKey } from '@/lib/format'
 import { getModule } from '@/navigation/modules'
 import type { Patient } from '@/types/domain'
 import { CatalogToolbar, StatTile } from '../catalogs/CatalogToolbar'
 import { ActiveBadge } from '../catalogs/StatusBadge'
-import { matchesStatus, type StatusFilter } from '../catalogs/status'
+import type { StatusFilter } from '../catalogs/status'
 import { PhaseBadge } from '../PhaseBadge'
 import { PatientEditor } from './PatientEditor'
-import { patientMatches } from './search'
 
 const PAGE = 50
 
@@ -54,18 +53,18 @@ const columns: Column<Patient>[] = [
 
 export function PacientesPage() {
   const module = getModule('pacientes')
-  const query = usePatients()
   const [params, setParams] = useSearchParams()
   const [search, setSearch] = useState(params.get('q') ?? '')
   const [status, setStatus] = useState<StatusFilter>('activos')
   const [limit, setLimit] = useState(PAGE)
   const [editing, setEditing] = useState<Patient | 'new' | null>(params.get('nuevo') ? 'new' : null)
-
-  const filtered = useMemo(
-    () => (query.data ?? []).filter((p) => matchesStatus(p.isActive, status) && patientMatches(p, search)),
-    [query.data, search, status],
-  )
-  const visible = filtered.slice(0, limit)
+  // Búsqueda, página y conteos se resuelven en el servidor: sin el corte de 1000 filas de la API.
+  const text = useDeferredValue(search)
+  const query = usePatientSearch({ text, status, offset: 0, limit })
+  const counts = usePatientCounts()
+  const total = counts.data ? counts.data.active + counts.data.inactive : null
+  const visible = query.data?.rows ?? []
+  const matches = query.data?.total ?? 0
 
   const closeEditor = () => {
     setEditing(null)
@@ -89,19 +88,19 @@ export function PacientesPage() {
         }
       />
 
-      {query.data && query.data.length > 0 && (
+      {counts.data && total !== null && total > 0 && (
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <StatTile label="Pacientes activos" value={query.data.filter((p) => p.isActive).length} />
-          <StatTile label="Aceptan WhatsApp" value={query.data.filter((p) => p.isActive && p.whatsappConsent).length} />
-          <StatTile label="Sin teléfono" value={query.data.filter((p) => p.isActive && !p.phone).length} />
-          <StatTile label="Inactivos" value={query.data.filter((p) => !p.isActive).length} />
+          <StatTile label="Pacientes activos" value={counts.data.active} />
+          <StatTile label="Aceptan WhatsApp" value={counts.data.whatsapp} />
+          <StatTile label="Sin teléfono" value={counts.data.noPhone} />
+          <StatTile label="Inactivos" value={counts.data.inactive} />
         </div>
       )}
 
       <Card>
         <QueryState query={query}>
-          {(data) =>
-            data.length === 0 ? (
+          {() =>
+            total === 0 ? (
               <EmptyState
                 icon={<Users className="size-6" />}
                 title="Aún no hay pacientes registrados"
@@ -124,7 +123,7 @@ export function PacientesPage() {
                   status={status}
                   onStatus={setStatus}
                 />
-                {filtered.length === 0 ? (
+                {matches === 0 ? (
                   <EmptyState
                     compact
                     title="Sin coincidencias"
@@ -162,9 +161,9 @@ export function PacientesPage() {
                 )}
                 <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-5 py-3 text-xs text-ink-500">
                   <p>
-                    <Badge tone="neutral">{visible.length}</Badge> de {filtered.length} pacientes
+                    <Badge tone="neutral">{visible.length}</Badge> de {matches} pacientes
                   </p>
-                  {filtered.length > visible.length && (
+                  {matches > visible.length && (
                     <Button size="sm" variant="secondary" onClick={() => setLimit((l) => l + PAGE)}>
                       Mostrar más
                     </Button>

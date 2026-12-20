@@ -95,6 +95,83 @@ describe('fuente QA (ficticia)', () => {
     expect(rules.find((r) => r.id === rule.id)?.validTo).toBe(clinicDateKey())
     expect(rules.find((r) => r.id === id)).toMatchObject({ rate: '0.12', validFrom: from, validTo: null })
   })
+  it('hallazgo 4: vigencia intercalada y reglas superpuestas del mismo alcance', async () => {
+    const g = createQaGateway()
+    const today = clinicDateKey()
+    const rule = (await g.catalog.commissionRules()).find((r) => r.id === 'qa-r1')!
+    const later = await g.catalog.newCommissionVersion(rule.id, addDays(today, 30), 0.15, null)
+    // Intercalada entre la vigente y la futura: termina el día antes de la futura.
+    const middle = await g.catalog.newCommissionVersion(rule.id, addDays(today, 10), 0.13, null)
+    const byId = new Map((await g.catalog.commissionRules()).map((r) => [r.id, r]))
+    expect(byId.get(rule.id)?.validTo).toBe(addDays(today, 9))
+    expect(byId.get(middle)).toMatchObject({ validFrom: addDays(today, 10), validTo: addDays(today, 29) })
+    expect(byId.get(later)).toMatchObject({ validFrom: addDays(today, 30), validTo: null })
+    // La intercalada ya quedó cerrada: no puede extenderse por encima de la programada.
+    await expect(g.catalog.newCommissionVersion(middle, addDays(today, 40), 0.14, null)).rejects.toThrow(/cerrada/)
+    // Alta directa con el mismo alcance y fechas superpuestas: rechazada.
+    const input = {
+      name: 'Duplicada',
+      appliesTo: rule.appliesTo,
+      rate: 0.2,
+      serviceId: rule.serviceId,
+      staffId: rule.staffId,
+      validFrom: addDays(today, 50),
+      validTo: null,
+      notes: null,
+      isActive: true,
+    }
+    await expect(g.catalog.saveCommissionRule(null, input)).rejects.toMatchObject({ kind: 'conflict' })
+    // Inactiva no compite; otro alcance (regla individual de un empleado) tampoco.
+    await g.catalog.saveCommissionRule(null, { ...input, isActive: false })
+    await g.catalog.saveCommissionRule(null, { ...input, staffId: 'qa-s1' })
+  })
+})
+
+describe('hallazgo 5: guardado transaccional de catálogos (QA)', () => {
+  const item = {
+    name: 'Insumo ficticio',
+    sku: 'QA-TX-1',
+    kind: 'suministro' as const,
+    unitCode: 'unidad',
+    minStock: null,
+    isActive: true,
+  }
+  it('un fallo intermedio no deja el artículo creado; el reintento con el mismo id no duplica', async () => {
+    const g = createQaGateway()
+    const draftId = 'qa-borrador-1'
+    // Un suministro no admite precio de venta: falla después de crear la fila y todo se revierte.
+    await expect(g.catalog.saveItem(null, item, { draftId, price: { amount: 10 } })).rejects.toMatchObject({
+      kind: 'invalid',
+    })
+    expect((await g.catalog.items()).some((i) => i.id === draftId)).toBe(false)
+    const product = { ...item, kind: 'producto' as const }
+    expect(await g.catalog.saveItem(null, product, { draftId, price: { amount: 10 } })).toBe(draftId)
+    expect(await g.catalog.saveItem(null, product, { draftId, price: { amount: 10 } })).toBe(draftId)
+    const created = (await g.catalog.items()).filter((i) => i.sku === 'QA-TX-1')
+    expect(created).toHaveLength(1)
+    expect(created[0]!.currentPrice).toBe('10.00')
+  })
+  it('servicio con técnicos y precio, y empleado con salario, en una sola operación', async () => {
+    const g = createQaGateway()
+    const svc = await g.catalog.saveService(
+      null,
+      { name: 'Servicio TX', durationMinutes: 30, isActive: true },
+      { draftId: 'qa-svc-tx', staffIds: ['qa-s1'], price: { amount: 250 } },
+    )
+    expect((await g.catalog.services()).find((s) => s.id === svc)).toMatchObject({
+      staffIds: ['qa-s1'],
+      currentPrice: '250.00',
+    })
+    // Salario con vigencia pasada: rechazado, y el empleado no queda creado.
+    const person = { fullName: 'Persona TX', roleTitle: null, isTechnician: false, isActive: true }
+    await expect(
+      g.catalog.saveStaff(null, person, {
+        draftId: 'qa-staff-tx',
+        compensation: { monthlyBaseSalary: 1000, salaryDayDivisor: 30, validFrom: addDays(clinicDateKey(), -3) },
+      }),
+    ).rejects.toBeInstanceOf(AppError)
+    expect((await g.catalog.staff()).some((m) => m.id === 'qa-staff-tx')).toBe(false)
+  })
 })
 
 describe('agenda QA (réplica de las reglas de PostgreSQL)', () => {
@@ -116,6 +193,13 @@ describe('agenda QA (réplica de las reglas de PostgreSQL)', () => {
     const startsAt = clinicInstant(monday(), '09:00')
     const id = await g.agenda.schedule({ ...base(), startsAt, requestId: 'req-1' })
     expect(await g.agenda.schedule({ ...base(), startsAt, requestId: 'req-1' })).toBe(id)
+    // Hallazgo 7: el mismo identificador con datos distintos se rechaza.
+    await expect(
+      g.agenda.schedule({ ...base(), startsAt: clinicInstant(monday(), '10:00'), requestId: 'req-1' }),
+    ).rejects.toMatchObject({ kind: 'invalid' })
+    await expect(
+      g.agenda.schedule({ ...base(), patientId: 'qa-pt3', startsAt, requestId: 'req-1' }),
+    ).rejects.toMatchObject({ kind: 'invalid' })
     const appt = await g.agenda.appointment(id)
     expect(appt).toMatchObject({ status: 'programada', version: 1, staffName: 'Técnico Demo A' })
     expect(new Date(appt.endsAt).getTime() - new Date(appt.startsAt).getTime()).toBe(45 * 60_000)

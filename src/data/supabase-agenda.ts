@@ -11,10 +11,41 @@ import type {
   TimeOff,
   TimeOffInput,
 } from '@/types/domain'
+import { normalizeSearch } from '@/lib/format'
 import { AppError, toAppError } from './errors'
 import type { AgendaGateway, PatientsGateway } from './gateway'
 
 type Row = Record<string, unknown>
+
+/**
+ * Tamaño de página de las lecturas. PostgREST corta cada respuesta en `max_rows` (1000): toda lista
+ * que pueda crecer se lee por páginas con orden estable (con `id` como desempate) hasta agotarla.
+ */
+export const DEFAULT_PAGE_SIZE = 1000
+
+interface Pageable {
+  range(from: number, to: number): PromiseLike<{ data: Row[] | null; error: unknown }>
+}
+
+/** Lee todas las páginas de una consulta ordenada de forma estable. */
+export async function fetchAll(build: () => Pageable, pageSize = DEFAULT_PAGE_SIZE): Promise<Row[]> {
+  const out: Row[] = []
+  for (let from = 0; ; from += pageSize) {
+    let result: { data: Row[] | null; error: unknown }
+    try {
+      result = await build().range(from, from + pageSize - 1)
+    } catch (error) {
+      throw toAppError(error)
+    }
+    if (result.error) throw toAppError(result.error)
+    const page = result.data ?? []
+    out.push(...page)
+    if (page.length < pageSize) return out
+  }
+}
+
+/** Escapa los comodines de LIKE en un texto del usuario. */
+const likeEscape = (text: string) => text.replace(/[\\%_]/g, (c) => `\\${c}`)
 
 async function run<T>(promise: PromiseLike<{ data: T | null; error: unknown }>): Promise<T> {
   let result: { data: T | null; error: unknown }
@@ -159,11 +190,41 @@ async function save(client: SupabaseClient, table: string, id: string | null, ro
   return ((await run<Row>(query)).id as string) ?? ''
 }
 
-export function createSupabasePatients(client: SupabaseClient): PatientsGateway {
+export function createSupabasePatients(client: SupabaseClient, pageSize = DEFAULT_PAGE_SIZE): PatientsGateway {
   return {
     async list() {
-      const rows = await run<Row[]>(client.from('patients').select('*').order('full_name'))
+      const rows = await fetchAll(() => client.from('patients').select('*').order('full_name').order('id'), pageSize)
       return rows.map(patientFromRow)
+    },
+    async search({ text, status, offset, limit }) {
+      // Búsqueda en el servidor sobre `search_text` (normalizado por el mismo criterio que el cliente).
+      let query = client.from('patients').select('*', { count: 'exact' })
+      for (const token of normalizeSearch(text).split(' ').filter(Boolean)) {
+        query = query.ilike('search_text', `%${likeEscape(token)}%`)
+      }
+      if (status === 'activos') query = query.eq('is_active', true)
+      if (status === 'inactivos') query = query.eq('is_active', false)
+      const result = await query
+        .order('full_name')
+        .order('id')
+        .range(offset, offset + limit - 1)
+      if (result.error) throw toAppError(result.error)
+      return { rows: (result.data ?? []).map(patientFromRow), total: result.count ?? 0 }
+    },
+    async counts() {
+      const count = async (filter: (q: ReturnType<typeof base>) => ReturnType<typeof base>) => {
+        const result = await filter(base())
+        if (result.error) throw toAppError(result.error)
+        return result.count ?? 0
+      }
+      const base = () => client.from('patients').select('id', { count: 'exact', head: true })
+      const [active, whatsapp, noPhone, inactive] = await Promise.all([
+        count((q) => q.eq('is_active', true)),
+        count((q) => q.eq('is_active', true).eq('whatsapp_consent', true)),
+        count((q) => q.eq('is_active', true).is('phone', null)),
+        count((q) => q.eq('is_active', false)),
+      ])
+      return { active, whatsapp, noPhone, inactive }
     },
     async get(id) {
       return patientFromRow(await run<Row>(client.from('patients').select('*').eq('id', id).single()))
@@ -172,28 +233,34 @@ export function createSupabasePatients(client: SupabaseClient): PatientsGateway 
       return save(client, 'patients', id, patientToRow(input))
     },
     async appointments(patientId) {
-      const rows = await run<Row[]>(
-        client
-          .from('appointments')
-          .select(APPOINTMENT_SELECT)
-          .eq('patient_id', patientId)
-          .order('starts_at', { ascending: false }),
+      const rows = await fetchAll(
+        () =>
+          client
+            .from('appointments')
+            .select(APPOINTMENT_SELECT)
+            .eq('patient_id', patientId)
+            .order('starts_at', { ascending: false })
+            .order('id'),
+        pageSize,
       )
       return rows.map(appointmentFromRow)
     },
   }
 }
 
-export function createSupabaseAgenda(client: SupabaseClient): AgendaGateway {
+export function createSupabaseAgenda(client: SupabaseClient, pageSize = DEFAULT_PAGE_SIZE): AgendaGateway {
   return {
     async appointments(range) {
-      const rows = await run<Row[]>(
-        client
-          .from('appointments')
-          .select(APPOINTMENT_SELECT)
-          .lt('starts_at', range.to)
-          .gt('ends_at', range.from)
-          .order('starts_at'),
+      const rows = await fetchAll(
+        () =>
+          client
+            .from('appointments')
+            .select(APPOINTMENT_SELECT)
+            .lt('starts_at', range.to)
+            .gt('ends_at', range.from)
+            .order('starts_at')
+            .order('id'),
+        pageSize,
       )
       return rows.map(appointmentFromRow)
     },
@@ -203,12 +270,14 @@ export function createSupabaseAgenda(client: SupabaseClient): AgendaGateway {
       )
     },
     async events(appointmentId) {
-      const rows = await run<Row[]>(
-        client
-          .from('appointment_events')
-          .select('id, appointment_id, event, from_status, to_status, reason, details, created_at')
-          .eq('appointment_id', appointmentId)
-          .order('id'),
+      const rows = await fetchAll(
+        () =>
+          client
+            .from('appointment_events')
+            .select('id, appointment_id, event, from_status, to_status, reason, details, created_at')
+            .eq('appointment_id', appointmentId)
+            .order('id'),
+        pageSize,
       )
       return rows.map(
         (r): AppointmentEvent => ({
@@ -299,8 +368,10 @@ export function createSupabaseAgenda(client: SupabaseClient): AgendaGateway {
       )
     },
     async schedules() {
-      const rows = await run<Row[]>(
-        client.from('staff_schedules').select('*').order('staff_id').order('weekday').order('start_time'),
+      const rows = await fetchAll(
+        () =>
+          client.from('staff_schedules').select('*').order('staff_id').order('weekday').order('start_time').order('id'),
+        pageSize,
       )
       return rows.map(scheduleFromRow)
     },
@@ -311,9 +382,13 @@ export function createSupabaseAgenda(client: SupabaseClient): AgendaGateway {
       await removeRow(client, 'staff_schedules', id)
     },
     async timeOff(range) {
-      let query = client.from('staff_time_off').select('*').order('starts_at')
-      if (range) query = query.lt('starts_at', range.to).gt('ends_at', range.from)
-      return (await run<Row[]>(query)).map(timeOffFromRow)
+      const build = () => {
+        const query = client.from('staff_time_off').select('*')
+        return (range ? query.lt('starts_at', range.to).gt('ends_at', range.from) : query)
+          .order('starts_at')
+          .order('id')
+      }
+      return (await fetchAll(build, pageSize)).map(timeOffFromRow)
     },
     async saveTimeOff(id, input) {
       return save(client, 'staff_time_off', id, timeOffToRow(input))
@@ -322,16 +397,19 @@ export function createSupabaseAgenda(client: SupabaseClient): AgendaGateway {
       await removeRow(client, 'staff_time_off', id)
     },
     async reminders(range) {
-      const rows = await run<Row[]>(
-        client
-          .from('appointment_reminders')
-          .select(
-            `id, appointment_id, offset_minutes, due_at, status, channel, handled_at, appointments(${APPOINTMENT_SELECT})`,
-          )
-          .neq('status', 'anulado')
-          .gte('due_at', range.from)
-          .lt('due_at', range.to)
-          .order('due_at'),
+      const rows = await fetchAll(
+        () =>
+          client
+            .from('appointment_reminders')
+            .select(
+              `id, appointment_id, offset_minutes, due_at, status, channel, handled_at, appointments(${APPOINTMENT_SELECT})`,
+            )
+            .neq('status', 'anulado')
+            .gte('due_at', range.from)
+            .lt('due_at', range.to)
+            .order('due_at')
+            .order('id'),
+        pageSize,
       )
       return rows
         .filter((r) => r.appointments)

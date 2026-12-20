@@ -1,5 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query'
 import {
+  AlertTriangle,
   CalendarClock,
   CheckCheck,
   CircleCheck,
@@ -355,14 +356,19 @@ function DetailBody({
   )
 }
 
-/** Mensaje de WhatsApp preparado para envío manual (sin API ni costo). */
+/**
+ * Mensaje de WhatsApp preparado para envío manual (sin API ni costo). Sin consentimiento registrado,
+ * el aviso se muestra también en el modo compacto y abrir el mensaje exige una confirmación explícita.
+ */
 export function WhatsAppPrep({ a, compact = false }: { a: Appointment; compact?: boolean }) {
   const settings = useReminderSettings()
   const clinic = useSettings()
   const toast = useToast()
+  const [asking, setAsking] = useState(false)
   if (!settings.data) return null
   const text = fillTemplate(settings.data.whatsappTemplate, appointmentVars(a, clinic.data?.tradeName ?? 'Podo Life'))
   const link = whatsappLink(a.patientPhone, settings.data.countryCode, text)
+  const consent = a.whatsappConsent
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(text)
@@ -371,35 +377,66 @@ export function WhatsAppPrep({ a, compact = false }: { a: Appointment; compact?:
       toast.error('No se pudo copiar', 'Seleccione el texto y cópielo manualmente.')
     }
   }
+  const openClass =
+    'inline-flex h-8 items-center gap-1.5 rounded-lg bg-teal-700 px-3 text-sm font-medium text-white shadow-card hover:bg-teal-800'
   return (
     <div
       className={
-        compact ? 'flex flex-wrap gap-2' : 'flex flex-col gap-2 rounded-xl border border-teal-100 bg-teal-50/40 p-4'
+        compact ? 'flex flex-col gap-2' : 'flex flex-col gap-2 rounded-xl border border-teal-100 bg-teal-50/40 p-4'
       }
     >
       {!compact && (
-        <>
-          <p className="flex items-center gap-1.5 text-sm font-semibold text-ink-800">
-            <MessageCircle className="size-4 text-teal-700" aria-hidden /> Mensaje de WhatsApp
+        <p className="flex items-center gap-1.5 text-sm font-semibold text-ink-800">
+          <MessageCircle className="size-4 text-teal-700" aria-hidden /> Mensaje de WhatsApp
+        </p>
+      )}
+      {!consent && (
+        <p className="flex items-center gap-1.5 text-xs font-medium text-amber-800">
+          <AlertTriangle className="size-3.5 shrink-0" aria-hidden />
+          El paciente no registró consentimiento para WhatsApp.
+        </p>
+      )}
+      {!compact && (
+        <p className="rounded-lg bg-surface p-3 text-sm whitespace-pre-line text-ink-800 ring-1 ring-line">{text}</p>
+      )}
+      {asking && link && (
+        <div
+          role="alert"
+          className="flex flex-col gap-2 rounded-lg border border-amber-100 bg-amber-50 p-3 text-xs text-amber-800"
+        >
+          <p>
+            Confirme que el paciente autorizó el contacto por WhatsApp antes de abrir el mensaje. El envío lo hace usted
+            manualmente; puede registrar el consentimiento en la ficha del paciente.
           </p>
-          {!a.whatsappConsent && (
-            <p className="text-xs text-amber-800">El paciente no registró consentimiento para WhatsApp.</p>
-          )}
-          <p className="rounded-lg bg-surface p-3 text-sm whitespace-pre-line text-ink-800 ring-1 ring-line">{text}</p>
-        </>
+          <div className="flex flex-wrap gap-2">
+            <a
+              href={link}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={openClass}
+              onClick={() => setAsking(false)}
+            >
+              <MessageCircle className="size-4" aria-hidden /> Confirmar y abrir WhatsApp
+            </a>
+            <Button size="sm" variant="secondary" onClick={() => setAsking(false)}>
+              Cancelar
+            </Button>
+          </div>
+        </div>
       )}
       <div className="flex flex-wrap gap-2">
-        {link ? (
-          <a
-            href={link}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-teal-700 px-3 text-sm font-medium text-white shadow-card hover:bg-teal-800"
-          >
+        {!link ? (
+          <span className="text-xs text-ink-500">Sin teléfono válido para WhatsApp.</span>
+        ) : consent ? (
+          <a href={link} target="_blank" rel="noopener noreferrer" className={openClass}>
             <MessageCircle className="size-4" aria-hidden /> Abrir WhatsApp
           </a>
         ) : (
-          <span className="text-xs text-ink-500">Sin teléfono válido para WhatsApp.</span>
+          !asking && (
+            <Button size="sm" icon={<MessageCircle className="size-4" />} onClick={() => setAsking(true)}>
+              Abrir WhatsApp
+            </Button>
+          )
         )}
         <Button size="sm" variant="secondary" icon={<Copy className="size-4" />} onClick={copy}>
           Copiar mensaje

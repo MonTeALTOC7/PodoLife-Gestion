@@ -77,8 +77,27 @@ export interface InstantRange {
   to: string
 }
 
+export interface PatientSearch {
+  text: string
+  status: 'activos' | 'inactivos' | 'todos'
+  offset: number
+  limit: number
+}
+
+export interface PatientCounts {
+  active: number
+  whatsapp: number
+  noPhone: number
+  inactive: number
+}
+
 export interface PatientsGateway {
+  /** Todos los pacientes (lectura por páginas: sin el corte de 1000 filas de la API). */
   list(): Promise<Patient[]>
+  /** Búsqueda en el servidor, ordenada por nombre, con página y total de coincidencias. */
+  search(query: PatientSearch): Promise<{ rows: Patient[]; total: number }>
+  /** Conteos para el panel de pacientes, calculados en el servidor. */
+  counts(): Promise<PatientCounts>
   get(id: string): Promise<Patient>
   /** Alta (id null) o edición; devuelve el id. */
   save(id: string | null, input: PatientInput): Promise<string>
@@ -114,6 +133,28 @@ export interface AgendaGateway {
   updateReminderSettings(input: ReminderSettings): Promise<ReminderSettings>
 }
 
+/** Datos que acompañan un guardado transaccional de catálogo. */
+export interface SaveExtra {
+  /** Identificador del alta, generado por el cliente y reutilizado en los reintentos. */
+  draftId?: string
+}
+export interface VersionedValue {
+  amount: number
+  /** AAAA-MM-DD; hoy por defecto. */
+  validFrom?: string
+}
+export interface SaveItemExtra extends SaveExtra {
+  price?: VersionedValue | null
+}
+export interface SaveServiceExtra extends SaveExtra {
+  price?: VersionedValue | null
+  /** Conjunto completo de técnicos habilitados; null o ausente = sin cambios. */
+  staffIds?: string[] | null
+}
+export interface SaveStaffExtra extends SaveExtra {
+  compensation?: CompensationInput | null
+}
+
 export interface DataGateway {
   readonly kind: 'supabase' | 'qa'
   readonly auth: AuthGateway
@@ -132,14 +173,19 @@ export interface DataGateway {
     items(): Promise<ItemRow[]>
     units(): Promise<Unit[]>
     importRuns(): Promise<ImportRun[]>
-    /** Alta (id null) o edición; devuelve el id. */
-    saveItem(id: string | null, input: ItemInput): Promise<string>
+    /**
+     * Alta (id null) o edición; devuelve el id. Con `extra.price` guarda también el precio en la
+     * MISMA transacción. `extra.draftId` es el identificador del alta generado por el cliente y
+     * conservado entre reintentos: repetir la solicitud no duplica el registro.
+     */
+    saveItem(id: string | null, input: ItemInput, extra?: SaveItemExtra): Promise<string>
     /**
      * Registra un precio de venta vigente desde `validFrom` (hoy por defecto; nunca en el pasado).
      * Crea una versión nueva; las vigencias en curso o cerradas no se modifican.
      */
     setItemPrice(itemId: string, price: number, validFrom?: string): Promise<void>
-    saveService(id: string | null, input: ServiceInput): Promise<string>
+    /** Servicio con técnicos habilitados y precio en una sola transacción (ver `saveItem`). */
+    saveService(id: string | null, input: ServiceInput, extra?: SaveServiceExtra): Promise<string>
     setServicePrice(serviceId: string, price: number, validFrom?: string): Promise<void>
     serviceCategories(): Promise<ServiceCategory[]>
     /** Reemplaza los técnicos habilitados del servicio. */
@@ -148,7 +194,8 @@ export interface DataGateway {
     versions(target: VersionedTarget, id: string): Promise<EffectiveVersion[]>
     /** Elimina una vigencia futura (las vigentes o cerradas están protegidas por la base de datos). */
     removeVersion(target: VersionedTarget, id: string, validFrom: string): Promise<void>
-    saveStaff(id: string | null, input: StaffInput): Promise<string>
+    /** Empleado y base salarial en una sola transacción (ver `saveItem`). */
+    saveStaff(id: string | null, input: StaffInput, extra?: SaveStaffExtra): Promise<string>
     compensation(staffId: string): Promise<Compensation | null>
     setCompensation(staffId: string, input: CompensationInput): Promise<void>
     commissionRules(): Promise<CommissionRule[]>

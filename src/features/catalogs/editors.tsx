@@ -20,6 +20,15 @@ import { VersionHistory } from './VersionHistory'
 
 type Target<T> = T | 'new' | null
 
+/**
+ * Identificador de alta generado al abrir el formulario y conservado mientras siga abierto: un
+ * reintento tras un error de red reutiliza el mismo id y no duplica el registro (hallazgo 5).
+ */
+function useDraftId() {
+  const [id] = useState(() => crypto.randomUUID())
+  return id
+}
+
 function EditorDialog({
   open,
   title,
@@ -112,10 +121,14 @@ export function ItemEditor({
         input: Parameters<typeof g.catalog.saveItem>[1]
         price: number | null
         validFrom: string
+        draftId: string
       },
     ) => {
-      const id = await g.catalog.saveItem(v.id, v.input)
-      if (v.price !== null) await g.catalog.setItemPrice(id, v.price, v.validFrom)
+      // Una sola transacción: artículo y precio, o nada; el reintento reutiliza `draftId`.
+      await g.catalog.saveItem(v.id, v.input, {
+        draftId: v.draftId,
+        price: v.price === null ? null : { amount: v.price, validFrom: v.validFrom },
+      })
     },
     {
       success: 'Artículo guardado',
@@ -143,8 +156,8 @@ export function ItemEditor({
           row={row}
           kind={effectiveKind}
           formId={formId}
-          onValid={(input, price, validFrom) =>
-            save.mutate({ id: row?.id ?? null, input, price, validFrom }, { onSuccess: onClose })
+          onValid={(input, price, validFrom, draftId) =>
+            save.mutate({ id: row?.id ?? null, input, price, validFrom, draftId }, { onSuccess: onClose })
           }
         />
       )}
@@ -172,8 +185,10 @@ function ItemForm({
     },
     price: number | null,
     validFrom: string,
+    draftId: string,
   ) => void
 }) {
+  const draftId = useDraftId()
   const units = useUnits()
   const flags = useOpenFlags()
   const priceFlag = flags.find(row?.sourceKey ?? null, 'sale_price')
@@ -198,7 +213,7 @@ function ItemForm({
     const dateError = changed && salePrice !== null ? checkValidFrom(v.validFrom) : null
     if (dateError) return setErrors({ validFrom: dateError })
     setErrors({})
-    onValid(input, changed ? salePrice : null, v.validFrom)
+    onValid(input, changed ? salePrice : null, v.validFrom, draftId)
   }
 
   return (
@@ -289,11 +304,14 @@ export function ServiceEditor({ target, onClose }: { target: Target<ServiceRow>;
         price: number | null
         validFrom: string
         staffIds: string[] | null
+        draftId: string
       },
     ) => {
-      const id = await g.catalog.saveService(v.id, v.input)
-      if (v.staffIds) await g.catalog.setServiceStaff(id, v.staffIds)
-      if (v.price !== null) await g.catalog.setServicePrice(id, v.price, v.validFrom)
+      await g.catalog.saveService(v.id, v.input, {
+        draftId: v.draftId,
+        staffIds: v.staffIds,
+        price: v.price === null ? null : { amount: v.price, validFrom: v.validFrom },
+      })
     },
     {
       success: 'Servicio guardado',
@@ -315,8 +333,8 @@ export function ServiceEditor({ target, onClose }: { target: Target<ServiceRow>;
           key={row?.id ?? 'new'}
           row={row}
           formId={formId}
-          onValid={(input, price, validFrom, staffIds) =>
-            save.mutate({ id: row?.id ?? null, input, price, validFrom, staffIds }, { onSuccess: onClose })
+          onValid={(input, price, validFrom, staffIds, draftId) =>
+            save.mutate({ id: row?.id ?? null, input, price, validFrom, staffIds, draftId }, { onSuccess: onClose })
           }
         />
       )}
@@ -342,8 +360,10 @@ function ServiceForm({
     price: number | null,
     validFrom: string,
     staffIds: string[] | null,
+    draftId: string,
   ) => void
 }) {
+  const draftId = useDraftId()
   const flags = useOpenFlags()
   const categories = useServiceCategories()
   const staff = useStaff()
@@ -378,6 +398,7 @@ function ServiceForm({
       changed ? price : null,
       v.validFrom,
       staffChanged ? staffIds : null,
+      draftId,
     )
   }
 
@@ -490,10 +511,10 @@ export function StaffEditor({ target, onClose }: { target: Target<StaffMember>; 
         id: string | null
         input: Parameters<typeof g.catalog.saveStaff>[1]
         compensation: Parameters<typeof g.catalog.setCompensation>[1] | null
+        draftId: string
       },
     ) => {
-      const id = await g.catalog.saveStaff(v.id, v.input)
-      if (v.compensation) await g.catalog.setCompensation(id, v.compensation)
+      await g.catalog.saveStaff(v.id, v.input, { draftId: v.draftId, compensation: v.compensation })
     },
     {
       success: 'Personal guardado',
@@ -527,8 +548,8 @@ export function StaffEditor({ target, onClose }: { target: Target<StaffMember>; 
             salary={compensation.data?.monthlyBaseSalary ?? null}
             divisor={compensation.data?.salaryDayDivisor ?? null}
             formId={formId}
-            onValid={(input, comp) =>
-              save.mutate({ id: row?.id ?? null, input, compensation: comp }, { onSuccess: onClose })
+            onValid={(input, comp, draftId) =>
+              save.mutate({ id: row?.id ?? null, input, compensation: comp, draftId }, { onSuccess: onClose })
             }
           />
         ))}
@@ -557,8 +578,10 @@ function StaffForm({
       hireDate: string | null
     },
     compensation: { monthlyBaseSalary: number | null; salaryDayDivisor: number; validFrom: string } | null,
+    draftId: string,
   ) => void
 }) {
+  const draftId = useDraftId()
   const flags = useOpenFlags()
   const salaryFlag = flags.find(row?.sourceKey ?? null, 'monthly_base_salary')
   const technicianFlag = flags.find(row?.sourceKey ?? null, 'is_technician')
@@ -591,6 +614,7 @@ function StaffForm({
     onValid(
       { ...input, phone: v.phone.trim() || null, hireDate: v.hireDate || null },
       compChanged ? { monthlyBaseSalary, salaryDayDivisor, validFrom: v.validFrom } : null,
+      draftId,
     )
   }
 

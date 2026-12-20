@@ -202,3 +202,22 @@ test.describe('Personal, comisiones y cuenta', () => {
     await expectAccessible(page)
   })
 })
+
+test.describe('Auditoría PR #3', () => {
+  test('hallazgo 2: recargar tras 30 minutos sin actividad cierra la sesión de este equipo', async ({ page }) => {
+    await login(page)
+    await page.goto('/agenda')
+    await expect(page.getByRole('heading', { name: 'Agenda', level: 1 })).toBeVisible()
+    // Última actividad registrada hace 31 minutos: montar la aplicación no cuenta como actividad.
+    await page.evaluate(() => localStorage.setItem('podolife-last-activity', String(Date.now() - 31 * 60_000)))
+    await page.reload()
+    await expect(page).toHaveURL(/\/ingresar/)
+    await expect(page.getByText(/inactividad/i).first()).toBeVisible()
+  })
+
+  test('hallazgo 8: un enlace de recuperación abierto en otra ruta lleva a definir la contraseña', async ({ page }) => {
+    await page.goto('/agenda?qa=demo&qa-recuperacion=1')
+    await expect(page).toHaveURL(/\/restablecer/)
+    await expect(page.getByLabel('Nueva contraseña')).toBeVisible()
+  })
+})

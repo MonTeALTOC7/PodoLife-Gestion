@@ -1,6 +1,7 @@
 import { LogIn } from 'lucide-react'
 import { lazy, Suspense, useState, type FormEvent } from 'react'
 import { Link, Navigate, useLocation, useNavigate } from 'react-router'
+import { peekSignOutReason } from '@/auth/activity'
 import { useAuth } from '@/auth/AuthContext'
 import { Alert } from '@/components/ui/Alert'
 import { Button } from '@/components/ui/Button'
@@ -20,6 +21,9 @@ export function LoginPage() {
   const location = useLocation()
   const state = location.state as { from?: string; reason?: 'inactividad' } | null
   const from = state?.from ?? '/'
+  // El aviso de inactividad llega por el estado de navegación o, si otra redirección se adelantó, por la sesión.
+  const [storedReason] = useState(peekSignOutReason)
+  const reason = state?.reason ?? storedReason
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -57,7 +61,7 @@ export function LoginPage() {
         </Suspense>
       )}
       <form onSubmit={onSubmit} noValidate className="mt-6 flex flex-col gap-4">
-        {state?.reason === 'inactividad' && !error && (
+        {reason === 'inactividad' && !error && (
           <Alert tone="info">La sesión se cerró por inactividad. Ingrese nuevamente.</Alert>
         )}
         {error && <Alert tone="danger">{error}</Alert>}

@@ -422,9 +422,41 @@ const formatKey = (key: string) => key.split('-').reverse().join('/')
 const delay = (ms = 120) => new Promise((resolve) => setTimeout(resolve, ms))
 const newId = () => `qa-${Math.random().toString(36).slice(2, 10)}`
 
+/** Réplica de `_commission_scope`: destino, servicio y empleado. */
+function commissionScope(r: Pick<CommissionRule, 'appliesTo' | 'serviceId' | 'staffId'>) {
+  return [r.appliesTo, r.serviceId ?? '*', r.staffId ?? '*'].join('|')
+}
+
+/** Superposición de períodos de fechas cerrados (`daterange '[]'`); `null` = sin fin. */
+function periodsOverlap(aFrom: string, aTo: string | null, bFrom: string, bTo: string | null) {
+  return (aTo === null || bFrom <= aTo) && (bTo === null || aFrom <= bTo)
+}
+
 export function createQaGateway(): DataGateway {
   const state = loadState()
   const listeners = new Set<(u: SessionUser | null) => void>()
+  /** Réplica de una transacción de PostgreSQL: si algo falla, el estado vuelve atrás por completo. */
+  const transaction = async <T>(fn: () => Promise<T>): Promise<T> => {
+    const snapshot = structuredClone(state)
+    try {
+      const result = await fn()
+      persist(state)
+      return result
+    } catch (error) {
+      Object.assign(state, snapshot)
+      persist(state)
+      throw error
+    }
+  }
+  /** Id del alta: el del cliente (reintentos) o uno nuevo. Un reintento de alta ya creada actualiza. */
+  const targetId = (id: string | null, draftId: string | undefined, exists: (x: string) => boolean) => {
+    if (id) {
+      if (!exists(id)) throw new AppError('not_found', 'No se encontró el registro solicitado.')
+      return { id, create: false }
+    }
+    const draft = draftId ?? newId()
+    return { id: draft, create: !exists(draft) }
+  }
 
   const readSession = (): SessionUser | null => {
     try {
@@ -656,8 +688,10 @@ export function createQaGateway(): DataGateway {
         await guard()
         return [...state.importRuns]
       },
-      async saveItem(id, input) {
+      async saveItem(requestedId, input, extra) {
         await guard()
+        const t = targetId(requestedId, extra?.draftId, (x) => state.items.some((i) => i.id === x))
+        const id = t.id
         if (input.sku && state.items.some((i) => i.sku === input.sku && i.id !== id)) {
           throw new AppError('duplicate', 'Ya existe un registro con ese código o nombre.')
         }
@@ -671,14 +705,15 @@ export function createQaGateway(): DataGateway {
           minStock: input.minStock === null ? null : String(input.minStock),
           isActive: input.isActive,
         }
-        if (id) {
-          state.items = state.items.map((i) => (i.id === id ? { ...i, ...fields } : i))
-        } else {
-          id = newId()
-          state.items.push({ id, ...fields, currentPrice: null, fromInitialLoad: false, sourceKey: null })
-        }
-        persist(state)
-        return id
+        return transaction(async () => {
+          if (!t.create) {
+            state.items = state.items.map((i) => (i.id === id ? { ...i, ...fields } : i))
+          } else {
+            state.items.push({ id, ...fields, currentPrice: null, fromInitialLoad: false, sourceKey: null })
+          }
+          if (extra?.price) await this.setItemPrice(id, extra.price.amount, extra.price.validFrom)
+          return id
+        })
       },
       async setItemPrice(itemId, price, validFrom) {
         await guard()
@@ -690,8 +725,10 @@ export function createQaGateway(): DataGateway {
         upsertVersion(state.itemPrices, itemId, validFrom ?? clinicDateKey(), price.toFixed(2))
         resolveFlags(item.sourceKey, ['sale_price'])
       },
-      async saveService(id, input) {
+      async saveService(requestedId, input, extra) {
         await guard()
+        const t = targetId(requestedId, extra?.draftId, (x) => state.services.some((sv) => sv.id === x))
+        const id = t.id
         const fields = {
           name: input.name,
           durationMinutes: input.durationMinutes,
@@ -699,26 +736,28 @@ export function createQaGateway(): DataGateway {
           ...(input.categoryId !== undefined ? { categoryId: input.categoryId } : {}),
           ...(input.description !== undefined ? { description: input.description } : {}),
         }
-        if (id) {
-          state.services = state.services.map((sv) => (sv.id === id ? { ...sv, ...fields } : sv))
-          const service = state.services.find((sv) => sv.id === id)
-          if (input.durationMinutes !== null) resolveFlags(service?.sourceKey ?? null, ['duration_minutes'])
-        } else {
-          id = newId()
-          state.services.push({
-            id,
-            categoryId: null,
-            description: null,
-            ...fields,
-            staffIds: [],
-            categoryName: null,
-            currentPrice: null,
-            fromInitialLoad: false,
-            sourceKey: null,
-          })
-        }
-        persist(state)
-        return id
+        return transaction(async () => {
+          if (!t.create) {
+            state.services = state.services.map((sv) => (sv.id === id ? { ...sv, ...fields } : sv))
+            const service = state.services.find((sv) => sv.id === id)
+            if (input.durationMinutes !== null) resolveFlags(service?.sourceKey ?? null, ['duration_minutes'])
+          } else {
+            state.services.push({
+              id,
+              categoryId: null,
+              description: null,
+              ...fields,
+              staffIds: [],
+              categoryName: null,
+              currentPrice: null,
+              fromInitialLoad: false,
+              sourceKey: null,
+            })
+          }
+          if (extra?.staffIds) await this.setServiceStaff(id, extra.staffIds)
+          if (extra?.price) await this.setServicePrice(id, extra.price.amount, extra.price.validFrom)
+          return id
+        })
       },
       async setServicePrice(serviceId, price, validFrom) {
         await guard()
@@ -756,8 +795,10 @@ export function createQaGateway(): DataGateway {
         list[id] = versions.filter((x) => x.validFrom !== validFrom) as never
         persist(state)
       },
-      async saveStaff(id, input) {
+      async saveStaff(requestedId, input, extra) {
         await guard()
+        const t = targetId(requestedId, extra?.draftId, (x) => state.staff.some((m) => m.id === x))
+        const id = t.id
         const fields = {
           fullName: input.fullName,
           roleTitle: input.roleTitle,
@@ -766,24 +807,25 @@ export function createQaGateway(): DataGateway {
           ...(input.phone !== undefined ? { phone: input.phone } : {}),
           ...(input.hireDate !== undefined ? { hireDate: input.hireDate } : {}),
         }
-        if (id) {
-          const before = state.staff.find((m) => m.id === id)
-          state.staff = state.staff.map((m) => (m.id === id ? { ...m, ...fields } : m))
-          if (before && before.isTechnician !== input.isTechnician) resolveFlags(before.sourceKey, ['is_technician'])
-        } else {
-          id = newId()
-          state.staff.push({
-            id,
-            phone: null,
-            hireDate: null,
-            ...fields,
-            hasBaseSalary: false,
-            fromInitialLoad: false,
-            sourceKey: null,
-          })
-        }
-        persist(state)
-        return id
+        return transaction(async () => {
+          if (!t.create) {
+            const before = state.staff.find((m) => m.id === id)
+            state.staff = state.staff.map((m) => (m.id === id ? { ...m, ...fields } : m))
+            if (before && before.isTechnician !== input.isTechnician) resolveFlags(before.sourceKey, ['is_technician'])
+          } else {
+            state.staff.push({
+              id,
+              phone: null,
+              hireDate: null,
+              ...fields,
+              hasBaseSalary: false,
+              fromInitialLoad: false,
+              sourceKey: null,
+            })
+          }
+          if (extra?.compensation) await this.setCompensation(id, extra.compensation)
+          return id
+        })
       },
       async compensation(staffId) {
         await guard()
@@ -865,6 +907,27 @@ export function createQaGateway(): DataGateway {
         if (fields.validTo && fields.validTo < fields.validFrom) {
           throw new AppError('invalid', 'Algún dato no cumple las reglas de validación.')
         }
+        // Réplica de guard_commission_overlap: una sola regla activa por alcance y fecha.
+        const candidate = { staffId: null, validTo: null, ...before, ...fields }
+        const unchanged =
+          before?.isActive &&
+          before.appliesTo === candidate.appliesTo &&
+          before.serviceId === candidate.serviceId &&
+          before.staffId === candidate.staffId &&
+          before.validFrom === candidate.validFrom &&
+          before.validTo === candidate.validTo
+        if (candidate.isActive && !unchanged) {
+          const clash = state.commissionRules
+            .filter((r) => r.id !== id && r.isActive && commissionScope(r) === commissionScope(candidate))
+            .filter((r) => periodsOverlap(r.validFrom, r.validTo, candidate.validFrom, candidate.validTo))
+            .sort((x, y) => x.validFrom.localeCompare(y.validFrom))[0]
+          if (clash) {
+            throw new AppError(
+              'conflict',
+              `Ya existe una regla activa con el mismo alcance en ese período («${clash.name}», desde el ${formatKey(clash.validFrom)}). Ajuste las fechas o registre una nueva vigencia de esa regla.`,
+            )
+          }
+        }
         if (id) {
           state.commissionRules = state.commissionRules.map((r) => (r.id === id ? { ...r, ...fields } : r))
           rule = state.commissionRules.find((r) => r.id === id)!
@@ -906,13 +969,27 @@ export function createQaGateway(): DataGateway {
         if (old.validTo && old.validTo < validFrom) {
           throw new AppError('invalid', 'La regla ya está cerrada; cree una regla nueva.')
         }
+        // Vigencia intercalada: la nueva termina antes de la siguiente ya programada del mismo alcance.
+        const next = state.commissionRules
+          .filter((r) => r.id !== old.id && r.isActive && r.validFrom > old.validFrom)
+          .filter((r) => commissionScope(r) === commissionScope(old))
+          .map((r) => r.validFrom)
+          .sort()[0]
+        if (next && validFrom >= next) {
+          throw new AppError(
+            'invalid',
+            `Ya hay una vigencia programada desde el ${formatKey(next)}; registre el cambio sobre esa vigencia.`,
+          )
+        }
+        const nextTo = next ? addDays(next, -1) : null
+        const to = [old.validTo, nextTo].filter((x): x is string => x !== null).sort()[0] ?? null
         old.validTo = addDays(validFrom, -1)
         const copy: CommissionRule = {
           ...old,
           id: newId(),
           rate: String(rate),
           validFrom,
-          validTo: null,
+          validTo: to,
           notes: notes ?? old.notes,
           fromInitialLoad: false,
           sourceKey: null,
