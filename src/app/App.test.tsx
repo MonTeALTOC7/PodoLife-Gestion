@@ -40,8 +40,8 @@ describe('App', () => {
     await login()
     expect(await screen.findByRole('heading', { name: 'Indicadores' })).toBeInTheDocument()
     await waitFor(() => expect(screen.getByTestId('setup-progress')).toHaveTextContent('9/10'))
-    // Los módulos de fases futuras no muestran cifras inventadas.
-    expect(within(screen.getByTestId('indicador-gastos')).getByText('Sin datos')).toBeInTheDocument()
+    // Los gastos se calculan con los registros reales (en QA, ninguno).
+    expect(await within(screen.getByTestId('indicador-gastos')).findByText('C$0.00')).toBeInTheDocument()
     // Ventas, comisiones y stock (fase 3) se calculan con operaciones reales: sin ventas, C$ 0.
     await waitFor(() => expect(screen.getByTestId('indicador-ventas')).toHaveTextContent(/0 venta\(s\)/))
     await waitFor(() => expect(screen.getByTestId('indicador-stock')).toHaveTextContent(/Stock bajo.*0/))
