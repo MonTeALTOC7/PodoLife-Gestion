@@ -197,7 +197,9 @@ begin
      (old.id, old.sale_id, old.sale_line_id, old.staff_id, old.entry_type, old.reverses_id, old.rule_id, old.rule_name,
       old.applies_to, old.rule_valid_from, old.rate, old.base_amount, old.amount, old.business_date, old.created_by,
       old.created_at)
-     or old.payroll_settlement_id is not null then
+     or (old.payroll_settlement_id is not null
+         -- Solo la anulación de una planilla sin pagos (fase 5) libera las comisiones liquidadas.
+         and not (new.payroll_settlement_id is null and current_setting('app.payroll_void', true) = 'on')) then
     raise exception 'Las comisiones devengadas no se modifican: se revierten al anular la venta.' using errcode = 'P0001';
   end if;
   return new;
@@ -303,6 +305,9 @@ begin
     end if;
     if v_appt.status in ('cancelada', 'no_asistio') then
       raise exception 'La cita está cancelada o el paciente no asistió: no se puede cobrar.' using errcode = 'P0001';
+    end if;
+    if v_appt.branch_id <> v_branch.id then
+      raise exception 'La cita es de otra sucursal: cóbrela en su sucursal.' using errcode = 'P0001';
     end if;
     if v_patient is not null and v_patient <> v_appt.patient_id then
       raise exception 'La cita corresponde a otro paciente.' using errcode = 'P0001';
