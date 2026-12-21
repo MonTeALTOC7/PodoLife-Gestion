@@ -52,6 +52,9 @@ jobs:
     if: inputs.accion == 'aplicar-migraciones' && inputs.confirmar == 'ahovrulqrbrsrwsflqfs'
     uses: ./.github/workflows/respaldo.yml
     secrets: inherit
+    permissions:
+      contents: read
+      actions: read
 
   nube:
     name: ${{ inputs.accion }}

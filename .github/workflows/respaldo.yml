@@ -8,10 +8,21 @@ name: Respaldo de la base de datos
 # Cada respaldo se restaura antes en una base local aislada y se comparan las filas de cada tabla.
 # Restaurar: descargar el artefacto, `gpg -d respaldo.tar.gz.gpg | tar xz` y cargar los .sql con psql.
 
+# Varios intentos al día: el primero que encuentra la base sin copia del día la hace; los demás se omiten
+# (job «decidir»). Si GitHub omite los intentos programados, el «Vigía de respaldos» lanza la copia que
+# falte y abre una alerta cuando un respaldo falla o pasan más de 26 h sin copia verificada.
 on:
   schedule:
     - cron: '17 9 * * *' # 03:17 en Managua
+    - cron: '47 13 * * *' # 07:47
+    - cron: '23 19 * * *' # 13:23
+    - cron: '41 1 * * *' # 19:41
   workflow_dispatch:
+    inputs:
+      solo_si_falta:
+        description: Omitir si ya hay una copia verificada de hoy (lo usa el vigía)
+        type: boolean
+        default: false
   workflow_call:
 
 permissions:
@@ -25,8 +36,34 @@ env:
   PROJECT_REF: ahovrulqrbrsrwsflqfs
 
 jobs:
+  # Los intentos programados (y los del vigía) no duplican la copia del día; las ejecuciones manuales y
+  # las previas a una migración siempre respaldan.
+  decidir:
+    name: Copia del día
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      ejecutar: ${{ steps.decidir.outputs.ejecutar }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/respaldo
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - id: decidir
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          EVENTO: ${{ github.event_name }}
+          SOLO_SI_FALTA: ${{ inputs.solo_si_falta }}
+        run: node scripts/respaldo/vigia.ts decidir
+
   respaldo:
     name: Respaldo cifrado
+    needs: decidir
+    if: needs.decidir.outputs.ejecutar == 'true'
     runs-on: ubuntu-24.04
     environment: supabase-nube
     timeout-minutes: 45
@@ -65,6 +102,7 @@ jobs:
           SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
           RESPALDO_FRASE: ${{ secrets.RESPALDO_FRASE }}
         run: |
+          set -o pipefail
           dir="$(mktemp -d "$RUNNER_TEMP/respaldo.XXXXXX")"
           trap 'rm -rf "$dir"' EXIT
           npx supabase db dump --linked -f "$dir/esquema.sql" > /dev/null
@@ -78,7 +116,8 @@ jobs:
           # si alguna tabla no recupera todas sus filas, el respaldo no se acepta.
           mv supabase/migrations "$RUNNER_TEMP/migraciones"
           npx supabase start -x studio,imgproxy,edge-runtime,logflare,vector,supavisor > /dev/null
-          bash scripts/respaldo/verificar-restauracion.sh "$dir" postgresql://postgres:postgres@127.0.0.1:54322/postgres
+          bash scripts/respaldo/verificar-restauracion.sh "$dir" postgresql://postgres:postgres@127.0.0.1:54322/postgres \
+            | tee "$RUNNER_TEMP/verificacion.txt"
           npx supabase stop --no-backup > /dev/null
           mv "$RUNNER_TEMP/migraciones" supabase/migrations
           tar -C "$dir" -czf "$dir/respaldo.tar.gz" esquema.sql datos.sql usuarios.sql
@@ -86,6 +125,11 @@ jobs:
           printf '%s' "$RESPALDO_FRASE" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 \
             --symmetric --cipher-algo AES256 -o salida/respaldo.tar.gz.gpg "$dir/respaldo.tar.gz"
           echo "Respaldo cifrado: $(du -h salida/respaldo.tar.gz.gpg | cut -f1)"
+          {
+            echo "## Respaldo $(TZ=America/Managua date '+%F %H:%M') (hora de la clínica)"
+            echo "- $(grep 'Restauración verificada' "$RUNNER_TEMP/verificacion.txt")"
+            echo "- Archivo cifrado: respaldo-${{ github.run_id }} ($(du -h salida/respaldo.tar.gz.gpg | cut -f1)), se conserva 30 días"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v4
         with:
