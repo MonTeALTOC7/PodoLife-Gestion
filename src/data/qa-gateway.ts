@@ -6,6 +6,7 @@
 import { addDays, clinicDateKey } from '@/lib/format'
 import { pickCurrentPrice as pickRow } from './current-price'
 import { createQaPatientsAndAgenda, emptyAgenda, seedDemoAgenda, type QaAgendaState } from './qa-agenda'
+import { createQaCommerce, emptyCommerce, type QaCommerceState } from './qa-commerce'
 import type {
   Branch,
   BranchInput,
@@ -51,6 +52,9 @@ interface QaState {
   servicePrices: Record<string, EffectiveVersion[]>
   salaries: Record<string, (EffectiveVersion & { salaryDayDivisor: number })[]>
   agenda: QaAgendaState
+  commerce: QaCommerceState
+  /** La existencia inicial de demostración ya se registró. */
+  commerceSeeded?: boolean
 }
 
 const QA_UNITS: Unit[] = [
@@ -59,7 +63,7 @@ const QA_UNITS: Unit[] = [
   { code: 'unidad', name: 'Unidad' },
 ]
 
-const STATE_KEY = 'podolife-qa-state-v3'
+const STATE_KEY = 'podolife-qa-state-v4'
 const SESSION_KEY = 'podolife-qa-session'
 
 function seed(scenario: Scenario): QaState {
@@ -93,6 +97,7 @@ function seed(scenario: Scenario): QaState {
       servicePrices: {},
       salaries: {},
       agenda: emptyAgenda(),
+      commerce: emptyCommerce(),
     }
   }
   const v = (validFrom: string, value: string | null): EffectiveVersion => ({ validFrom, value, notes: null })
@@ -366,6 +371,7 @@ function seed(scenario: Scenario): QaState {
       'qa-s3': [{ ...v('2026-06-15', '900.00'), salaryDayDivisor: 30 }],
     },
     agenda: seedDemoAgenda(clinicDateKey()),
+    commerce: emptyCommerce(),
   }
 }
 
@@ -554,6 +560,41 @@ export function createQaGateway(): DataGateway {
     { guard, persist: () => persist(state), today: () => clinicDateKey(), clinicName: () => state.settings.tradeName },
   )
 
+  const qaCommerce = createQaCommerce(
+    () => ({
+      items: state.items,
+      services: state.services,
+      staff: state.staff,
+      branches: state.branches,
+      warehouses: state.warehouses,
+      paymentMethods: state.paymentMethods,
+      commissionRules: state.commissionRules,
+      patients: state.agenda.patients,
+      appointments: state.agenda.appointments,
+      itemPrice: (id) => pickCurrentPrice(state.itemPrices[id] ?? [], clinicDateKey()),
+      servicePrice: (id) => pickCurrentPrice(state.servicePrices[id] ?? [], clinicDateKey()),
+      commerce: state.commerce,
+    }),
+    { guard, persist: () => persist(state), today: () => clinicDateKey(), newId },
+  )
+  // Existencia inicial ficticia de la demostración, registrada como un conteo físico real.
+  if (state.scenario === 'demo' && !state.commerceSeeded) {
+    qaCommerce.seed({
+      requestId: 'qa-apertura-vitrina',
+      kind: 'apertura',
+      warehouseId: 'qa-w1',
+      lines: [{ itemId: 'qa-i1', quantity: 12, unitCost: 40 }],
+    })
+    qaCommerce.seed({
+      requestId: 'qa-apertura-clinico',
+      kind: 'apertura',
+      warehouseId: 'qa-w2',
+      lines: [{ itemId: 'qa-i3', quantity: 6 }],
+    })
+    state.commerceSeeded = true
+    persist(state)
+  }
+
   /** Réplica de guard_effective_history: solo se crean o cambian vigencias desde hoy. */
   function assertEditableVersion(validFrom: string, creating = false) {
     if (validFrom < clinicDateKey()) {
@@ -653,6 +694,7 @@ export function createQaGateway(): DataGateway {
     ),
     patients: qaAgenda.patients,
     agenda: qaAgenda.agenda,
+    commerce: qaCommerce,
     catalog: {
       async staff() {
         await guard()

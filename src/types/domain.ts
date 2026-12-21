@@ -380,3 +380,278 @@ export interface Reminder {
   handledAt: string | null
   appointment: Appointment
 }
+
+// ── Fase 3: inventario, ventas y reportes ───────────────────────────────────
+
+/** Estado del costo de un saldo: valorado (costo verificable), pendiente o sin existencia. */
+export type CostStatus = 'sin_existencia' | 'valorado' | 'pendiente'
+
+/** Existencia de un artículo en un almacén (incluye artículos aún sin conteo inicial). */
+export interface StockRow {
+  itemId: string
+  itemName: string
+  sku: string | null
+  kind: ItemKind
+  unitName: string
+  warehouseId: string
+  warehouseName: string
+  branchId: string
+  branchName: string
+  /** Cantidades e importes como texto decimal exacto de la base de datos. */
+  quantity: string
+  minStock: string | null
+  avgUnitCost: string | null
+  costStatus: CostStatus
+  stockValue: string | null
+  salePrice: string | null
+  /** El artículo tiene al menos un movimiento en este almacén (conteo inicial registrado). */
+  counted: boolean
+  nearestExpiry: string | null
+}
+
+export type InventoryDocumentKind =
+  | 'apertura'
+  | 'entrada'
+  | 'consumo'
+  | 'salida'
+  | 'ajuste'
+  | 'merma'
+  | 'devolucion_proveedor'
+  | 'transferencia'
+  | 'venta'
+  | 'anulacion_venta'
+
+export type InventorySubtype = 'danado' | 'vencido' | 'perdido' | 'conteo' | 'correccion'
+
+export interface InventoryLineInput {
+  itemId: string
+  /** Entradas y salidas: cantidad positiva. */
+  quantity?: number
+  /** Ajuste por conteo físico: existencia contada. */
+  counted?: number
+  /** Costo de adquisición verificable (solo entradas); null = no disponible. */
+  unitCost?: number | null
+}
+
+export interface InventoryDocumentInput {
+  /** Identificador de la solicitud, generado al abrir el formulario y reutilizado en reintentos. */
+  requestId: string
+  kind: Exclude<InventoryDocumentKind, 'venta' | 'anulacion_venta'>
+  warehouseId: string
+  targetWarehouseId?: string | null
+  subtype?: InventorySubtype | null
+  reason?: string | null
+  reference?: string | null
+  notes?: string | null
+  lines: InventoryLineInput[]
+}
+
+export interface MovementRow {
+  id: number
+  businessDate: string
+  createdAt: string
+  documentNumber: string
+  kind: InventoryDocumentKind
+  subtype: InventorySubtype | null
+  reason: string | null
+  reference: string | null
+  saleNumber: string | null
+  itemId: string
+  itemName: string
+  itemKind: ItemKind
+  warehouseId: string
+  warehouseName: string
+  quantityIn: string | null
+  quantityOut: string | null
+  unitCost: string | null
+  balanceAfter: string
+}
+
+export interface KardexRow {
+  id: number
+  businessDate: string
+  createdAt: string
+  documentNumber: string
+  kind: InventoryDocumentKind
+  subtype: InventorySubtype | null
+  reason: string | null
+  reference: string | null
+  saleNumber: string | null
+  warehouseName: string
+  /** Positiva = entrada, negativa = salida. */
+  quantity: string
+  unitCost: string | null
+  balance: string
+}
+
+export interface Kardex {
+  opening: string
+  entries: string
+  exits: string
+  closing: string
+  rows: KardexRow[]
+}
+
+export type SaleLineKind = 'producto' | 'servicio'
+
+export interface SaleLineInput {
+  kind: SaleLineKind
+  itemId?: string | null
+  serviceId?: string | null
+  /** Servicio: técnico responsable (obligatorio). Producto: vendedor (opcional). */
+  staffId: string | null
+  quantity: number
+  unitPrice: number
+  discount: number
+}
+
+export interface SalePaymentInput {
+  paymentMethodId: string
+  amount: number
+  /** Efectivo recibido (solo efectivo). */
+  tendered?: number | null
+  reference?: string | null
+}
+
+export interface SaleInput {
+  /** Identificador del cobro: un reintento o doble clic no duplica la venta. */
+  requestId: string
+  branchId: string
+  warehouseId: string | null
+  patientId: string | null
+  appointmentId: string | null
+  customerName: string | null
+  notes: string | null
+  discountReason: string | null
+  lines: SaleLineInput[]
+  payments: SalePaymentInput[]
+}
+
+export type SaleStatus = 'confirmada' | 'anulada'
+
+export interface SaleLine {
+  lineNo: number
+  kind: SaleLineKind
+  itemId: string | null
+  serviceId: string | null
+  description: string
+  staffId: string | null
+  staffName: string | null
+  quantity: string
+  catalogPrice: string | null
+  unitPrice: string
+  discount: string
+  lineTotal: string
+}
+
+export interface SalePayment {
+  lineNo: number
+  paymentMethodId: string
+  methodName: string
+  methodKind: PaymentMethodKind
+  amount: string
+  tendered: string | null
+  reference: string | null
+}
+
+export interface SaleSummary {
+  id: string
+  number: string
+  status: SaleStatus
+  branchId: string
+  branchName: string
+  patientId: string | null
+  patientName: string | null
+  customerName: string | null
+  appointmentId: string | null
+  total: string
+  businessDate: string
+  soldAt: string
+}
+
+export interface Sale extends SaleSummary {
+  warehouseId: string | null
+  subtotal: string
+  discountTotal: string
+  paidTotal: string
+  changeTotal: string
+  discountReason: string | null
+  notes: string | null
+  voidedAt: string | null
+  voidReason: string | null
+  lines: SaleLine[]
+  payments: SalePayment[]
+}
+
+export interface SalesQuery {
+  from: string
+  to: string
+  text?: string
+  patientId?: string
+  status?: SaleStatus | 'todas'
+}
+
+export interface SalesReport {
+  summary: {
+    operations: number
+    gross: string
+    discount: string
+    net: string
+    averageTicket: string
+    productsNet: string
+    servicesNet: string
+    /** null = costo pendiente en alguna línea: no se calcula utilidad. */
+    productCost: string | null
+    productLinesWithoutCost: number
+    voidedOperations: number
+    voidedTotal: string
+  }
+  byDay: { day: string; operations: number; gross: string; discount: string; net: string }[]
+  byPayment: { paymentMethodId: string; name: string; operations: number; amount: string }[]
+  byStaff: {
+    staffId: string
+    name: string
+    services: number
+    productUnits: string
+    net: string
+    commission: string
+  }[]
+  byItem: {
+    kind: SaleLineKind
+    id: string
+    name: string
+    quantity: string
+    gross: string
+    discount: string
+    net: string
+    cost: string | null
+  }[]
+  byBranch: { branchId: string; name: string; operations: number; net: string }[]
+}
+
+export interface RotationRow {
+  itemId: string
+  itemName: string
+  sku: string | null
+  unitsSold: string
+  netSales: string
+  operations: number
+  currentStock: string
+}
+
+export interface CommissionEntryRow {
+  id: string
+  businessDate: string
+  staffId: string
+  staffName: string
+  saleId: string
+  saleNumber: string
+  saleStatus: SaleStatus
+  description: string
+  entryType: 'devengo' | 'reversa'
+  ruleName: string
+  ruleValidFrom: string
+  rate: string
+  baseAmount: string
+  amount: string
+}

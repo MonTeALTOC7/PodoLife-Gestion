@@ -11,9 +11,12 @@ const migrations = import.meta.glob('../../supabase/migrations/*.sql', {
 function publishedTables(): string[] {
   const tables = new Set<string>()
   for (const sql of Object.values(migrations)) {
-    if (!sql.includes('supabase_realtime')) continue
-    for (const block of sql.matchAll(/foreach t in array array\[([\s\S]*?)\]/g)) {
-      for (const m of block[1]!.matchAll(/'([a-z_]+)'/g)) tables.add(m[1]!)
+    // Solo los bloques DO que agregan tablas a la publicación (no otros bucles, p. ej. de RLS).
+    for (const doBlock of sql.split(/\bdo \$\$/).filter((b) => b.includes('alter publication supabase_realtime'))) {
+      const body = doBlock.split('$$;')[0]!
+      for (const block of body.matchAll(/foreach t in array array\[([\s\S]*?)\]/g)) {
+        for (const m of block[1]!.matchAll(/'([a-z_]+)'/g)) tables.add(m[1]!)
+      }
     }
   }
   return [...tables]

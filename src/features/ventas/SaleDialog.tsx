@@ -1,0 +1,121 @@
+import { Ban, Printer } from 'lucide-react'
+import { useState } from 'react'
+import { usePrint } from '@/components/print/print-context'
+import { Alert } from '@/components/ui/Alert'
+import { Button } from '@/components/ui/Button'
+import { Dialog } from '@/components/ui/Dialog'
+import { TextareaField } from '@/components/ui/Field'
+import { TableSkeleton } from '@/components/ui/Skeleton'
+import { useToast } from '@/components/ui/Toast'
+import { toAppError } from '@/data/errors'
+import { useCommerceAction, useSale, useSettings } from '@/data/queries'
+import { Receipt } from './Receipt'
+
+/** Comprobante de una venta con impresión/PDF y anulación justificada. */
+export function SaleDialog({
+  saleId,
+  onClose,
+  justCreated = false,
+}: {
+  saleId: string | null
+  onClose: () => void
+  justCreated?: boolean
+}) {
+  const sale = useSale(saleId)
+  const settings = useSettings()
+  const { print } = usePrint()
+  const toast = useToast()
+  const [voiding, setVoiding] = useState(false)
+  const [reason, setReason] = useState('')
+  const voidSale = useCommerceAction((g, v: { id: string; reason: string }) => g.commerce.voidSale(v.id, v.reason))
+
+  const close = () => {
+    setVoiding(false)
+    setReason('')
+    onClose()
+  }
+
+  const data = sale.data
+  const printReceipt = () =>
+    data && print(<Receipt sale={data} settings={settings.data} />, `Comprobante ${data.number}`)
+
+  return (
+    <Dialog
+      open={saleId !== null}
+      onClose={close}
+      size="md"
+      title={justCreated ? 'Venta registrada' : data ? `Venta ${data.number}` : 'Venta'}
+      description={justCreated ? 'El cobro se guardó correctamente. Puede imprimir el comprobante.' : undefined}
+      footer={
+        data &&
+        (voiding ? (
+          <>
+            <Button variant="secondary" onClick={() => setVoiding(false)}>
+              Volver
+            </Button>
+            <Button
+              variant="danger"
+              icon={<Ban className="size-4" />}
+              loading={voidSale.isPending}
+              disabled={reason.trim().length < 5}
+              onClick={() =>
+                voidSale.mutate(
+                  { id: data.id, reason: reason.trim() },
+                  {
+                    onSuccess: () => {
+                      toast.success(`Venta ${data.number} anulada`, 'Las existencias y comisiones se revirtieron.')
+                      setVoiding(false)
+                      setReason('')
+                    },
+                    onError: (e) => toast.error('No se anuló la venta', toAppError(e).message),
+                  },
+                )
+              }
+            >
+              Confirmar anulación
+            </Button>
+          </>
+        ) : (
+          <>
+            {data.status === 'confirmada' && !justCreated && (
+              <Button variant="ghost" icon={<Ban className="size-4" />} onClick={() => setVoiding(true)}>
+                Anular
+              </Button>
+            )}
+            <Button variant="secondary" icon={<Printer className="size-4" />} onClick={printReceipt}>
+              Imprimir o PDF
+            </Button>
+            <Button variant={justCreated ? 'accent' : 'primary'} onClick={close}>
+              {justCreated ? 'Nueva venta' : 'Cerrar'}
+            </Button>
+          </>
+        ))
+      }
+    >
+      {sale.isPending ? (
+        <TableSkeleton rows={5} />
+      ) : sale.isError || !data ? (
+        <Alert tone="danger" title="No se pudo cargar la venta">
+          {toAppError(sale.error).message}
+        </Alert>
+      ) : voiding ? (
+        <div className="flex flex-col gap-4">
+          <Alert tone="warning" title={`Anular la venta ${data.number}`}>
+            La venta no se borra: queda registrada como anulada, los productos regresan al inventario y las comisiones
+            se revierten. La devolución del dinero se registra en caja (fase 4).
+          </Alert>
+          <TextareaField
+            label="Motivo de la anulación"
+            required
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            hint="Mínimo 5 caracteres. Quedará en el historial."
+            autoFocus
+          />
+        </div>
+      ) : (
+        <Receipt sale={data} settings={settings.data} />
+      )}
+    </Dialog>
+  )
+}

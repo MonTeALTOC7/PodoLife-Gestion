@@ -1,15 +1,5 @@
 import { ModulePage } from './ModulePage'
 
-export function VentasPage() {
-  return (
-    <ModulePage
-      id="ventas"
-      emptyTitle="Aún no hay ventas registradas"
-      emptyDescription="Las ventas de servicios y productos se registrarán en la fase 3, con precio congelado por línea y transacción atómica. No se importan ventas históricas."
-    />
-  )
-}
-
 export function CajaPage() {
   return (
     <ModulePage
@@ -46,16 +36,6 @@ export function PlanillaPage() {
       id="planilla"
       emptyTitle="Aún no hay períodos de planilla"
       emptyDescription="Los períodos, comisiones por regla, adelantos, préstamos, aprobación y pago se habilitan en la fase 5. Las reglas laborales y fiscales se validan antes de automatizarlas."
-    />
-  )
-}
-
-export function ReportesPage() {
-  return (
-    <ModulePage
-      id="reportes"
-      emptyTitle="Los reportes se generan con datos reales"
-      emptyDescription="Los reportes y exportaciones PDF/Excel se habilitan en la fase 6, cuando existan operaciones registradas. No se muestran cifras de ejemplo."
     />
   )
 }

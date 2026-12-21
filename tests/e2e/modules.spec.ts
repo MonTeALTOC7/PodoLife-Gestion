@@ -33,13 +33,14 @@ test.describe('Acciones rápidas y estados', () => {
     await expect(page.getByRole('button', { name: 'Nueva cita', exact: true })).toBeEnabled()
   })
 
-  test('el inicio cambia el período sin inventar cifras', async ({ page }) => {
+  test('el inicio cambia el período y muestra cifras reales (sin ventas: C$ 0)', async ({ page }) => {
     await login(page)
     await expect(page.getByTestId('period-range')).toBeVisible()
     const today = await page.getByTestId('period-range').textContent()
     await page.getByRole('radio', { name: 'Mes' }).click()
     await expect(page.getByTestId('period-range')).not.toHaveText(today ?? '')
-    await expect(page.getByTestId('indicador-ventas')).toContainText('Sin datos')
+    await expect(page.getByTestId('indicador-ventas')).toContainText('0 venta(s)')
+    await expect(page.getByTestId('indicador-gastos')).toContainText('Sin datos')
     await expect(page.getByTestId('setup-progress')).toHaveText('9/10')
   })
 
@@ -56,7 +57,7 @@ test.describe('Acciones rápidas y estados', () => {
 
     await page.goto('/inventario')
     await expect(page.getByText('Producto demo sin precio').filter({ visible: true }).first()).toBeVisible()
-    await page.getByRole('radio', { name: 'Suministros' }).click()
+    await page.getByRole('radio', { name: 'Insumos' }).click()
     await expect(page.getByText('Suministro demo').filter({ visible: true }).first()).toBeVisible()
     await expect(page.getByText('Producto demo sin precio')).toHaveCount(0)
   })

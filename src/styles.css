@@ -132,3 +132,39 @@
     rgb(16 44 64 / 0.05) 12px
   );
 }
+
+/* Impresión: solo se imprime el contenido enviado a PrintProvider (comprobantes y reportes). */
+.print-area {
+  display: none;
+}
+@media print {
+  @page {
+    margin: 12mm;
+  }
+  body > :not(.print-area) {
+    display: none !important;
+  }
+  .print-area {
+    display: block;
+    color: #000;
+    font-size: 11pt;
+  }
+  .print-area table {
+    width: 100%;
+    border-collapse: collapse;
+  }
+  .print-area th,
+  .print-area td {
+    border-bottom: 1px solid #ccc;
+    padding: 3pt 4pt;
+    text-align: left;
+  }
+  .print-area .num {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+  .print-area section {
+    break-inside: avoid;
+    margin-top: 10pt;
+  }
+}

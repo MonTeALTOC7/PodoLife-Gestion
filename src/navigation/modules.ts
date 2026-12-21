@@ -31,7 +31,7 @@ export type ModuleId =
   | 'configuracion'
 
 /** Fase del plan maestro entregada en esta versión. */
-export const CURRENT_PHASE = 2
+export const CURRENT_PHASE = 3
 
 export type ModuleGroup = 'general' | 'atencion' | 'comercial' | 'operacion' | 'equipo' | 'sistema'
 
@@ -145,14 +145,13 @@ export const MODULES: readonly AppModule[] = [
     phase: 3,
     hotkey: 'v',
     mobilePrimary: true,
-    summary: 'Cobro de servicios y productos con pagos parciales o mixtos.',
+    summary: 'Cobro de servicios y productos en una sola pantalla, con pagos combinados.',
     features: [
-      'Venta directa o desde cita',
-      'Descuento autorizado',
-      'Pagos parciales y mixtos',
-      'Crédito y abonos',
-      'Comprobante interno',
-      'Anulación documentada',
+      'Venta directa o desde la cita del día',
+      'Descuento con motivo',
+      'Pagos combinados (efectivo, tarjeta, transferencia)',
+      'Comprobante imprimible o PDF',
+      'Historial y anulación documentada',
     ],
   },
   {
@@ -180,14 +179,13 @@ export const MODULES: readonly AppModule[] = [
     group: 'operacion',
     phase: 3,
     hotkey: 'n',
-    summary: 'Productos comerciales y suministros clínicos con kardex por almacén.',
+    summary: 'Productos comerciales e insumos clínicos: existencias, entradas, salidas y kárdex.',
     features: [
-      'SKU y unidades',
-      'Almacenes configurables',
-      'Entradas, consumo, traslados, devoluciones y ajustes',
-      'Kardex y mínimos',
-      'Lotes y vencimiento',
-      'Conteo físico',
+      'Existencia inicial por conteo físico',
+      'Entradas con costo de compra',
+      'Salidas por uso, daño, vencimiento o pérdida',
+      'Ajustes por conteo y transferencias',
+      'Kárdex, mínimos y alertas',
     ],
   },
   {
@@ -260,16 +258,14 @@ export const MODULES: readonly AppModule[] = [
     label: 'Reportes',
     icon: BarChart3,
     group: 'sistema',
-    phase: 6,
+    phase: 3,
     hotkey: 'r',
-    summary: 'Reportes por técnico, período, caja, kardex y planilla.',
+    summary: 'Ventas, inventario y comisiones por período; caja, gastos y planilla en fases posteriores.',
     features: [
-      'Servicios y ventas por técnico y período',
-      'Caja, compras y gastos',
-      'Kardex',
-      'Cuentas por cobrar y pagar',
-      'Planilla',
-      'Exportación PDF y Excel',
+      'Ventas por día, técnico, servicio, producto y medio de pago',
+      'Existencias, movimientos y rotación',
+      'Comisiones por empleado',
+      'Impresión, PDF y Excel',
     ],
   },
   {

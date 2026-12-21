@@ -1,4 +1,15 @@
 import type {
+  CommissionEntryRow,
+  InventoryDocumentInput,
+  Kardex,
+  MovementRow,
+  RotationRow,
+  Sale,
+  SaleInput,
+  SalesQuery,
+  SalesReport,
+  SaleSummary,
+  StockRow,
   Appointment,
   AppointmentChannel,
   AppointmentEvent,
@@ -155,6 +166,31 @@ export interface SaveStaffExtra extends SaveExtra {
   compensation?: CompensationInput | null
 }
 
+/** Fase 3: inventario, ventas y reportes. Todas las escrituras son transaccionales en el servidor. */
+export interface CommerceGateway {
+  /** Existencias por almacén (opcionalmente de una sucursal o almacén). */
+  stock(filter?: { branchId?: string | null; warehouseId?: string | null }): Promise<StockRow[]>
+  /** Registra un documento de inventario completo; devuelve su id. Idempotente por `requestId`. */
+  postInventory(input: InventoryDocumentInput): Promise<string>
+  /** Movimientos de inventario por fecha de negocio (AAAA-MM-DD, inclusivo). */
+  movements(query: {
+    from: string
+    to: string
+    warehouseId?: string | null
+    itemId?: string | null
+  }): Promise<MovementRow[]>
+  kardex(query: { itemId: string; from: string; to: string; warehouseId?: string | null }): Promise<Kardex>
+  /** Confirma una venta (venta, pagos, inventario y comisiones en una transacción). Idempotente. */
+  confirmSale(input: SaleInput): Promise<string>
+  /** Anula una venta con motivo (contramovimientos). Repetirla no duplica la anulación. */
+  voidSale(id: string, reason: string): Promise<void>
+  sales(query: SalesQuery): Promise<SaleSummary[]>
+  sale(id: string): Promise<Sale>
+  salesReport(query: { from: string; to: string; branchId?: string | null }): Promise<SalesReport>
+  rotation(query: { from: string; to: string; branchId?: string | null }): Promise<RotationRow[]>
+  commissions(query: { from: string; to: string; staffId?: string | null }): Promise<CommissionEntryRow[]>
+}
+
 export interface DataGateway {
   readonly kind: 'supabase' | 'qa'
   readonly auth: AuthGateway
@@ -167,6 +203,7 @@ export interface DataGateway {
   readonly paymentMethods: CrudRepository<PaymentMethod, PaymentMethodInput>
   readonly patients: PatientsGateway
   readonly agenda: AgendaGateway
+  readonly commerce: CommerceGateway
   readonly catalog: {
     staff(): Promise<StaffMember[]>
     services(): Promise<ServiceRow[]>

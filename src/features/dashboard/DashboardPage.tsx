@@ -15,10 +15,11 @@ import { Card, CardHeader } from '@/components/ui/Card'
 import { PageHeader } from '@/components/ui/PageHeader'
 import { SegmentedControl } from '@/components/ui/SegmentedControl'
 import { Skeleton } from '@/components/ui/Skeleton'
-import { useAppointments, useSettings } from '@/data/queries'
+import { useAppointments, useSalesReport, useSettings, useStock } from '@/data/queries'
+import { summarizeStock } from '@/features/inventario/stock'
 import { clinicInstant } from '@/lib/clinic-time'
 import { cn } from '@/lib/cn'
-import { addDays, clinicDateKey, formatDateKey, greetingFor } from '@/lib/format'
+import { addDays, clinicDateKey, formatCurrency, formatDateKey, greetingFor } from '@/lib/format'
 import { CURRENT_PHASE, QUICK_ACTIONS, getModule, quickActionHref, type ModuleId } from '@/navigation/modules'
 import { useReadiness, type CheckId } from '../readiness'
 import { ReadinessList } from '../ReadinessList'
@@ -43,7 +44,7 @@ const INDICATORS: Indicator[] = [
   { id: 'ventas', label: 'Ventas y cobros', icon: <ShoppingBag className="size-4" />, module: 'ventas' },
   { id: 'gastos', label: 'Gastos', icon: <Receipt className="size-4" />, module: 'gastos' },
   { id: 'stock', label: 'Stock bajo', icon: <AlertTriangle className="size-4" />, module: 'inventario' },
-  { id: 'comisiones', label: 'Comisiones', icon: <HandCoins className="size-4" />, module: 'planilla' },
+  { id: 'comisiones', label: 'Comisiones', icon: <HandCoins className="size-4" />, module: 'reportes' },
 ]
 
 const SETUP_CHECKS: CheckId[] = [
@@ -75,18 +76,49 @@ export function DashboardPage() {
     from: clinicInstant(range.from, '00:00'),
     to: clinicInstant(addDays(range.to, 1), '00:00'),
   })
-  const agendaValues: Record<string, { value: number; hint: string } | undefined> = appointments.data
-    ? {
-        citas: {
-          value: appointments.data.filter((a) => a.status !== 'cancelada' && a.status !== 'no_asistio').length,
-          hint: `${appointments.data.filter((a) => a.status === 'programada').length} sin confirmar · ${appointments.data.filter((a) => a.status === 'cancelada').length} cancelada(s)`,
-        },
-        atenciones: {
-          value: appointments.data.filter((a) => a.status === 'finalizada').length,
-          hint: `${appointments.data.filter((a) => a.status === 'en_atencion').length} en atención · ${appointments.data.filter((a) => a.status === 'no_asistio').length} inasistencia(s)`,
-        },
-      }
-    : {}
+  const sales = useSalesReport(range)
+  const stock = useStock()
+  const lowStock = stock.data
+    ? summarizeStock(stock.data, null).filter((i) => i.state === 'agotado' || i.state === 'bajo_minimo')
+    : null
+  const values: Record<string, { value: number | string; hint: string } | undefined> = {
+    ...(sales.data && {
+      ventas: {
+        value: formatCurrency(sales.data.summary.net),
+        hint: `${sales.data.summary.operations} venta(s) · ${sales.data.byPayment.map((p) => `${p.name} ${formatCurrency(p.amount)}`).join(' · ') || 'sin cobros'}`,
+      },
+      comisiones: {
+        value: formatCurrency(sales.data.byStaff.reduce((a, r) => a + Number(r.commission), 0)),
+        hint: 'Devengadas según reglas vigentes; se pagan en planilla',
+      },
+    }),
+    ...(lowStock && {
+      stock: {
+        value: lowStock.length,
+        hint: lowStock.length
+          ? lowStock
+              .slice(0, 3)
+              .map((i) => i.name)
+              .join(' · ')
+          : 'Todo sobre el mínimo',
+      },
+    }),
+    ...agendaValues(),
+  }
+  function agendaValues(): Record<string, { value: number; hint: string }> {
+    return appointments.data
+      ? {
+          citas: {
+            value: appointments.data.filter((a) => a.status !== 'cancelada' && a.status !== 'no_asistio').length,
+            hint: `${appointments.data.filter((a) => a.status === 'programada').length} sin confirmar · ${appointments.data.filter((a) => a.status === 'cancelada').length} cancelada(s)`,
+          },
+          atenciones: {
+            value: appointments.data.filter((a) => a.status === 'finalizada').length,
+            hint: `${appointments.data.filter((a) => a.status === 'en_atencion').length} en atención · ${appointments.data.filter((a) => a.status === 'no_asistio').length} inasistencia(s)`,
+          },
+        }
+      : {}
+  }
 
   const setup = SETUP_CHECKS.map((id) => readiness.checks[id])
   const completed = setup.filter((c) => c.done).length
@@ -148,14 +180,14 @@ export function DashboardPage() {
                   </span>
                   <span className="text-xs text-ink-500">{m.label}</span>
                 </div>
-                {agendaValues[ind.id] ? (
+                {values[ind.id] ? (
                   <>
                     <p className="mt-2 font-display text-3xl font-bold text-ink-900 tabular-nums">
-                      {agendaValues[ind.id]!.value}
+                      {values[ind.id]!.value}
                     </p>
-                    <p className="text-xs text-ink-500">{agendaValues[ind.id]!.hint}</p>
+                    <p className="text-xs text-ink-500">{values[ind.id]!.hint}</p>
                   </>
-                ) : m.phase <= CURRENT_PHASE && appointments.isPending ? (
+                ) : m.phase <= CURRENT_PHASE && (appointments.isPending || sales.isPending || stock.isPending) ? (
                   <Skeleton className="mt-3 h-8 w-16" />
                 ) : (
                   <>

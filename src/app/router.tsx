@@ -65,17 +65,20 @@ export function createAppRouter() {
                     path: 'servicios',
                     element: page(() => import('@/features/catalogs/ServiciosPage'), 'ServiciosPage'),
                   },
-                  { path: 'ventas', element: page(modules, 'VentasPage') },
+                  { path: 'ventas', element: page(() => import('@/features/ventas/VentasPage'), 'VentasPage') },
                   { path: 'caja', element: page(modules, 'CajaPage') },
                   {
                     path: 'inventario',
-                    element: page(() => import('@/features/catalogs/InventarioPage'), 'InventarioPage'),
+                    element: page(() => import('@/features/inventario/InventarioPage'), 'InventarioPage'),
                   },
                   { path: 'compras', element: page(modules, 'ComprasPage') },
                   { path: 'gastos', element: page(modules, 'GastosPage') },
                   { path: 'personal', element: page(() => import('@/features/catalogs/PersonalPage'), 'PersonalPage') },
                   { path: 'planilla', element: page(modules, 'PlanillaPage') },
-                  { path: 'reportes', element: page(modules, 'ReportesPage') },
+                  {
+                    path: 'reportes',
+                    element: page(() => import('@/features/reportes/ReportesPage'), 'ReportesPage'),
+                  },
                   {
                     path: 'configuracion/:seccion?',
                     element: page(() => import('@/features/settings/SettingsPage'), 'SettingsPage'),

@@ -45,6 +45,8 @@ export async function openModule(page: Page, info: TestInfo, label: string) {
 }
 
 export async function expectAccessible(page: Page) {
+  // Medir con los colores finales: las animaciones de entrada (opacidad) falsean el contraste.
+  await page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== 'running'))
   const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
   const summary = results.violations.map(
     (v) =>

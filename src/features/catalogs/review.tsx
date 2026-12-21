@@ -10,8 +10,10 @@ export function FlagBadge({ flag, fallback = 'Pendiente' }: { flag?: ReviewFlag;
   const observed = formatObserved(flag)
   const text = flag.reason === 'conflicto' && observed ? `Conflicto: ${observed}` : REASON_LABEL[flag.reason]
   return (
-    <span title={flag.message} className="inline-flex">
-      <Badge tone={flag.reason === 'conflicto' ? 'danger' : 'warning'}>{text}</Badge>
+    <span title={flag.message} className="inline-flex max-w-full">
+      <Badge tone={flag.reason === 'conflicto' ? 'danger' : 'warning'} wrap>
+        {text}
+      </Badge>
     </span>
   )
 }
