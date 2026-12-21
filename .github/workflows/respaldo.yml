@@ -5,6 +5,7 @@ name: Respaldo de la base de datos
 # de RESPALDO_FRASE, que no está en el repositorio. Sin esa frase el respaldo no se ejecuta.
 #
 # Secretos (entorno «supabase-nube»): SUPABASE_ACCESS_TOKEN, SUPABASE_DB_PASSWORD, RESPALDO_FRASE.
+# Cada respaldo se restaura antes en una base local aislada y se comparan las filas de cada tabla.
 # Restaurar: descargar el artefacto, `gpg -d respaldo.tar.gz.gpg | tar xz` y cargar los .sql con psql.
 
 on:
@@ -28,7 +29,7 @@ jobs:
     name: Respaldo cifrado
     runs-on: ubuntu-24.04
     environment: supabase-nube
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - name: Verificar la frase de cifrado
         env:
@@ -45,13 +46,20 @@ jobs:
           cache: npm
       - run: npm ci
 
+      - name: Cliente PostgreSQL 17 (para restaurar volcados recientes)
+        run: |
+          sudo apt-get install -y -q postgresql-common > /dev/null
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y > /dev/null
+          sudo apt-get install -y -q postgresql-client-17 > /dev/null
+          echo "/usr/lib/postgresql/17/bin" >> "$GITHUB_PATH"
+
       - name: Vincular el proyecto
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
         run: npx supabase link --project-ref "$PROJECT_REF"
 
-      - name: Volcar y cifrar (nada sin cifrar sale del runner)
+      - name: Volcar, verificar la restauración y cifrar (nada sin cifrar sale del runner)
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
@@ -65,6 +73,13 @@ jobs:
           for f in esquema datos usuarios; do
             test -s "$dir/$f.sql" || { echo "::error::El volcado $f está vacío."; exit 1; }
           done
+          # Restauración de prueba en una base Supabase local y vacía (sin las migraciones del repositorio):
+          # si alguna tabla no recupera todas sus filas, el respaldo no se acepta.
+          mv supabase/migrations "$RUNNER_TEMP/migraciones"
+          npx supabase start -x studio,imgproxy,edge-runtime,logflare,vector,supavisor > /dev/null
+          bash scripts/respaldo/verificar-restauracion.sh "$dir" postgresql://postgres:postgres@127.0.0.1:54322/postgres
+          npx supabase stop --no-backup > /dev/null
+          mv "$RUNNER_TEMP/migraciones" supabase/migrations
           tar -C "$dir" -czf "$dir/respaldo.tar.gz" esquema.sql datos.sql usuarios.sql
           mkdir -p salida
           printf '%s' "$RESPALDO_FRASE" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 \
