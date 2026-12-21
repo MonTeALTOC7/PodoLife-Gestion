@@ -110,8 +110,11 @@ jobs:
           sed -i -E "s#^(\s*\"additional_redirect_urls\": \[)#\1\"$site/**\", #" supabase/config.jsonc
           grep -E '"(site_url|additional_redirect_urls)"' supabase/config.jsonc
 
+      # Informativo: el token de acceso puede no tener permiso de lectura de configuración.
+      # Un fallo aquí no afecta migraciones ni respaldos; queda como advertencia.
       - name: Diferencias de configuración (solo lectura)
         if: inputs.accion == 'verificar' || inputs.accion == 'configurar-auth'
+        continue-on-error: true
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
         run: npx supabase config diff
