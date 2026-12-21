@@ -1,6 +1,5 @@
 import { CalendarClock, Pencil, Plus, UserRoundCog } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { Link } from 'react-router'
 import { Alert } from '@/components/ui/Alert'
 import { Badge } from '@/components/ui/Badge'
 import { Button, IconButton } from '@/components/ui/Button'
@@ -13,7 +12,6 @@ import { useStaff } from '@/data/queries'
 import { normalizeSearch } from '@/lib/format'
 import { getModule } from '@/navigation/modules'
 import type { StaffMember } from '@/types/domain'
-import { PhaseBadge } from '../PhaseBadge'
 import { ActiveBadge } from './StatusBadge'
 import { StaffEditor } from './editors'
 import { ScheduleDialog } from './ScheduleDialog'
@@ -95,7 +93,6 @@ export function PersonalPage() {
   return (
     <div className="flex flex-col gap-6">
       <PageHeader
-        eyebrow={<PhaseBadge module={module} />}
         title={module.label}
         description={module.summary}
         actions={
@@ -106,8 +103,7 @@ export function PersonalPage() {
       />
       <Alert tone="info" title="Datos sensibles">
         Los montos salariales no se muestran en listados: se consultan y editan en la ficha de cada persona. Las
-        jornadas, descansos y ausencias de cada técnico definen la disponibilidad real de la agenda. Contratos y
-        asistencia todavía no se registran en la aplicación.
+        jornadas, descansos y ausencias de cada técnico definen la disponibilidad real de la agenda.
       </Alert>
 
       {query.data && query.data.length > 0 && (
@@ -125,14 +121,11 @@ export function PersonalPage() {
               <EmptyState
                 icon={<UserRoundCog className="size-6" />}
                 title="Aún no hay personal registrado"
-                description="El personal, sus salarios y las reglas de comisión se crearán con la carga inicial desde la fuente aprobada."
+                description="Agregue a cada persona con su cargo y salario. Marque como técnicos a quienes atienden citas."
                 actions={
-                  <Link
-                    to="/configuracion/carga-inicial"
-                    className="text-sm font-medium text-teal-700 underline-offset-4 hover:underline"
-                  >
-                    Ver estado de la carga inicial
-                  </Link>
+                  <Button icon={<Plus className="size-4" />} onClick={() => editor.open('new')}>
+                    Agregar persona
+                  </Button>
                 }
               />
             ) : (

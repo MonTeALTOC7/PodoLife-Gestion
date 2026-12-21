@@ -1,4 +1,4 @@
-import { ArrowLeft, CalendarPlus, History, MessageCircle, Pencil, Phone } from 'lucide-react'
+import { ArrowLeft, CalendarPlus, History, MessageCircle, Pencil, Phone, Receipt } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useParams } from 'react-router'
 import { Badge } from '@/components/ui/Badge'
@@ -6,13 +6,14 @@ import { Button } from '@/components/ui/Button'
 import { Card, CardHeader } from '@/components/ui/Card'
 import { EmptyState } from '@/components/ui/EmptyState'
 import { QueryState } from '@/components/ui/QueryState'
-import { usePatient, usePatientAppointments } from '@/data/queries'
+import { usePatient, usePatientAppointments, useSales } from '@/data/queries'
 import { clinicParts, clinicTime } from '@/lib/clinic-time'
-import { formatDateKey } from '@/lib/format'
+import { clinicDateKey, formatCurrency, formatDateKey } from '@/lib/format'
 import { useNow } from '@/lib/useNow'
-import type { Appointment, Patient } from '@/types/domain'
+import type { Appointment, Patient, SaleSummary } from '@/types/domain'
 import { AppointmentStatusBadge } from '../agenda/AppointmentStatusBadge'
 import { ActiveBadge } from '../catalogs/StatusBadge'
+import { SaleDialog } from '../ventas/SaleDialog'
 import { PatientEditor } from './PatientEditor'
 
 export function PatientDetailPage() {
@@ -143,10 +144,72 @@ function PatientDetail({ patient: p }: { patient: Patient }) {
               }
             </QueryState>
           </Card>
+          <PatientSales patientId={p.id} />
         </div>
       </div>
       <PatientEditor open={editing} patient={p} onClose={() => setEditing(false)} />
     </>
+  )
+}
+
+/** Ventas del paciente (todas las fechas); cada una abre su comprobante. */
+function PatientSales({ patientId }: { patientId: string }) {
+  const sales = useSales({ from: '2000-01-01', to: clinicDateKey(), patientId, status: 'todas' })
+  const [open, setOpen] = useState<string | null>(null)
+  const paid = (sales.data ?? []).filter((s) => s.status === 'confirmada')
+  const total = paid.reduce((a, s) => a + Number(s.total), 0)
+  return (
+    <Card role="region" aria-label="Historial de ventas">
+      <CardHeader
+        icon={<Receipt className="size-4" />}
+        title="Historial de ventas"
+        description={
+          paid.length
+            ? `${paid.length} venta(s) pagada(s) por ${formatCurrency(total)}.`
+            : 'Servicios y productos cobrados.'
+        }
+      />
+      <QueryState query={sales}>
+        {(rows) =>
+          rows.length === 0 ? (
+            <EmptyState
+              compact
+              title="Sin ventas registradas"
+              description="Al cobrar una cita o una venta a este paciente aparecerá aquí con su comprobante."
+            />
+          ) : (
+            <ol className="divide-y divide-line">
+              {rows.map((s) => (
+                <SaleRow key={s.id} s={s} onOpen={() => setOpen(s.id)} />
+              ))}
+            </ol>
+          )
+        }
+      </QueryState>
+      <SaleDialog saleId={open} onClose={() => setOpen(null)} />
+    </Card>
+  )
+}
+
+function SaleRow({ s, onOpen }: { s: SaleSummary; onOpen: () => void }) {
+  return (
+    <li>
+      <button
+        type="button"
+        onClick={onOpen}
+        className="flex w-full flex-col gap-1 px-5 py-3 text-left hover:bg-ink-50 sm:flex-row sm:items-center sm:gap-4"
+      >
+        <span className="w-36 shrink-0 text-sm font-medium text-ink-900 tabular-nums">
+          {formatDateKey(s.businessDate, { day: 'numeric', month: 'short', year: 'numeric' })}
+        </span>
+        <span className="min-w-0 flex-1 text-sm">
+          <span className="font-medium text-ink-900">Venta {s.number}</span>
+          <span className="text-ink-500"> · {s.branchName}</span>
+        </span>
+        <span className="text-sm font-semibold text-ink-900 tabular-nums">{formatCurrency(s.total)}</span>
+        {s.status === 'anulada' ? <Badge tone="danger">Anulada</Badge> : <Badge tone="success">Pagada</Badge>}
+      </button>
+    </li>
   )
 }
 

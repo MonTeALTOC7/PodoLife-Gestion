@@ -19,7 +19,6 @@ import { initialPeriod, type PeriodValue } from '@/lib/period'
 import { useRequestId } from '@/lib/request-id'
 import { getModule } from '@/navigation/modules'
 import type { Purchase } from '@/types/operations'
-import { PhaseBadge } from '../PhaseBadge'
 import { parseMoney, round2 } from './money'
 import { useActiveMethods } from './hooks'
 import { MoneyField, PaymentMethodFields, VoidDialog } from './shared'
@@ -40,7 +39,6 @@ export function ComprasPage() {
   return (
     <div className="flex flex-col gap-5">
       <PageHeader
-        eyebrow={<PhaseBadge module={module} />}
         title={module.label}
         description="Registre lo que compra a proveedores: la mercadería entra al almacén y, si no la paga completa, queda el saldo por pagar."
         actions={
@@ -289,13 +287,15 @@ function PurchaseDialog({ open, onClose }: { open: boolean; onClose: () => void 
           ) : (
             <InputField label="N.º de factura" value={invoiceRef} onChange={(e) => setInvoiceRef(e.target.value)} />
           )}
-          <SelectField label="Almacén" value={warehouseId} onChange={(e) => setWarehouseId(e.target.value)}>
-            {activeWarehouses.map((w) => (
-              <option key={w.id} value={w.id}>
-                {w.name}
-              </option>
-            ))}
-          </SelectField>
+          {activeWarehouses.length > 1 && (
+            <SelectField label="Almacén" value={warehouseId} onChange={(e) => setWarehouseId(e.target.value)}>
+              {activeWarehouses.map((w) => (
+                <option key={w.id} value={w.id}>
+                  {w.name}
+                </option>
+              ))}
+            </SelectField>
+          )}
           <InputField
             label="Fecha"
             type="date"

@@ -14,7 +14,6 @@ import { Navigate, NavLink, useParams } from 'react-router'
 import { PageHeader } from '@/components/ui/PageHeader'
 import { cn } from '@/lib/cn'
 import { getModule } from '@/navigation/modules'
-import { PhaseBadge } from '../PhaseBadge'
 import { AccountSection } from './AccountSection'
 import { ClinicSection } from './ClinicSection'
 import { CommissionSection } from './CommissionSection'
@@ -59,13 +58,13 @@ const SETTINGS_TABS: SettingsTab[] = [
   },
   {
     slug: 'pendientes',
-    label: 'Pendientes de carga',
+    label: 'Datos por completar',
     icon: <ClipboardCheck className="size-4" />,
     render: () => <ReviewSection />,
   },
   {
     slug: 'carga-inicial',
-    label: 'Carga inicial',
+    label: 'Datos iniciales',
     icon: <DatabaseZap className="size-4" />,
     render: () => <ImportSection />,
   },
@@ -86,7 +85,7 @@ export function SettingsPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader eyebrow={<PhaseBadge module={module} />} title={module.label} description={module.summary} />
+      <PageHeader title={module.label} description={module.summary} />
       <div className="grid gap-6 lg:grid-cols-[14rem_minmax(0,1fr)]">
         <nav aria-label="Secciones de configuración" className="-mx-4 overflow-x-auto px-4 lg:mx-0 lg:px-0">
           <ul className="flex gap-1 lg:flex-col">

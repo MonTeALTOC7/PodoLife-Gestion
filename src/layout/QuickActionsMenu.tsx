@@ -80,7 +80,6 @@ export function QuickActionsMenu({ open, onOpenChange }: { open: boolean; onOpen
               >
                 <Icon aria-hidden className="size-4 text-teal-700" />
                 <span className="flex-1">{action.label}</span>
-                {m.phase > 1 && <span className="text-[0.6875rem] text-ink-500">Fase {m.phase}</span>}
               </button>
             )
           })}

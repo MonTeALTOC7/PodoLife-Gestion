@@ -15,7 +15,6 @@ import type { Patient } from '@/types/domain'
 import { CatalogToolbar, StatTile } from '../catalogs/CatalogToolbar'
 import { ActiveBadge } from '../catalogs/StatusBadge'
 import type { StatusFilter } from '../catalogs/status'
-import { PhaseBadge } from '../PhaseBadge'
 import { PatientEditor } from './PatientEditor'
 
 const PAGE = 50
@@ -78,7 +77,6 @@ export function PacientesPage() {
   return (
     <div className="flex flex-col gap-6">
       <PageHeader
-        eyebrow={<PhaseBadge module={module} />}
         title={module.label}
         description={module.summary}
         actions={
@@ -104,7 +102,7 @@ export function PacientesPage() {
               <EmptyState
                 icon={<Users className="size-6" />}
                 title="Aún no hay pacientes registrados"
-                description="Registre pacientes aquí o al agendar una cita. No se importan pacientes históricos."
+                description="Registre al paciente aquí o directamente al agendar su primera cita."
                 actions={
                   <Button icon={<UserPlus className="size-4" />} onClick={() => setEditing('new')}>
                     Registrar paciente

@@ -145,8 +145,8 @@ function RemindersForm({ initial }: { initial: ReminderSettings }) {
         containerClassName="max-w-xs"
       />
       <Alert tone="info" title="Envío manual, sin costo">
-        La aplicación abre WhatsApp con el mensaje escrito; la persona revisa y lo envía. No se contratan APIs ni
-        servicios de pago. Los cambios aplican a las citas que se agenden o reprogramen desde ahora.
+        La aplicación abre WhatsApp con el mensaje escrito; la persona revisa y lo envía, sin costo adicional. Los
+        cambios aplican a las citas que se agenden o reprogramen desde ahora.
       </Alert>
       {error && <p className="text-sm font-medium text-rose-700">{error}</p>}
       <div className="flex justify-end">

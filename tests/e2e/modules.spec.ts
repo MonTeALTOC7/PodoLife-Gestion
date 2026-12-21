@@ -75,7 +75,7 @@ test.describe('Datos vacíos y errores', () => {
     await expect(page.getByText('Primero registre una sucursal activa')).toBeVisible()
     await expect(page.getByRole('button', { name: 'Agregar' })).toBeDisabled()
     await page.goto('/configuracion/carga-inicial')
-    await expect(page.getByText('La carga inicial aún no se ha ejecutado')).toBeVisible()
+    await expect(page.getByText('Todavía no hay cargas registradas')).toBeVisible()
   })
 
   test('error de conexión: mensaje claro, reintento y estado visible', async ({ page }) => {

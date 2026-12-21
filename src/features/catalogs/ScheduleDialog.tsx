@@ -183,19 +183,21 @@ function ScheduleBody({ member }: { member: StaffMember }) {
               </option>
             ))}
           </SelectField>
-          <SelectField
-            label="Sucursal"
-            value={block.branchId || (activeBranches.length === 1 ? activeBranches[0]!.id : '')}
-            onChange={(e) => setBlock({ ...block, branchId: e.target.value })}
-            containerClassName="sm:col-span-3"
-          >
-            <option value="">Seleccione…</option>
-            {activeBranches.map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.name}
-              </option>
-            ))}
-          </SelectField>
+          {activeBranches.length !== 1 && (
+            <SelectField
+              label="Sucursal"
+              value={block.branchId || (activeBranches.length === 1 ? activeBranches[0]!.id : '')}
+              onChange={(e) => setBlock({ ...block, branchId: e.target.value })}
+              containerClassName="sm:col-span-3"
+            >
+              <option value="">Seleccione…</option>
+              {activeBranches.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name}
+                </option>
+              ))}
+            </SelectField>
+          )}
           <InputField
             label="Entrada"
             type="time"

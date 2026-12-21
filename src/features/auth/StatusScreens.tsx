@@ -26,7 +26,7 @@ export function NoAccessScreen() {
       <h1 className="mt-4 font-display text-2xl font-bold text-ink-900">Acceso no autorizado</h1>
       <p className="mt-2 text-sm text-ink-600">
         La cuenta <strong className="break-all">{user?.email}</strong> inició sesión, pero no está registrada como
-        administrador de Podo Life Gestión. Solicite la autorización al propietario.
+        administrador de Podo Life Gestión. Ingrese con la cuenta de la clínica.
       </p>
       <Button variant="secondary" icon={<LogOut className="size-4" />} className="mt-6" onClick={() => void signOut()}>
         Cerrar sesión
@@ -62,10 +62,9 @@ export function ConfigMissingScreen({ issues }: { issues: string[] }) {
         <span aria-hidden className="mt-6 grid size-12 place-items-center rounded-2xl bg-amber-50 text-amber-800">
           <ServerCog className="size-6" />
         </span>
-        <h1 className="mt-4 font-display text-2xl font-bold text-ink-900">Configuración pendiente</h1>
+        <h1 className="mt-4 font-display text-2xl font-bold text-ink-900">Aplicación no disponible</h1>
         <p className="mt-2 text-sm text-ink-600">
-          La aplicación no puede conectarse a la base de datos de Podo Life. Revise las variables públicas del cliente
-          (archivo <code>.env</code>, ver <code>.env.example</code>):
+          La aplicación no está disponible en este momento. Avise a soporte técnico con este detalle:
         </p>
         <ul className="mt-4 list-disc space-y-1 pl-5 text-sm text-ink-800">
           {issues.map((i) => (

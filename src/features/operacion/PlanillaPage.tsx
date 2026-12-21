@@ -1,3 +1,4 @@
+import { BrandLogo } from '@/components/BrandLogo'
 import { Ban, Banknote, Calculator, HandCoins, Plus, Printer } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { usePrint } from '@/components/print/print-context'
@@ -27,7 +28,6 @@ import { useRequestId } from '@/lib/request-id'
 import { getModule } from '@/navigation/modules'
 import type { ClinicSettings } from '@/types/domain'
 import type { Advance, PayrollLine, PayrollRun } from '@/types/operations'
-import { PhaseBadge } from '../PhaseBadge'
 import { parseMoney, payrollNet, payrollPeriods, round2 } from './money'
 import { useActiveMethods, useBranchChoice } from './hooks'
 import { MoneyField, PaymentMethodFields, VoidDialog } from './shared'
@@ -41,7 +41,6 @@ export function PlanillaPage() {
   return (
     <div className="flex flex-col gap-5">
       <PageHeader
-        eyebrow={<PhaseBadge module={module} />}
         title={module.label}
         description="Calcule el pago del período con salario, comisiones y adelantos; apruébelo, registre el pago e imprima el comprobante de cada persona."
         actions={
@@ -605,21 +604,24 @@ export function PaySlip({
   return (
     <article className="mx-auto w-full max-w-lg text-sm text-ink-900" aria-label={`Comprobante ${line.slipNumber}`}>
       <header className="border-b border-ink-300 pb-2">
-        <p className="font-display text-lg font-bold">{settings?.tradeName ?? 'Podo Life'}</p>
-        {settings?.legalName && <p className="text-xs">{settings.legalName}</p>}
-        {settings?.taxId && <p className="text-xs">RUC {settings.taxId}</p>}
-        <p className="mt-1 font-semibold">Comprobante de pago salarial {line.slipNumber}</p>
+        <div className="flex items-start gap-3">
+          <BrandLogo className="h-14 shrink-0" />
+          <div className="min-w-0">
+            <p className="font-display text-lg font-bold">{settings?.tradeName ?? 'Podo Life'}</p>
+            {settings?.legalName && <p className="text-xs">{settings.legalName}</p>}
+            {settings?.taxId && <p className="text-xs">RUC {settings.taxId}</p>}
+            {settings?.address && <p className="text-xs">{settings.address}</p>}
+            {settings?.phone && <p className="text-xs">Tel. {settings.phone}</p>}
+          </div>
+        </div>
+        <p className="mt-2 font-semibold">Comprobante de pago salarial {line.slipNumber}</p>
         {run.status === 'anulada' && <p className="font-bold text-rose-700">ANULADO — {run.voidReason}</p>}
       </header>
       <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 py-2 text-xs">
         <dt className="text-ink-500">Colaborador</dt>
         <dd className="font-semibold">{line.staffName}</dd>
-        {line.roleTitle && (
-          <>
-            <dt className="text-ink-500">Cargo</dt>
-            <dd>{line.roleTitle}</dd>
-          </>
-        )}
+        <dt className="text-ink-500">Cargo</dt>
+        <dd>{line.roleTitle || '—'}</dd>
         <dt className="text-ink-500">Período</dt>
         <dd>
           {day(line.periodStart)} – {day(line.periodEnd)} ({Number(line.days)} días)

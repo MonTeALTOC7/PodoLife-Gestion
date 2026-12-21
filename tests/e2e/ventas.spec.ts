@@ -76,6 +76,21 @@ test.describe('Punto de venta', () => {
     await receipt.getByRole('button', { name: 'Nueva venta' }).click()
     // La cita cobrada ya no se ofrece
     await expect(page.getByRole('button', { name: /09:00 Paciente Demo Uno/ })).toHaveCount(0)
+
+    // La venta aparece en el historial del paciente y abre su comprobante.
+    await page.goto('/pacientes')
+    await page
+      .getByRole('link', { name: /Paciente Demo Uno/ })
+      .filter({ visible: true })
+      .first()
+      .click()
+    const ventas = page.getByRole('region', { name: 'Historial de ventas' })
+    await expect(ventas).toContainText('1 venta(s) pagada(s) por C$100.00')
+    await ventas
+      .getByRole('button', { name: /Venta / })
+      .first()
+      .click()
+    await expect(page.getByRole('dialog').getByText('Ref. VOUCHER-77')).toBeVisible()
   })
 
   test('historial: busca la venta, la anula con motivo y repone el inventario', async ({ page }) => {

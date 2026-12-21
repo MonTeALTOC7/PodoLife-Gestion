@@ -1,6 +1,5 @@
 import { Pencil, Plus, Sparkles } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { Link } from 'react-router'
 import { Alert } from '@/components/ui/Alert'
 import { Badge } from '@/components/ui/Badge'
 import { Button, IconButton } from '@/components/ui/Button'
@@ -13,7 +12,6 @@ import { useServices } from '@/data/queries'
 import { formatCurrency, normalizeSearch } from '@/lib/format'
 import { getModule } from '@/navigation/modules'
 import type { ServiceRow } from '@/types/domain'
-import { PhaseBadge } from '../PhaseBadge'
 import { ActiveBadge } from './StatusBadge'
 import { ServiceEditor } from './editors'
 import { FlagBadge } from './review'
@@ -30,7 +28,6 @@ const columnsFor = (flags: ReturnType<typeof useOpenFlags>): Column<ServiceRow>[
     cell: (r) => (
       <span className="flex flex-col">
         <span className="font-medium text-ink-900">{r.name}</span>
-        {r.fromInitialLoad && <span className="text-xs text-ink-500">Carga inicial</span>}
       </span>
     ),
   },
@@ -88,7 +85,6 @@ export function ServiciosPage() {
   return (
     <div className="flex flex-col gap-6">
       <PageHeader
-        eyebrow={<PhaseBadge module={module} />}
         title={module.label}
         description={module.summary}
         actions={
@@ -97,10 +93,9 @@ export function ServiciosPage() {
           </Button>
         }
       />
-      <Alert tone="info" title="Catálogo precargado y editable">
-        Los servicios provienen de la carga inicial. Tarifa y duración se definen aquí: los importes observados en la
-        fuente se muestran como referencia, no como tarifas. Cada cambio de tarifa queda versionado desde la fecha en
-        que se guarda.
+      <Alert tone="info" title="Tarifas y duraciones">
+        Defina aquí la tarifa y la duración de cada servicio. Cada cambio de tarifa queda registrado con la fecha desde
+        la que rige y se conserva el historial.
       </Alert>
 
       {query.data && query.data.length > 0 && (
@@ -119,14 +114,11 @@ export function ServiciosPage() {
               <EmptyState
                 icon={<Sparkles className="size-6" />}
                 title="Aún no hay servicios en el catálogo"
-                description="Los servicios, categorías y tarifas se crearán con la carga inicial desde la fuente aprobada. Consulte el estado en Configuración."
+                description="Agregue los servicios que ofrece la clínica con su tarifa y duración para poder agendar y cobrar."
                 actions={
-                  <Link
-                    to="/configuracion/carga-inicial"
-                    className="text-sm font-medium text-teal-700 underline-offset-4 hover:underline"
-                  >
-                    Ver estado de la carga inicial
-                  </Link>
+                  <Button icon={<Plus className="size-4" />} onClick={() => editor.open('new')}>
+                    Agregar servicio
+                  </Button>
                 }
               />
             ) : (

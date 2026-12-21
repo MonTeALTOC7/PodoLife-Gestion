@@ -25,7 +25,7 @@ export function ReadinessList({ checks }: { checks: ReadinessCheck[] }) {
                 <span className="sr-only">
                   {c.done === null ? '(sin determinar)' : c.done ? '(completo)' : '(pendiente)'}
                 </span>
-                {!c.done && c.viaInitialLoad && <Badge tone="teal">Carga inicial</Badge>}
+                {!c.done && c.viaInitialLoad && <Badge tone="teal">Datos iniciales</Badge>}
               </span>
               <span className="block text-xs text-ink-500">{c.detail}</span>
             </span>

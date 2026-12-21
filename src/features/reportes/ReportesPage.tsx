@@ -7,16 +7,17 @@ import { PageHeader } from '@/components/ui/PageHeader'
 import { SegmentedControl } from '@/components/ui/SegmentedControl'
 import { useBranches } from '@/data/queries'
 import { getModule } from '@/navigation/modules'
-import { PhaseBadge } from '../PhaseBadge'
 import { CommissionsReportView } from './CommissionsReportView'
 import { InventoryReportView } from './InventoryReportView'
+import { PurchasesExpensesReportView } from './PurchasesExpensesReportView'
 import { SalesReportView } from './SalesReportView'
 
-type Tab = 'ventas' | 'inventario' | 'comisiones'
+type Tab = 'ventas' | 'inventario' | 'compras' | 'comisiones'
 
 const TABS = [
   { value: 'ventas', label: 'Ventas' },
   { value: 'inventario', label: 'Inventario' },
+  { value: 'compras', label: 'Compras y gastos' },
   { value: 'comisiones', label: 'Comisiones' },
 ] as const
 
@@ -32,9 +33,8 @@ export function ReportesPage() {
   return (
     <div className="flex flex-col gap-5">
       <PageHeader
-        eyebrow={<PhaseBadge module={module} />}
         title={module.label}
-        description="Ventas, inventario y comisiones con datos reales. Imprima, guarde en PDF o exporte a Excel."
+        description="Ventas, inventario, compras, gastos y comisiones. Imprima, guarde en PDF o exporte a Excel."
       />
       <Card className="flex flex-col gap-3 p-4 lg:flex-row lg:items-center lg:justify-between">
         <SegmentedControl
@@ -64,6 +64,9 @@ export function ReportesPage() {
       </Card>
       {tab === 'ventas' && <SalesReportView from={period.from} to={period.to} branchId={branchId || null} />}
       {tab === 'inventario' && <InventoryReportView from={period.from} to={period.to} branchId={branchId || null} />}
+      {tab === 'compras' && (
+        <PurchasesExpensesReportView from={period.from} to={period.to} branchId={branchId || null} />
+      )}
       {tab === 'comisiones' && <CommissionsReportView from={period.from} to={period.to} />}
     </div>
   )

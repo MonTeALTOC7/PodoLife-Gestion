@@ -131,14 +131,14 @@ export function WarehousesSection() {
   return (
     <CrudSection
       title="Almacenes"
-      description="Separan el inventario de venta del suministro clínico."
+      description="Dónde se guardan los productos y suministros. La clínica trabaja con su almacén central."
       icon={<WarehouseIcon className="size-4" />}
       noun={{ singular: 'almacén', article: 'el' }}
       query={query}
       columns={columns}
       mutations={mutations}
       emptyTitle="Aún no hay almacenes"
-      emptyDescription="Cree al menos un almacén para productos de venta y otro para suministros clínicos, según su operación."
+      emptyDescription="Cree el almacén central para registrar compras, existencias y ventas de productos."
       blocked={
         branches.data && activeBranches.length === 0 ? (
           <Alert tone="warning" title="Primero registre una sucursal activa">
@@ -194,19 +194,21 @@ function WarehouseForm({
         error={errors.code}
         hint="Ej.: VITRINA"
       />
-      <SelectField
-        label="Sucursal"
-        required
-        value={v.branchId}
-        onChange={(e) => setV({ ...v, branchId: e.target.value })}
-        error={errors.branchId}
-      >
-        {options.map((b) => (
-          <option key={b.id} value={b.id}>
-            {b.name}
-          </option>
-        ))}
-      </SelectField>
+      {options.length > 1 && (
+        <SelectField
+          label="Sucursal"
+          required
+          value={v.branchId}
+          onChange={(e) => setV({ ...v, branchId: e.target.value })}
+          error={errors.branchId}
+        >
+          {options.map((b) => (
+            <option key={b.id} value={b.id}>
+              {b.name}
+            </option>
+          ))}
+        </SelectField>
+      )}
       <SelectField
         label="Uso"
         value={v.purpose}

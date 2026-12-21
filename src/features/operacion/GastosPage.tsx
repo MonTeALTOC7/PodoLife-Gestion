@@ -18,7 +18,6 @@ import { initialPeriod, type PeriodValue } from '@/lib/period'
 import { useRequestId } from '@/lib/request-id'
 import { getModule } from '@/navigation/modules'
 import type { Expense } from '@/types/operations'
-import { PhaseBadge } from '../PhaseBadge'
 import { parseMoney } from './money'
 import { useActiveMethods, useBranchChoice } from './hooks'
 import { BranchSelect, MoneyField, PaymentMethodFields, VoidDialog } from './shared'
@@ -37,7 +36,6 @@ export function GastosPage() {
   return (
     <div className="flex flex-col gap-5">
       <PageHeader
-        eyebrow={<PhaseBadge module={module} />}
         title={module.label}
         description="Pagos que no son mercadería: servicios, limpieza, alquiler, mantenimiento. Las compras de productos e insumos van en Compras."
         actions={

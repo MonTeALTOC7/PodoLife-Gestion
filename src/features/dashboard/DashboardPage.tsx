@@ -18,9 +18,8 @@ import { Skeleton } from '@/components/ui/Skeleton'
 import { useAppointments, useExpenses, useSalesReport, useSettings, useStock } from '@/data/queries'
 import { summarizeStock } from '@/features/inventario/stock'
 import { clinicInstant } from '@/lib/clinic-time'
-import { cn } from '@/lib/cn'
 import { addDays, clinicDateKey, formatCurrency, formatDateKey, greetingFor } from '@/lib/format'
-import { CURRENT_PHASE, QUICK_ACTIONS, getModule, quickActionHref, type ModuleId } from '@/navigation/modules'
+import { QUICK_ACTIONS, getModule, quickActionHref, type ModuleId } from '@/navigation/modules'
 import { useReadiness, type CheckId } from '../readiness'
 import { ReadinessList } from '../ReadinessList'
 import { PendingReviewNotice } from './PendingReviewNotice'
@@ -197,13 +196,12 @@ export function DashboardPage() {
                     </p>
                     <p className="text-xs text-ink-500">{values[ind.id]!.hint}</p>
                   </>
-                ) : m.phase <= CURRENT_PHASE &&
-                  (appointments.isPending || sales.isPending || stock.isPending || expenses.isPending) ? (
+                ) : appointments.isPending || sales.isPending || stock.isPending || expenses.isPending ? (
                   <Skeleton className="mt-3 h-8 w-16" />
                 ) : (
                   <>
                     <p className="mt-3 font-display text-lg font-semibold text-ink-500">Sin datos</p>
-                    <p className="text-xs text-ink-500">Se calcula con operaciones reales desde la fase {m.phase}.</p>
+                    <p className="text-xs text-ink-500">Aparecerá al registrar las primeras operaciones.</p>
                   </>
                 )}
               </Link>
@@ -250,7 +248,6 @@ export function DashboardPage() {
           <CardHeader icon={<Zap className="size-4" />} title="Acciones rápidas" />
           <ul className="p-2">
             {QUICK_ACTIONS.map((a) => {
-              const m = getModule(a.module)
               return (
                 <li key={a.id}>
                   <Link
@@ -261,9 +258,6 @@ export function DashboardPage() {
                       <Plus className="size-4" />
                     </span>
                     <span className="flex-1 font-medium">{a.label}</span>
-                    <span className={cn('text-xs', m.phase > CURRENT_PHASE ? 'text-ink-500' : 'text-leaf-700')}>
-                      {m.phase > CURRENT_PHASE ? `Fase ${m.phase}` : 'Disponible'}
-                    </span>
                   </Link>
                 </li>
               )

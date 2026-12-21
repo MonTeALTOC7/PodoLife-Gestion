@@ -3,7 +3,6 @@ import { useSearchParams } from 'react-router'
 import { PageHeader } from '@/components/ui/PageHeader'
 import { SegmentedControl } from '@/components/ui/SegmentedControl'
 import { getModule } from '@/navigation/modules'
-import { PhaseBadge } from '../PhaseBadge'
 import { PosScreen } from './PosScreen'
 import { SaleDialog } from './SaleDialog'
 import { SalesHistory } from './SalesHistory'
@@ -24,7 +23,6 @@ export function VentasPage() {
   return (
     <div className="flex flex-col gap-5">
       <PageHeader
-        eyebrow={<PhaseBadge module={module} />}
         title={module.label}
         description="Elija servicios y productos, identifique al paciente y cobre en una sola pantalla."
         actions={
