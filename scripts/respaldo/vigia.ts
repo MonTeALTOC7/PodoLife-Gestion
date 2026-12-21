@@ -73,7 +73,10 @@ async function leerDatos(): Promise<Datos> {
     created_at: string
     html_url: string
   }
-  const runs = await gh<{ workflow_runs: W[] }>('GET', `/actions/workflows/${FLUJO_RESPALDO}/runs?branch=main&per_page=30`)
+  const runs = await gh<{ workflow_runs: W[] }>(
+    'GET',
+    `/actions/workflows/${FLUJO_RESPALDO}/runs?branch=main&per_page=30`,
+  )
   const ejecuciones = runs.workflow_runs.map((w) => ({
     id: w.id,
     evento: w.event,
