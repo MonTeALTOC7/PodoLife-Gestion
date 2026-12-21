@@ -64,6 +64,7 @@ async function leerDatos(): Promise<Datos> {
       if (a.name.startsWith('respaldo-')) copias.push({ nombre: a.name, creada: a.created_at, expirada: a.expired })
     if (r.artifacts.length < 100) break
   }
+  // Solo cuentan las ejecuciones de main: las de otras ramas no pueden usar las credenciales de producción.
   type W = {
     id: number
     event: string
@@ -72,7 +73,7 @@ async function leerDatos(): Promise<Datos> {
     created_at: string
     html_url: string
   }
-  const runs = await gh<{ workflow_runs: W[] }>('GET', `/actions/workflows/${FLUJO_RESPALDO}/runs?per_page=30`)
+  const runs = await gh<{ workflow_runs: W[] }>('GET', `/actions/workflows/${FLUJO_RESPALDO}/runs?branch=main&per_page=30`)
   const ejecuciones = runs.workflow_runs.map((w) => ({
     id: w.id,
     evento: w.event,
