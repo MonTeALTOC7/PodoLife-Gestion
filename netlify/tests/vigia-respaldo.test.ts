@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import vigiaRespaldo, { config } from './vigia-respaldo'
+import vigiaRespaldo, { config } from '../functions/vigia-respaldo'
 
 afterEach(() => {
   vi.unstubAllGlobals()
