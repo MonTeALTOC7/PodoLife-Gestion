@@ -25,6 +25,7 @@
     "playwright.config.ts",
     "eslint.config.js",
     "scripts/**/*.ts",
+    "netlify/**/*.ts",
     "tests/**/*.ts"
   ]
 }

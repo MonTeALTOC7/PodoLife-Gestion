@@ -31,6 +31,15 @@ Cada paso marcado con 🔒 requiere la autorización del propietario.
    - ingreso real y sesión persistente;
    - catálogos precargados (solo conteos);
    - sincronización en tiempo real entre dos sesiones.
+   - Sin los secretos `PODOLIFE_ADMIN_EMAIL`/`PODOLIFE_ADMIN_PASSWORD` solo corre las comprobaciones públicas (sitio, cabeceras, PWA, RLS sin sesión) y marca las demás como omitidas.
+
+## Tareas del propietario del repositorio (no de la clínica)
+
+1. **Reloj del vigía:** GitHub → Settings → Developer settings → Fine-grained tokens → nuevo token, solo el repositorio `PodoLife-Gestion`, permiso «Actions: Read and write», vencimiento de hasta un año. Guardarlo en Netlify → Site configuration → Environment variables como `RESPALDO_GITHUB_TOKEN` (alcance «Functions») y volver a publicar el último despliegue. Comprobar en Netlify → Logs → Functions que `vigia-respaldo` registra «Vigía de respaldos solicitado.» y en Actions una ejecución `workflow_dispatch` del vigía. Renovar el token antes de que venza.
+2. **Al entregar:** cambiar la contraseña del administrador desde la aplicación y borrar de GitHub los secretos `PODOLIFE_ADMIN_EMAIL` y `PODOLIFE_ADMIN_PASSWORD`. Los respaldos y la verificación pública siguen funcionando sin ellos.
+3. **Opcional:** dar al token `SUPABASE_ACCESS_TOKEN` permiso de lectura de configuración para que «Diferencias de configuración» deje de mostrar advertencia. No afecta migraciones ni respaldos.
+4. Mantener activas las notificaciones del repositorio para recibir la alerta de respaldo.
+5. **Recomendado:** Settings → Branches → regla para `main`: exigir pull request y las cuatro verificaciones de la CI, sin force push ni borrado. Evita publicar por error un cambio sin pruebas.
 
 ## Primer día en la clínica
 
@@ -45,6 +54,7 @@ Abrir caja → cobrar una cita → registrar un gasto → revisar existencias �
   - Si el último respaldo falló o pasan más de 26 h sin copia verificada, abre la alerta «Alerta: respaldo de la base de datos» en Issues. GitHub la notifica por correo a quien vigila el repositorio, y se cierra sola cuando vuelve a haber copia.
   - Reactiva los flujos programados, que GitHub desactiva en repositorios públicos tras 60 días sin actividad.
   - En un pull request solo simula.
+- **Reloj independiente (Netlify).** Hasta el 21-12-2026 GitHub no había ejecutado ningún horario (`schedule`) de este repositorio; el vigía solo corrió por cambios en `main` y al terminar la CI o un respaldo. Para no depender de esos horarios, la función programada gratuita `netlify/functions/vigia-respaldo.ts` despierta al vigía cada 3 h (minuto 13). Necesita la variable `RESPALDO_GITHUB_TOKEN` en Netlify (ver «Tareas del propietario»). Sin ella la función no hace nada y lo deja registrado en el log de funciones de Netlify.
 - La clínica no tiene que hacer nada. Quien administra el repositorio debe tener activas las notificaciones de GitHub (Watch → All activity, que es lo predeterminado para el dueño).
 - Restaurar: descargue el artefacto y ejecute `gpg -d respaldo.tar.gz.gpg | tar xz`. Cargue `esquema.sql`, `usuarios.sql` y `datos.sql` con `psql` en un proyecto vacío.
 - El plan gratuito de Supabase no incluye restauración a un punto en el tiempo, y Supabase pausa los proyectos gratuitos que pasan 7 días sin actividad. Que el respaldo diario evite esa pausa no está verificado: si el proyecto se pausa, se reactiva desde el panel de Supabase sin perder datos.
