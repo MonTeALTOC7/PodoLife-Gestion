@@ -123,7 +123,7 @@ function PatientDetail({ patient: p }: { patient: Patient }) {
             <CardHeader
               icon={<History className="size-4" />}
               title="Historial de citas"
-              description="Servicios agendados y su resultado. Las ventas se vincularán en la fase 3."
+              description="Servicios agendados y su resultado."
             />
             <QueryState query={history}>
               {(rows) =>

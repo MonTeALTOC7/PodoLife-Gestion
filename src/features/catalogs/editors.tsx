@@ -253,7 +253,7 @@ function ItemForm({
         value={v.minStock}
         onChange={(e) => setV({ ...v, minStock: e.target.value })}
         error={errors.minStock}
-        hint="Para alertas de stock bajo (fase 3)."
+        hint="Para alertas de stock bajo."
       />
       {kind === 'producto' && (
         <div className="flex flex-col gap-2">

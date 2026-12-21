@@ -77,10 +77,14 @@ function initialForm(request: MovementRequest, warehouses: Warehouse[], stock: I
     warehouseId: warehouse?.id ?? '',
     targetWarehouseId:
       warehouses.find((w) => w.id !== warehouse?.id && (!item || fitsWarehouse(item.kind, w)))?.id ?? '',
+    // Solo la salida y el ajuste proponen un motivo; una transferencia empieza sin nota, para que no
+    // quede registrada como «Dañado» en el kárdex.
     reason:
       request.mode === 'ajuste'
         ? 'Conteo físico'
-        : (EXIT_REASONS.find((r) => r.value === exitReason)?.defaultText ?? ''),
+        : request.mode === 'salida'
+          ? (EXIT_REASONS.find((r) => r.value === exitReason)?.defaultText ?? '')
+          : '',
     reference: '',
     lines: [{ itemId: request.itemId ?? '', quantity: '', unitCost: '' }],
   }

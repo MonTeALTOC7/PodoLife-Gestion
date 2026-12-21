@@ -150,6 +150,20 @@ test.describe('Inventario', () => {
     await expectNoHorizontalOverflow(page)
     expect(errors).toEqual([])
   })
+
+  test('transferencia: la nota empieza vacía y la salida conserva su motivo', async ({ page }) => {
+    await login(page)
+    await page.goto('/inventario')
+    // Abierta desde la vista de productos, la transferencia no debe proponer «Dañado» (quedaba en el kárdex).
+    await page.getByRole('button', { name: 'Transferir', exact: true }).click()
+    const transfer = page.getByRole('dialog', { name: 'Transferir entre almacenes' })
+    await expect(transfer.getByLabel('Nota (opcional)')).toHaveValue('')
+    await transfer.getByRole('button', { name: 'Cancelar' }).click()
+    await page.getByRole('button', { name: 'Salida', exact: true }).click()
+    await expect(
+      page.getByRole('dialog', { name: 'Registrar salida' }).getByRole('textbox', { name: 'Motivo' }),
+    ).toHaveValue('Dañado')
+  })
 })
 
 test.describe('Reportes', () => {

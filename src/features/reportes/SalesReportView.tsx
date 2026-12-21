@@ -183,7 +183,7 @@ export function SalesReportView({ from, to, branchId }: { from: string; to: stri
                       ['Ventas netas', s.net],
                       ['Servicios (neto)', s.servicesNet],
                       ['Productos (neto)', s.productsNet],
-                      ['Costo de productos vendidos (null = pendiente)', s.productCost],
+                      ['Costo de productos vendidos (vacío = sin costo registrado)', s.productCost],
                       ['Ticket promedio', s.averageTicket],
                       ['Ventas anuladas (monto)', s.voidedTotal],
                     ] as [string, string | number | null][],

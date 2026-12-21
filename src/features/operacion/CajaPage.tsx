@@ -172,7 +172,8 @@ function OpenSession({ session }: { session: CashSession }) {
   )
 }
 
-function SummaryView({ summary }: { summary: CashSummary }) {
+/** `printed`: en papel las dos tablas van una debajo de la otra; lado a lado no caben sus columnas. */
+function SummaryView({ summary, printed = false }: { summary: CashSummary; printed?: boolean }) {
   const tiles = [
     { label: 'Fondo inicial', value: summary.openingCash },
     { label: 'Entradas de efectivo', value: summary.cashIn },
@@ -192,7 +193,7 @@ function SummaryView({ summary }: { summary: CashSummary }) {
           </div>
         ))}
       </div>
-      <div className="grid gap-4 md:grid-cols-2">
+      <div className={printed ? 'flex flex-col gap-4' : 'grid gap-4 md:grid-cols-2'}>
         <SimpleTable
           title="Por medio de pago"
           rows={summary.byMethod.map((m) => [
@@ -504,7 +505,7 @@ function CashReport({ session, settings }: { session: CashSession; settings: Cli
           {formatDateTime(session.closedAt)}
         </p>
       </header>
-      {session.summary && <SummaryView summary={session.summary} />}
+      {session.summary && <SummaryView summary={session.summary} printed />}
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
         <dt className="text-ink-500">Efectivo esperado</dt>
         <dd className="tabular-nums">{formatCurrency(session.expectedCash)}</dd>

@@ -111,3 +111,26 @@ test('planilla: adelanto, cálculo, aprobación, pago y comprobante', async ({ p
   await expect(run.getByRole('button', { name: 'Anular' })).toHaveCount(0)
   expect(errors).toEqual([])
 })
+
+test('caja: el arqueo impreso apila sus tablas para que no se superpongan', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.print = () => {}
+  })
+  await login(page)
+  await openCash(page, '100')
+  await page.getByRole('button', { name: 'Cerrar caja' }).click()
+  const close = page.getByRole('dialog', { name: /^Cerrar/ })
+  await close.getByLabel('Efectivo contado').fill('100')
+  await close.getByRole('button', { name: 'Cerrar caja' }).click()
+  await expect(page.getByText('La caja está cerrada')).toBeVisible()
+  await page
+    .getByRole('button', { name: /^Ver arqueo/ })
+    .first()
+    .click()
+  await page.getByRole('button', { name: 'Imprimir arqueo' }).click()
+  await page.emulateMedia({ media: 'print' })
+  const printed = page.locator('.print-area')
+  const byMethod = await printed.getByRole('heading', { name: 'Por medio de pago' }).boundingBox()
+  const bySource = await printed.getByRole('heading', { name: 'Por origen' }).boundingBox()
+  expect(byMethod && bySource && bySource.y > byMethod.y + byMethod.height).toBe(true)
+})
