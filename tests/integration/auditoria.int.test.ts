@@ -256,6 +256,113 @@ describe('hallazgo 7: idempotencia de schedule_appointment', () => {
   })
 })
 
+describe('concurrencia de la agenda: solicitudes solapadas del mismo técnico', () => {
+  // Regresión: dos altas (o reprogramaciones) simultáneas y solapadas del mismo técnico podían
+  // bloquearse mutuamente al comprobar la restricción de exclusión; PostgreSQL abortaba una con
+  // 40P01 (deadlock detected) tras esperar deadlock_timeout, y el usuario veía «error inesperado».
+  // Se usan clientes independientes que llaman a las RPC sin la capa de sesión de la aplicación,
+  // como dos dispositivos distintos: así las solicitudes llegan de verdad al mismo tiempo. Se compara
+  // el código SQL real (no el tipo traducido), porque el cliente también traduce 40P01 a conflicto.
+  const devices: SupabaseClient[] = []
+  /** 'ok' o el código SQLSTATE devuelto por el servidor. */
+  const outcome = async (c: SupabaseClient, fn: string, args: Record<string, unknown>) => {
+    const { error } = await c.rpc(fn, args)
+    return error ? String(error.code) : 'ok'
+  }
+  /** Respuestas de «horario ocupado»: exclusión (23P01) o comprobación previa (P0001). */
+  const busy = (code: string) => code === '23P01' || code === 'P0001'
+  const scheduleArgs = (startsAt: string, patient: string) => ({
+    p_patient_id: patient,
+    p_service_id: serviceId,
+    p_staff_id: staffId,
+    p_branch_id: branchId,
+    p_starts_at: startsAt,
+    p_duration_minutes: 30,
+    p_channel: 'telefono',
+    p_notes: null,
+    p_force: true,
+    p_request_id: randomUUID(),
+  })
+  const tally = (outcomes: string[]) =>
+    JSON.stringify(outcomes.reduce<Record<string, number>>((m, k) => ({ ...m, [k]: (m[k] ?? 0) + 1 }), {}))
+  const oneWinner = (o: string) => {
+    const r = o.split(',')
+    return r.filter((x) => x === 'ok').length === 1 && r.filter((x) => x !== 'ok').every(busy)
+  }
+
+  beforeAll(async () => {
+    for (let i = 0; i < 3; i++) {
+      const c = createClient(URL_LOCAL, PUBLISHABLE, { auth: { persistSession: false, autoRefreshToken: false } })
+      const { error } = await c.auth.signInWithPassword(admin)
+      if (error) throw error
+      devices.push(c)
+    }
+  })
+  afterAll(async () => {
+    await Promise.all(devices.map((c) => c.auth.signOut().catch(() => undefined)))
+  })
+
+  it('150 rondas de 2 altas simultáneas y solapadas: una cita y la otra recibe «horario ocupado»', async () => {
+    // Sin la serialización por técnico, entre 3 % y 8 % de las rondas terminaba en 40P01.
+    const outcomes: string[] = []
+    for (let round = 0; round < 150; round++) {
+      const at = inHours(600 + round)
+      const results = await Promise.all([
+        outcome(devices[0]!, 'schedule_appointment', scheduleArgs(at, patientId)),
+        outcome(devices[1]!, 'schedule_appointment', scheduleArgs(at, patient2)),
+      ])
+      outcomes.push([...results].sort().join(','))
+    }
+    expect(outcomes.every(oneWinner), tally(outcomes)).toBe(true)
+    const { count } = await db
+      .from('appointments')
+      .select('id', { count: 'exact', head: true })
+      .eq('staff_id', staffId)
+      .gte('starts_at', inHours(600))
+      .lt('starts_at', inHours(750))
+    expect(count).toBe(150)
+  })
+
+  it('60 rondas de 3 reprogramaciones simultáneas al mismo horario: solo una se aplica', async () => {
+    const outcomes: string[] = []
+    for (let round = 0; round < 60; round++) {
+      const base = 800 + round * 4
+      const ids: string[] = []
+      for (let i = 0; i < 3; i++) {
+        const { data, error } = await devices[0]!.rpc(
+          'schedule_appointment',
+          scheduleArgs(inHours(base + i), i % 2 ? patient2 : patientId),
+        )
+        if (error) throw error
+        ids.push(data as string)
+      }
+      const target = inHours(base + 3)
+      const results = await Promise.all(
+        ids.map((id, i) =>
+          outcome(devices[i]!, 'reschedule_appointment', {
+            p_id: id,
+            p_expected_version: 1,
+            p_starts_at: target,
+            p_staff_id: staffId,
+            p_branch_id: branchId,
+            p_duration_minutes: 30,
+            p_reason: 'Prueba de concurrencia',
+            p_force: true,
+          }),
+        ),
+      )
+      outcomes.push([...results].sort().join(','))
+      const { count } = await db
+        .from('appointments')
+        .select('id', { count: 'exact', head: true })
+        .eq('staff_id', staffId)
+        .eq('starts_at', target)
+      expect(count, `ronda ${round}`).toBe(1)
+    }
+    expect(outcomes.every(oneWinner), tally(outcomes)).toBe(true)
+  })
+})
+
 describe('hallazgo 1: recordatorios', () => {
   it('confirmar después del vencimiento no anula el pendiente', async () => {
     const id = await a.agenda.schedule(input({ startsAt: inHours(30) }))
