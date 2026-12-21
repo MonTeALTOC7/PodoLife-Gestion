@@ -107,7 +107,7 @@ export function PersonalPage() {
       <Alert tone="info" title="Datos sensibles">
         Los montos salariales no se muestran en listados: se consultan y editan en la ficha de cada persona. Las
         jornadas, descansos y ausencias de cada técnico definen la disponibilidad real de la agenda. Contratos y
-        asistencia se habilitan en la fase 5.
+        asistencia todavía no se registran en la aplicación.
       </Alert>
 
       {query.data && query.data.length > 0 && (

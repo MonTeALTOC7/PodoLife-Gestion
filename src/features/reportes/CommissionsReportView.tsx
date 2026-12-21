@@ -89,8 +89,8 @@ export function CommissionsReportView({ from, to }: { from: string; to: string }
         <div className="flex flex-col gap-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="max-w-2xl text-sm text-ink-600">
-              Calculadas con la regla vigente el día de cada venta. Las ventas anuladas restan su comisión. El pago se
-              liquidará en planilla (fase 5).
+              Calculadas con la regla vigente el día de cada venta. Las ventas anuladas restan su comisión. Se liquidan
+              al aprobar la planilla del período.
             </p>
             <ReportActions
               title="Comisiones por empleado"
