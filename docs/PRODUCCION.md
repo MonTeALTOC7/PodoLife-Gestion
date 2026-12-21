@@ -38,7 +38,14 @@ Abrir caja → cobrar una cita → registrar un gasto → revisar existencias �
 
 ## Respaldos
 
-- `Respaldo de la base de datos` corre todos los días a las 03:17 (Managua). También se puede ejecutar a mano. Guarda el esquema, los datos y los usuarios en un archivo cifrado con AES-256. El archivo se conserva 30 días como artefacto de Actions.
+- `Respaldo de la base de datos` guarda el esquema, los datos y los usuarios en un archivo cifrado con AES-256, después de restaurarlo en una base aislada y comprobar las filas de cada tabla. El archivo se conserva 30 días como artefacto de Actions y el resumen de cada ejecución muestra «Restauración verificada», tablas, filas y nombre del archivo.
+- Se intenta cuatro veces al día (03:17, 07:47, 13:23 y 19:41 en Managua). El primer intento que encuentra el día sin copia la hace; los demás terminan en segundos sin duplicarla. A mano (`Run workflow`) siempre respalda; antes de aplicar migraciones también.
+- `Vigía de respaldos` no depende de un único horario: corre cada 3 h, con cada cambio en `main` y al terminar la CI o un respaldo.
+  - Si falta la copia de hoy, la lanza, salvo antes de las 04:00, con un respaldo en curso o con un intento en las 6 h anteriores.
+  - Si el último respaldo falló o pasan más de 26 h sin copia verificada, abre la alerta «Alerta: respaldo de la base de datos» en Issues. GitHub la notifica por correo a quien vigila el repositorio, y se cierra sola cuando vuelve a haber copia.
+  - Reactiva los flujos programados, que GitHub desactiva en repositorios públicos tras 60 días sin actividad.
+  - En un pull request solo simula.
+- La clínica no tiene que hacer nada. Quien administra el repositorio debe tener activas las notificaciones de GitHub (Watch → All activity, que es lo predeterminado para el dueño).
 - Restaurar: descargue el artefacto y ejecute `gpg -d respaldo.tar.gz.gpg | tar xz`. Cargue `esquema.sql`, `usuarios.sql` y `datos.sql` con `psql` en un proyecto vacío.
 - El plan gratuito de Supabase no incluye restauración a un punto en el tiempo, y Supabase pausa los proyectos gratuitos que pasan 7 días sin actividad. Que el respaldo diario evite esa pausa no está verificado: si el proyecto se pausa, se reactiva desde el panel de Supabase sin perder datos.
 
