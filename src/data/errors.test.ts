@@ -34,6 +34,14 @@ describe('toAppError', () => {
     const redactado = toAppError({ code: '23P01', message: 'El técnico ya tiene una cita en ese horario.' })
     expect(redactado.message).toBe('El técnico ya tiene una cita en ese horario.')
   })
+  it('traduce la contención entre transacciones (bloqueo mutuo, serialización) a conflicto', () => {
+    for (const code of ['40P01', '40001']) {
+      const e = toAppError({ code, message: 'deadlock detected' })
+      expect(e.kind).toBe('conflict')
+      expect(e.message).not.toMatch(/deadlock/)
+      expect(e.detail).toBe('deadlock detected')
+    }
+  })
   it('reconoce errores de red', () => {
     expect(toAppError(new TypeError('Failed to fetch')).kind).toBe('network')
   })
