@@ -33,6 +33,30 @@ Cada paso marcado con 🔒 requiere la autorización del propietario.
    - sincronización en tiempo real entre dos sesiones.
    - Sin los secretos `PODOLIFE_ADMIN_EMAIL`/`PODOLIFE_ADMIN_PASSWORD` solo corre las comprobaciones públicas (sitio, cabeceras, PWA, RLS sin sesión) y marca las demás como omitidas.
 
+## Costo cero en Netlify (plan gratuito: 300 créditos al mes, límite estricto)
+
+Al agotarse los créditos, Netlify **pausa el sitio** hasta el siguiente ciclo: el plan gratuito no permite comprar más. Avisa por correo al 50 %, 75 % y 100 %.
+
+| Concepto | Créditos | Uso normal estimado de la clínica (1 sucursal, 2–4 equipos) |
+|---|---|---|
+| Publicación de producción (cada fusión a `main` que construye) | 15 c/u | 1–2 al mes → 15–30 |
+| Vistas previas de PR y ramas | 0 | 0 |
+| Peticiones web | 2 por 10 000 | ~15 000/mes (aperturas de la app, `index.html`, `sw.js`) → ~3 |
+| Ancho de banda | 20 por GB | ~0,7 MB por equipo y actualización + revalidaciones → < 0,1 GB → ≤ 2 |
+| Función programada del vigía (cada 3 h) | 10 por GB-hora | ~240 ejecuciones de < 1 s → < 1 |
+| **Total estimado** | | **≈ 20–40 créditos/mes (7–13 %)** |
+
+Los datos de la clínica viajan directo entre el navegador y Supabase: no pasan por Netlify ni consumen sus créditos.
+
+Controles:
+
+- **Build omitido sin cambios del sitio:** `scripts/netlify/omitir-build.sh` (en `netlify.toml`, `[build] ignore`) no construye ni publica cuando solo cambian documentación, pruebas, `supabase/`, `scripts/`, `.github/` o archivos `.md`. Ante la duda, construye.
+- **Publicaciones agrupadas:** fusionar a `main` solo versiones completas y probadas; las correcciones pequeñas se acumulan en un PR. Las vistas previas no cuestan créditos.
+- **Caché PWA más liviana:** no se precargan la librería de Excel ni las tipografías de alfabetos que la clínica no usa; se descargan solo si se necesitan. Cada actualización baja de ~1,1 MB a ~0,7 MB por equipo.
+- **Margen:** con 300 créditos caben hasta 19 publicaciones al mes; el uso normal deja más de 85 % libre.
+
+**Contingencia gratuita (no activada):** GitHub Pages del mismo repositorio. La configuración ya admite subruta (`BASE_PATH`, ver `demo-pages.yml`). Limitaciones: no permite cabeceras propias (CSP, `X-Frame-Options`), requiere copiar `index.html` a `404.html` para las rutas de la SPA, no tiene funciones programadas, exige agregar la nueva URL en la autenticación de Supabase, y sus condiciones de uso restringen sitios orientados a comercio o software como servicio, por lo que solo sirve como respaldo temporal. Cloudflare queda excluido por las reglas del proyecto.
+
 ## Tareas del propietario del repositorio (no de la clínica)
 
 1. **Reloj del vigía:** GitHub → Settings → Developer settings → Fine-grained tokens → nuevo token, solo el repositorio `PodoLife-Gestion`, permiso «Actions: Read and write», vencimiento de hasta un año. Guardarlo en Netlify → Site configuration → Environment variables como `RESPALDO_GITHUB_TOKEN` (alcance «Functions») y volver a publicar el último despliegue. Comprobar en Netlify → Logs → Functions que `vigia-respaldo` registra «Vigía de respaldos solicitado.» y en Actions una ejecución `workflow_dispatch` del vigía. Renovar el token antes de que venza.

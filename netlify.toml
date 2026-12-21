@@ -11,6 +11,9 @@
 [build]
   command = "npm run build"
   publish = "dist"
+  # Costo cero: cada publicación de producción consume 15 de los 300 créditos mensuales gratuitos.
+  # No se construye cuando solo cambian documentación, pruebas, base de datos, respaldos o flujos.
+  ignore = "bash ./scripts/netlify/omitir-build.sh"
 
 [build.environment]
   NODE_VERSION = "22"
