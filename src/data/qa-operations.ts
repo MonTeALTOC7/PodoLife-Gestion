@@ -1,0 +1,1038 @@
+/**
+ * Réplica en memoria (modo QA, datos ficticios) de las fases 4 y 5: compras, gastos, caja,
+ * adelantos y planilla. Sigue las funciones SQL (mismas validaciones, numeración, idempotencia y
+ * saldos). La fuente de verdad real es PostgreSQL. Simplificación: las ventas se asocian a la caja
+ * por sucursal y hora (en la base de datos se ligan al confirmarse).
+ */
+import type { Branch, InventoryDocumentInput, ItemRow, PaymentMethod, StaffMember, Warehouse } from '@/types/domain'
+import type {
+  Advance,
+  CashFlowSource,
+  CashSession,
+  CashSummary,
+  Expense,
+  PayrollLine,
+  PayrollPreviewRow,
+  PayrollRun,
+  Purchase,
+  Supplier,
+} from '@/types/operations'
+import { AppError } from './errors'
+import type { OperationsGateway } from './gateway'
+import { stable, type QaCommission, type QaSale } from './qa-commerce'
+
+interface QaExpense extends Omit<Expense, 'branchName' | 'paymentMethodName' | 'supplierName' | 'amount'> {
+  amount: number
+  sessionId: string | null
+  voidSessionId: string | null
+  fingerprint: string
+  requestId: string
+}
+interface QaPurchasePayment {
+  id: string
+  entryType: 'pago' | 'reversa'
+  paymentMethodId: string
+  amount: number
+  paidOn: string
+  reference: string | null
+  sessionId: string | null
+  requestId: string | null
+  createdAt: string
+}
+interface QaPurchase {
+  id: string
+  number: string
+  supplierId: string
+  branchId: string
+  warehouseId: string
+  businessDate: string
+  invoiceRef: string | null
+  notes: string | null
+  total: number
+  status: 'registrada' | 'anulada'
+  voidReason: string | null
+  lines: { lineNo: number; itemId: string; quantity: number; unitCost: number; lineTotal: number }[]
+  payments: QaPurchasePayment[]
+  requestId: string
+  fingerprint: string
+}
+interface QaSession {
+  id: string
+  number: string
+  branchId: string
+  status: 'abierta' | 'cerrada'
+  openedAt: string
+  openingCash: number
+  closedAt: string | null
+  expectedCash: number | null
+  countedCash: number | null
+  notes: string | null
+  summary: CashSummary | null
+}
+interface QaCashMovement {
+  id: string
+  sessionId: string
+  kind: 'ingreso' | 'egreso'
+  amount: number
+  reason: string
+  requestId: string
+  createdAt: string
+}
+interface QaAdvance {
+  id: string
+  number: string
+  staffId: string
+  branchId: string
+  businessDate: string
+  amount: number
+  paymentMethodId: string
+  reference: string | null
+  notes: string | null
+  status: 'registrado' | 'anulado'
+  voidReason: string | null
+  sessionId: string | null
+  voidSessionId: string | null
+  requestId: string
+  fingerprint: string
+  createdAt: string
+  voidedAt: string | null
+}
+interface QaPayrollLine extends Omit<PayrollLine, 'paid' | 'payments'> {
+  voided: boolean
+  advanceDeductions: { advanceId: string; amount: number }[]
+  payments: {
+    id: string
+    paymentMethodId: string
+    amount: number
+    paidOn: string
+    reference: string | null
+    sessionId: string | null
+    requestId: string
+    createdAt: string
+  }[]
+}
+interface QaRun extends Omit<PayrollRun, 'lines'> {
+  requestId: string
+  fingerprint: string
+  lines: QaPayrollLine[]
+}
+
+export interface QaOperationsState {
+  counters: Record<string, number>
+  suppliers: Supplier[]
+  expenses: QaExpense[]
+  purchases: QaPurchase[]
+  sessions: QaSession[]
+  movements: QaCashMovement[]
+  advances: QaAdvance[]
+  runs: QaRun[]
+  /** Comisión liquidada → línea de planilla. */
+  settled: Record<string, string>
+}
+
+export function emptyOperations(): QaOperationsState {
+  return {
+    counters: {},
+    suppliers: [],
+    expenses: [],
+    purchases: [],
+    sessions: [],
+    movements: [],
+    advances: [],
+    runs: [],
+    settled: {},
+  }
+}
+
+export interface OperationsHost {
+  items: ItemRow[]
+  staff: StaffMember[]
+  branches: Branch[]
+  warehouses: Warehouse[]
+  paymentMethods: PaymentMethod[]
+  salary: (staffId: string, on: string) => { monthly: number | null; divisor: number } | null
+  ops: QaOperationsState
+  commerce: { post(input: InventoryDocumentInput): string; sales(): QaSale[]; commissions(): QaCommission[] }
+  /** Instantánea y restauración del estado comercial (inventario) para las transacciones. */
+  snapshotCommerce(): () => void
+}
+
+const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100
+const money = (n: number) => round2(n).toFixed(2)
+const fail = (message: string, kind: 'invalid' | 'conflict' = 'invalid'): never => {
+  throw new AppError(kind, message)
+}
+const isMoney = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && round2(n) === n
+
+export function createQaOperations(
+  host: () => OperationsHost,
+  io: { guard: () => Promise<void>; persist: () => void; today: () => string; newId: () => string },
+): OperationsGateway {
+  const o = () => host().ops
+
+  function tx<T>(fn: () => T): T {
+    const snapshot = structuredClone(o())
+    const restoreCommerce = host().snapshotCommerce()
+    try {
+      const result = fn()
+      io.persist()
+      return result
+    } catch (error) {
+      Object.assign(o(), snapshot)
+      restoreCommerce()
+      throw error
+    }
+  }
+  function nextNumber(series: string, prefix: string) {
+    const n = (o().counters[series] ?? 0) + 1
+    o().counters[series] = n
+    return `${prefix}-${String(n).padStart(6, '0')}`
+  }
+  const now = () => new Date().toISOString()
+  const openSession = (branchId: string) => o().sessions.find((s) => s.branchId === branchId && s.status === 'abierta')
+  const method = (id: string, reference?: string | null) => {
+    const m = host().paymentMethods.find((x) => x.id === id && x.isActive)
+    if (!m) fail('Seleccione un medio de pago activo.')
+    if (m!.requiresReference && !(reference ?? '').trim()) fail(`«${m!.name}» requiere referencia.`)
+    return m!
+  }
+  const methodName = (id: string | null) => host().paymentMethods.find((m) => m.id === id)?.name ?? 'Efectivo (manual)'
+  const methodKind = (id: string | null) => host().paymentMethods.find((m) => m.id === id)?.kind ?? 'efectivo'
+  /** El efectivo exige caja abierta; los demás medios se ligan a la caja si la hay. */
+  const cashLink = (branchId: string, methodId: string) => {
+    const session = openSession(branchId)?.id ?? null
+    if (!session && methodKind(methodId) === 'efectivo')
+      fail('La caja de la sucursal está cerrada: ábrala para registrar efectivo.')
+    return session
+  }
+  const branch = (id: string) => {
+    const b = host().branches.find((x) => x.id === id && x.isActive)
+    if (!b) fail('Seleccione una sucursal activa.')
+    return b!
+  }
+  const staffName = (id: string) => host().staff.find((s) => s.id === id)?.fullName ?? ''
+  const notFuture = (date: string) => {
+    if (date > io.today()) fail('La fecha no puede ser futura.')
+  }
+  const idempotent = <T extends { requestId: string; fingerprint: string; id: string }>(
+    list: T[],
+    requestId: string,
+    fingerprint: string,
+  ) => {
+    const existing = list.find((x) => x.requestId === requestId)
+    if (existing && existing.fingerprint !== fingerprint) {
+      fail('El identificador ya se usó para otra operación con datos distintos.', 'conflict')
+    }
+    return existing?.id ?? null
+  }
+
+  // ─── Caja: flujos derivados de los registros (sin duplicarlos).
+  function flows(session: QaSession) {
+    const inWindow = (at: string | null) =>
+      at !== null && at >= session.openedAt && (session.closedAt === null || at <= session.closedAt)
+    const out: { source: CashFlowSource; methodId: string | null; amount: number }[] = []
+    for (const s of host().commerce.sales()) {
+      if (s.branchId !== session.branchId) continue
+      for (const p of s.payments) {
+        if (inWindow(s.soldAt)) out.push({ source: 'venta', methodId: p.paymentMethodId, amount: p.amount })
+        if (s.status === 'anulada' && inWindow(s.voidedAt)) {
+          out.push({ source: 'anulacion_venta', methodId: p.paymentMethodId, amount: -p.amount })
+        }
+      }
+    }
+    for (const e of o().expenses) {
+      if (e.sessionId === session.id) out.push({ source: 'gasto', methodId: e.paymentMethodId, amount: -e.amount })
+      if (e.voidSessionId === session.id) {
+        out.push({ source: 'anulacion_gasto', methodId: e.paymentMethodId, amount: e.amount })
+      }
+    }
+    for (const pu of o().purchases) {
+      for (const p of pu.payments) {
+        if (p.sessionId !== session.id) continue
+        out.push({
+          source: p.entryType === 'pago' ? 'pago_compra' : 'reversa_compra',
+          methodId: p.paymentMethodId,
+          amount: -p.amount,
+        })
+      }
+    }
+    for (const m of o().movements) {
+      if (m.sessionId !== session.id) continue
+      out.push({
+        source: m.kind === 'ingreso' ? 'ingreso_manual' : 'egreso_manual',
+        methodId: null,
+        amount: m.kind === 'ingreso' ? m.amount : -m.amount,
+      })
+    }
+    for (const a of o().advances) {
+      if (a.sessionId === session.id) out.push({ source: 'adelanto', methodId: a.paymentMethodId, amount: -a.amount })
+      if (a.voidSessionId === session.id) {
+        out.push({ source: 'anulacion_adelanto', methodId: a.paymentMethodId, amount: a.amount })
+      }
+    }
+    for (const run of o().runs) {
+      for (const l of run.lines) {
+        for (const p of l.payments) {
+          if (p.sessionId === session.id) {
+            out.push({ source: 'pago_planilla', methodId: p.paymentMethodId, amount: -p.amount })
+          }
+        }
+      }
+    }
+    return out
+  }
+  function summary(session: QaSession): CashSummary {
+    const f = flows(session).map((x) => ({ ...x, kind: methodKind(x.methodId), name: methodName(x.methodId) }))
+    const cash = f.filter((x) => x.kind === 'efectivo')
+    const byMethod = new Map<string, { kind: string; in: number; out: number }>()
+    for (const x of f) {
+      const m = byMethod.get(x.name) ?? { kind: x.kind, in: 0, out: 0 }
+      if (x.amount > 0) m.in += x.amount
+      else m.out -= x.amount
+      byMethod.set(x.name, m)
+    }
+    const bySource = new Map<CashFlowSource, { count: number; amount: number }>()
+    for (const x of f) {
+      const s = bySource.get(x.source) ?? { count: 0, amount: 0 }
+      s.count += 1
+      s.amount += x.amount
+      bySource.set(x.source, s)
+    }
+    const cashIn = cash.filter((x) => x.amount > 0).reduce((a, x) => a + x.amount, 0)
+    const cashOut = -cash.filter((x) => x.amount < 0).reduce((a, x) => a + x.amount, 0)
+    return {
+      openingCash: money(session.openingCash),
+      cashIn: money(cashIn),
+      cashOut: money(cashOut),
+      expectedCash: money(session.openingCash + cashIn - cashOut),
+      byMethod: [...byMethod.entries()]
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([method, m]) => ({ method, kind: m.kind, in: money(m.in), out: money(m.out), net: money(m.in - m.out) })),
+      bySource: [...bySource.entries()]
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([source, s]) => ({ source, count: s.count, amount: money(s.amount) })),
+    }
+  }
+
+  // ─── Planilla.
+  const advanceBalance = (a: QaAdvance) =>
+    round2(
+      a.amount -
+        o()
+          .runs.flatMap((r) => r.lines)
+          .filter((l) => !l.voided)
+          .flatMap((l) => l.advanceDeductions)
+          .filter((d) => d.advanceId === a.id)
+          .reduce((s, d) => s + d.amount, 0),
+    )
+  const unsettledCommissions = (staffId: string, until: string) =>
+    host()
+      .commerce.commissions()
+      .filter((c) => c.staffId === staffId && !o().settled[c.id] && c.businessDate <= until)
+  const overlaps = (staffId: string, start: string, end: string) =>
+    o().runs.some((r) =>
+      r.lines.some((l) => l.staffId === staffId && !l.voided && l.periodStart <= end && l.periodEnd >= start),
+    )
+  function defaultDays(start: string, end: string, divisor: number, staff: StaffMember) {
+    const [y, m] = start.split('-').map(Number) as [number, number]
+    const monthEnd = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10)
+    const hire = staff.hireDate ?? null
+    if (start.endsWith('-01') && end === monthEnd && (!hire || hire <= start)) return divisor
+    const from = hire && hire > start ? hire : start
+    const to = end
+    const days = Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000) + 1
+    return Math.max(0, Math.min(divisor, days))
+  }
+
+  return {
+    async suppliers() {
+      await io.guard()
+      return [...o().suppliers].sort((a, b) => a.name.localeCompare(b.name))
+    },
+    async saveSupplier(id, input) {
+      await io.guard()
+      return tx(() => {
+        const nameValue = input.name.trim()
+        if (!nameValue) fail('Escriba el nombre del proveedor.')
+        if (o().suppliers.some((s) => s.id !== id && s.name.toLowerCase() === nameValue.toLowerCase())) {
+          fail('Ya existe un proveedor con ese nombre.')
+        }
+        const data = {
+          name: nameValue,
+          phone: input.phone?.trim() || null,
+          taxId: input.taxId?.trim() || null,
+          notes: input.notes?.trim() || null,
+          isActive: input.isActive ?? true,
+        }
+        if (id) {
+          const s = o().suppliers.find((x) => x.id === id)
+          if (!s) fail('No se encontró el proveedor.')
+          Object.assign(s!, data)
+          return id
+        }
+        const newIdValue = io.newId()
+        o().suppliers.push({ id: newIdValue, ...data })
+        return newIdValue
+      })
+    },
+
+    async expenses({ from, to }) {
+      await io.guard()
+      return o()
+        .expenses.filter((e) => e.businessDate >= from && e.businessDate <= to)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        .map((e) => ({
+          id: e.id,
+          number: e.number,
+          branchId: e.branchId,
+          branchName: host().branches.find((b) => b.id === e.branchId)?.name ?? '',
+          businessDate: e.businessDate,
+          category: e.category,
+          description: e.description,
+          amount: money(e.amount),
+          paymentMethodId: e.paymentMethodId,
+          paymentMethodName: methodName(e.paymentMethodId),
+          reference: e.reference,
+          supplierId: e.supplierId,
+          supplierName: o().suppliers.find((s) => s.id === e.supplierId)?.name ?? null,
+          status: e.status,
+          voidReason: e.voidReason,
+          createdAt: e.createdAt,
+        }))
+    },
+    async recordExpense(input) {
+      await io.guard()
+      return tx(() => {
+        const fp = stable({ ...input, requestId: undefined })
+        const existing = idempotent(o().expenses, input.requestId, fp)
+        if (existing) return existing
+        branch(input.branchId)
+        const date = input.businessDate ?? io.today()
+        notFuture(date)
+        if (!input.category.trim()) fail('Indique la categoría del gasto.')
+        if (!input.description.trim()) fail('Describa el gasto.')
+        if (!isMoney(input.amount) || input.amount <= 0) fail('Indique un monto válido.')
+        method(input.paymentMethodId, input.reference)
+        const id = io.newId()
+        o().expenses.push({
+          id,
+          number: nextNumber('gasto', 'G'),
+          branchId: input.branchId,
+          businessDate: date,
+          category: input.category.trim(),
+          description: input.description.trim(),
+          amount: input.amount,
+          paymentMethodId: input.paymentMethodId,
+          reference: input.reference?.trim() || null,
+          supplierId: input.supplierId ?? null,
+          status: 'registrado',
+          voidReason: null,
+          createdAt: now(),
+          sessionId: cashLink(input.branchId, input.paymentMethodId),
+          voidSessionId: null,
+          fingerprint: fp,
+          requestId: input.requestId,
+        })
+        return id
+      })
+    },
+    async voidExpense(id, reason) {
+      await io.guard()
+      tx(() => {
+        const e = o().expenses.find((x) => x.id === id)
+        if (!e) fail('No se encontró el gasto.')
+        if (e!.status === 'anulado') return
+        if (reason.trim().length < 5) fail('Indique el motivo de la anulación (mínimo 5 caracteres).')
+        e!.status = 'anulado'
+        e!.voidReason = reason.trim()
+        e!.voidSessionId = e!.sessionId ? cashLink(e!.branchId, e!.paymentMethodId) : null
+      })
+    },
+
+    async purchases({ from, to }) {
+      await io.guard()
+      return o()
+        .purchases.filter((p) => p.businessDate >= from && p.businessDate <= to)
+        .reverse()
+        .map((p): Purchase => {
+          const paid = round2(p.payments.reduce((s, x) => s + x.amount, 0))
+          return {
+            id: p.id,
+            number: p.number,
+            supplierId: p.supplierId,
+            supplierName: o().suppliers.find((s) => s.id === p.supplierId)?.name ?? '',
+            branchId: p.branchId,
+            warehouseId: p.warehouseId,
+            warehouseName: host().warehouses.find((w) => w.id === p.warehouseId)?.name ?? '',
+            businessDate: p.businessDate,
+            invoiceRef: p.invoiceRef,
+            notes: p.notes,
+            total: money(p.total),
+            paid: money(paid),
+            balance: p.status === 'anulada' ? '0.00' : money(p.total - paid),
+            status: p.status,
+            voidReason: p.voidReason,
+            lines: p.lines.map((l) => ({
+              lineNo: l.lineNo,
+              itemId: l.itemId,
+              itemName: host().items.find((i) => i.id === l.itemId)?.name ?? '',
+              quantity: String(l.quantity),
+              unitCost: l.unitCost.toFixed(4),
+              lineTotal: money(l.lineTotal),
+            })),
+            payments: p.payments.map((x) => ({
+              id: x.id,
+              entryType: x.entryType,
+              paymentMethodName: methodName(x.paymentMethodId),
+              amount: money(x.amount),
+              paidOn: x.paidOn,
+              reference: x.reference,
+            })),
+          }
+        })
+    },
+    async recordPurchase(input) {
+      await io.guard()
+      return tx(() => {
+        const fp = stable({ ...input, requestId: undefined })
+        const existing = idempotent(o().purchases, input.requestId, fp)
+        if (existing) return existing
+        if (!o().suppliers.some((s) => s.id === input.supplierId && s.isActive)) fail('Seleccione un proveedor activo.')
+        const wh = host().warehouses.find((w) => w.id === input.warehouseId && w.isActive)
+        if (!wh) fail('Seleccione un almacén activo.')
+        const date = input.businessDate ?? io.today()
+        notFuture(date)
+        if (input.lines.length === 0) fail('Agregue al menos un artículo.')
+        input.lines.forEach((l, i) => {
+          if (!(l.quantity > 0)) fail(`Línea ${i + 1}: la cantidad debe ser mayor que cero.`)
+          if (!(l.unitCost >= 0)) fail(`Línea ${i + 1}: indique el costo unitario de compra.`)
+        })
+        const number = nextNumber('compra', 'C')
+        host().commerce.post({
+          requestId: `compra:${input.requestId}`,
+          kind: 'entrada',
+          warehouseId: wh!.id,
+          reference: number,
+          notes: `Compra ${number}`,
+          lines: input.lines.map((l) => ({ itemId: l.itemId, quantity: l.quantity, unitCost: l.unitCost })),
+        })
+        const lines = input.lines.map((l, i) => ({
+          lineNo: i + 1,
+          itemId: l.itemId,
+          quantity: l.quantity,
+          unitCost: l.unitCost,
+          lineTotal: round2(l.quantity * l.unitCost),
+        }))
+        const purchase: QaPurchase = {
+          id: io.newId(),
+          number,
+          supplierId: input.supplierId,
+          branchId: wh!.branchId,
+          warehouseId: wh!.id,
+          businessDate: date,
+          invoiceRef: input.invoiceRef?.trim() || null,
+          notes: input.notes?.trim() || null,
+          total: round2(lines.reduce((s, l) => s + l.lineTotal, 0)),
+          status: 'registrada',
+          voidReason: null,
+          lines,
+          payments: [],
+          requestId: input.requestId,
+          fingerprint: fp,
+        }
+        o().purchases.push(purchase)
+        input.payments.forEach((p, i) =>
+          pay(purchase, `${input.requestId}:${i}`, p.paymentMethodId, p.amount, p.reference ?? null, date),
+        )
+        return purchase.id
+      })
+    },
+    async payPurchase(input) {
+      await io.guard()
+      return tx(() => {
+        const p = o().purchases.find((x) => x.id === input.purchaseId)
+        if (!p) fail('No se encontró la compra.')
+        const existing = p!.payments.find((x) => x.requestId === input.requestId)
+        if (existing) return existing.id
+        if (p!.status !== 'registrada') fail('La compra está anulada.')
+        return pay(p!, input.requestId, input.paymentMethodId, input.amount, input.reference ?? null, io.today())
+      })
+    },
+    async voidPurchase(id, reason) {
+      await io.guard()
+      tx(() => {
+        const p = o().purchases.find((x) => x.id === id)
+        if (!p) fail('No se encontró la compra.')
+        if (p!.status === 'anulada') return
+        if (reason.trim().length < 5) fail('Indique el motivo de la anulación (mínimo 5 caracteres).')
+        host().commerce.post({
+          requestId: `anula-compra:${p!.id}`,
+          kind: 'devolucion_proveedor',
+          warehouseId: p!.warehouseId,
+          reason: `Anulación de la compra ${p!.number}: ${reason.trim()}`,
+          reference: p!.number,
+          lines: p!.lines.map((l) => ({ itemId: l.itemId, quantity: l.quantity })),
+        })
+        for (const x of p!.payments.filter((y) => y.entryType === 'pago')) {
+          p!.payments.push({
+            id: io.newId(),
+            entryType: 'reversa',
+            paymentMethodId: x.paymentMethodId,
+            amount: -x.amount,
+            paidOn: io.today(),
+            reference: x.reference,
+            sessionId: x.sessionId ? cashLink(p!.branchId, x.paymentMethodId) : null,
+            requestId: null,
+            createdAt: now(),
+          })
+        }
+        p!.status = 'anulada'
+        p!.voidReason = reason.trim()
+      })
+    },
+    async purchasesExpensesReport({ from, to, branchId }) {
+      await io.guard()
+      const inScope = (b: string) => !branchId || b === branchId
+      const exps = o().expenses.filter(
+        (e) => e.status === 'registrado' && e.businessDate >= from && e.businessDate <= to && inScope(e.branchId),
+      )
+      const purs = o().purchases.filter(
+        (p) => p.status === 'registrada' && p.businessDate >= from && p.businessDate <= to && inScope(p.branchId),
+      )
+      const group = <T>(list: T[], key: (x: T) => string, amount: (x: T) => number) => {
+        const m = new Map<string, { count: number; amount: number }>()
+        for (const x of list) {
+          const g = m.get(key(x)) ?? { count: 0, amount: 0 }
+          g.count += 1
+          g.amount += amount(x)
+          m.set(key(x), g)
+        }
+        return [...m.entries()].sort((a, b) => b[1].amount - a[1].amount)
+      }
+      return {
+        expensesTotal: money(exps.reduce((s, e) => s + e.amount, 0)),
+        expensesCount: exps.length,
+        purchasesTotal: money(purs.reduce((s, p) => s + p.total, 0)),
+        purchasesCount: purs.length,
+        byCategory: group(
+          exps,
+          (e) => e.category,
+          (e) => e.amount,
+        ).map(([category, g]) => ({
+          category,
+          count: g.count,
+          amount: money(g.amount),
+        })),
+        bySupplier: group(
+          purs,
+          (p) => o().suppliers.find((s) => s.id === p.supplierId)?.name ?? '',
+          (p) => p.total,
+        ).map(([supplier, g]) => ({ supplier, count: g.count, amount: money(g.amount) })),
+        payables: o()
+          .purchases.filter((p) => p.status === 'registrada' && inScope(p.branchId))
+          .map((p) => ({ p, balance: round2(p.total - p.payments.reduce((s, x) => s + x.amount, 0)) }))
+          .filter((x) => x.balance > 0)
+          .map(({ p, balance }) => ({
+            purchaseId: p.id,
+            number: p.number,
+            supplier: o().suppliers.find((s) => s.id === p.supplierId)?.name ?? '',
+            date: p.businessDate,
+            total: money(p.total),
+            balance: money(balance),
+          })),
+      }
+    },
+
+    async cashSessions() {
+      await io.guard()
+      return [...o().sessions].reverse().map(
+        (s): CashSession => ({
+          id: s.id,
+          number: s.number,
+          branchId: s.branchId,
+          branchName: host().branches.find((b) => b.id === s.branchId)?.name ?? '',
+          status: s.status,
+          openedAt: s.openedAt,
+          openingCash: money(s.openingCash),
+          closedAt: s.closedAt,
+          expectedCash: s.expectedCash === null ? null : money(s.expectedCash),
+          countedCash: s.countedCash === null ? null : money(s.countedCash),
+          difference: s.countedCash === null ? null : money(s.countedCash - s.expectedCash!),
+          notes: s.notes,
+          summary: s.summary,
+        }),
+      )
+    },
+    async cashSummary(sessionId) {
+      await io.guard()
+      const s = o().sessions.find((x) => x.id === sessionId)
+      if (!s) fail('No se encontró la caja.')
+      return summary(s!)
+    },
+    async openCash({ branchId, openingCash, notes }) {
+      await io.guard()
+      return tx(() => {
+        branch(branchId)
+        if (!isMoney(openingCash) || openingCash < 0) fail('Indique el efectivo inicial (puede ser 0).')
+        if (openSession(branchId)) fail('Ya hay una caja abierta en esta sucursal.', 'conflict')
+        const id = io.newId()
+        o().sessions.push({
+          id,
+          number: nextNumber('caja', 'CJ'),
+          branchId,
+          status: 'abierta',
+          openedAt: now(),
+          openingCash,
+          closedAt: null,
+          expectedCash: null,
+          countedCash: null,
+          notes: notes?.trim() || null,
+          summary: null,
+        })
+        return id
+      })
+    },
+    async cashMovement(input) {
+      await io.guard()
+      return tx(() => {
+        const existing = o().movements.find((m) => m.requestId === input.requestId)
+        if (existing) return existing.id
+        const s = o().sessions.find((x) => x.id === input.sessionId)
+        if (!s || s.status !== 'abierta') fail('La caja no está abierta.')
+        if (!isMoney(input.amount) || input.amount <= 0) fail('Indique un monto válido.')
+        if (input.reason.trim().length < 3) fail('Indique el motivo del movimiento.')
+        const id = io.newId()
+        o().movements.push({ ...input, id, reason: input.reason.trim(), createdAt: now() })
+        return id
+      })
+    },
+    async closeCash({ sessionId, countedCash, notes }) {
+      await io.guard()
+      tx(() => {
+        const s = o().sessions.find((x) => x.id === sessionId)
+        if (!s) fail('No se encontró la caja.')
+        if (s!.status === 'cerrada') return
+        if (!isMoney(countedCash) || countedCash < 0) fail('Indique el efectivo contado.')
+        const sum = summary(s!)
+        Object.assign(s!, {
+          status: 'cerrada',
+          closedAt: now(),
+          expectedCash: Number(sum.expectedCash),
+          countedCash,
+          summary: sum,
+          notes: notes?.trim() || s!.notes,
+        })
+      })
+    },
+
+    async advances() {
+      await io.guard()
+      return [...o().advances].reverse().map(
+        (a): Advance => ({
+          id: a.id,
+          number: a.number,
+          staffId: a.staffId,
+          staffName: staffName(a.staffId),
+          branchId: a.branchId,
+          businessDate: a.businessDate,
+          amount: money(a.amount),
+          balance: a.status === 'anulado' ? '0.00' : money(advanceBalance(a)),
+          paymentMethodName: methodName(a.paymentMethodId),
+          reference: a.reference,
+          notes: a.notes,
+          status: a.status,
+          voidReason: a.voidReason,
+        }),
+      )
+    },
+    async recordAdvance(input) {
+      await io.guard()
+      return tx(() => {
+        const fp = stable({ ...input, requestId: undefined })
+        const existing = idempotent(o().advances, input.requestId, fp)
+        if (existing) return existing
+        if (!host().staff.some((s) => s.id === input.staffId && s.isActive)) fail('Seleccione un empleado activo.')
+        branch(input.branchId)
+        if (!isMoney(input.amount) || input.amount <= 0) fail('Indique un monto válido.')
+        method(input.paymentMethodId, input.reference)
+        const id = io.newId()
+        o().advances.push({
+          id,
+          number: nextNumber('adelanto', 'AD'),
+          staffId: input.staffId,
+          branchId: input.branchId,
+          businessDate: io.today(),
+          amount: input.amount,
+          paymentMethodId: input.paymentMethodId,
+          reference: input.reference?.trim() || null,
+          notes: input.notes?.trim() || null,
+          status: 'registrado',
+          voidReason: null,
+          sessionId: cashLink(input.branchId, input.paymentMethodId),
+          voidSessionId: null,
+          requestId: input.requestId,
+          fingerprint: fp,
+          createdAt: now(),
+          voidedAt: null,
+        })
+        return id
+      })
+    },
+    async voidAdvance(id, reason) {
+      await io.guard()
+      tx(() => {
+        const a = o().advances.find((x) => x.id === id)
+        if (!a) fail('No se encontró el adelanto.')
+        if (a!.status === 'anulado') return
+        if (reason.trim().length < 5) fail('Indique el motivo de la anulación (mínimo 5 caracteres).')
+        if (advanceBalance(a!) !== a!.amount) fail('El adelanto ya se descontó en una planilla: no se puede anular.')
+        Object.assign(a!, {
+          status: 'anulado',
+          voidReason: reason.trim(),
+          voidedAt: now(),
+          voidSessionId: a!.sessionId ? cashLink(a!.branchId, a!.paymentMethodId) : null,
+        })
+      })
+    },
+
+    async payrollPreview({ periodStart, periodEnd }) {
+      await io.guard()
+      return host()
+        .staff.filter(
+          (s) =>
+            (!s.hireDate || s.hireDate <= periodEnd) &&
+            (s.isActive ||
+              unsettledCommissions(s.id, periodEnd).length > 0 ||
+              o().advances.some((a) => a.staffId === s.id && a.status === 'registrado' && advanceBalance(a) > 0)),
+        )
+        .sort((a, b) => a.fullName.localeCompare(b.fullName))
+        .map((s): PayrollPreviewRow => {
+          const comp = host().salary(s.id, periodEnd)
+          const days = comp ? defaultDays(periodStart, periodEnd, comp.divisor, s) : null
+          return {
+            staffId: s.id,
+            staffName: s.fullName,
+            roleTitle: s.roleTitle ?? null,
+            monthlyBaseSalary: comp?.monthly === null || !comp ? null : money(comp.monthly),
+            salaryDayDivisor: comp?.divisor ?? null,
+            days: days === null ? null : String(days),
+            ordinary:
+              comp && comp.monthly !== null && days !== null ? money((comp.monthly / comp.divisor) * days) : null,
+            commissions: money(unsettledCommissions(s.id, periodEnd).reduce((a, c) => a + c.amount, 0)),
+            advancesPending: money(
+              o()
+                .advances.filter((a) => a.staffId === s.id && a.status === 'registrado' && a.businessDate <= periodEnd)
+                .reduce((sum, a) => sum + advanceBalance(a), 0),
+            ),
+            alreadyPaid: overlaps(s.id, periodStart, periodEnd),
+          }
+        })
+    },
+    async approvePayroll(input) {
+      await io.guard()
+      return tx(() => {
+        const fp = stable({ ...input, requestId: undefined })
+        const existing = idempotent(o().runs, input.requestId, fp)
+        if (existing) return existing
+        const { periodStart: start, periodEnd: end } = input
+        if (!start || !end || end < start || Date.parse(end) - Date.parse(start) > 92 * 86_400_000) {
+          fail('Indique un período válido (máximo 3 meses).')
+        }
+        if (input.lines.length === 0) fail('Incluya al menos una persona.')
+        const run: QaRun = {
+          id: io.newId(),
+          number: nextNumber('planilla', 'PL'),
+          periodStart: start,
+          periodEnd: end,
+          status: 'aprobada',
+          grossTotal: '0.00',
+          deductionsTotal: '0.00',
+          netTotal: '0.00',
+          notes: input.notes?.trim() || null,
+          approvedAt: now(),
+          voidReason: null,
+          requestId: input.requestId,
+          fingerprint: fp,
+          lines: [],
+        }
+        let gross = 0
+        let ded = 0
+        for (const l of input.lines) {
+          const staff = host().staff.find((s) => s.id === l.staffId)
+          if (!staff) fail('Empleado no encontrado.')
+          const comp = host().salary(staff!.id, end)
+          if (!comp || comp.monthly === null) {
+            fail(`Registre el salario de ${staff!.fullName} (Personal) antes de aprobar la planilla.`)
+          }
+          if (!(l.days >= 0 && l.days <= comp!.divisor)) {
+            fail(`Días de ${staff!.fullName} fuera de rango (0 a ${comp!.divisor}).`)
+          }
+          const extras = l.extras ?? 0
+          const other = l.otherDeductions ?? 0
+          const adv = l.advanceDeduction ?? 0
+          if (![extras, other, adv].every((n) => isMoney(n) && n >= 0))
+            fail(`Importes inválidos para ${staff!.fullName}.`)
+          if ((extras > 0 && !l.extrasNote?.trim()) || (other > 0 && !l.otherDeductionsNote?.trim())) {
+            fail(`Revise los importes de ${staff!.fullName}: los extras y otras deducciones requieren concepto.`)
+          }
+          if (overlaps(staff!.id, start, end) || run.lines.some((x) => x.staffId === staff!.id)) {
+            fail(`${staff!.fullName} ya tiene una planilla aprobada que se solapa con este período.`, 'conflict')
+          }
+          const commissions = unsettledCommissions(staff!.id, end)
+          const commissionsTotal = round2(commissions.reduce((s, c) => s + c.amount, 0))
+          const advances = o()
+            .advances.filter((a) => a.staffId === staff!.id && a.status === 'registrado' && a.businessDate <= end)
+            .sort((a, b) => a.businessDate.localeCompare(b.businessDate) || a.createdAt.localeCompare(b.createdAt))
+          const pending = round2(advances.reduce((s, a) => s + advanceBalance(a), 0))
+          if (adv > pending) {
+            fail(
+              `El descuento de adelantos de ${staff!.fullName} (C$ ${money(adv)}) supera lo pendiente (C$ ${money(pending)}).`,
+            )
+          }
+          const ordinary = round2((comp!.monthly! / comp!.divisor) * l.days)
+          const lineGross = round2(ordinary + commissionsTotal + extras)
+          const net = round2(lineGross - adv - other)
+          if (net < 0) fail(`El neto de ${staff!.fullName} sería negativo: reduzca las deducciones.`)
+          const lineId = io.newId()
+          let left = adv
+          const deductions: QaPayrollLine['advanceDeductions'] = []
+          for (const a of advances) {
+            if (left <= 0) break
+            const take = Math.min(left, advanceBalance(a))
+            if (take > 0) {
+              deductions.push({ advanceId: a.id, amount: round2(take) })
+              left = round2(left - take)
+            }
+          }
+          run.lines.push({
+            id: lineId,
+            slipNumber: nextNumber('comprobante_salarial', 'CS'),
+            staffId: staff!.id,
+            staffName: staff!.fullName,
+            roleTitle: staff!.roleTitle ?? null,
+            periodStart: start,
+            periodEnd: end,
+            monthlyBaseSalary: money(comp!.monthly!),
+            salaryDayDivisor: comp!.divisor,
+            days: String(l.days),
+            ordinaryAmount: money(ordinary),
+            commissionsAmount: money(commissionsTotal),
+            extrasAmount: money(extras),
+            extrasNote: l.extrasNote?.trim() || null,
+            advancesAmount: money(adv),
+            otherDeductions: money(other),
+            otherDeductionsNote: l.otherDeductionsNote?.trim() || null,
+            grossAmount: money(lineGross),
+            deductionsAmount: money(adv + other),
+            netAmount: money(net),
+            voided: false,
+            advanceDeductions: deductions,
+            payments: [],
+          })
+          for (const c of commissions) o().settled[c.id] = lineId
+          gross += lineGross
+          ded += adv + other
+        }
+        run.grossTotal = money(gross)
+        run.deductionsTotal = money(ded)
+        run.netTotal = money(gross - ded)
+        o().runs.push(run)
+        return run.id
+      })
+    },
+    async voidPayroll(id, reason) {
+      await io.guard()
+      tx(() => {
+        const run = o().runs.find((r) => r.id === id)
+        if (!run) fail('No se encontró la planilla.')
+        if (run!.status === 'anulada') return
+        if (reason.trim().length < 5) fail('Indique el motivo de la anulación (mínimo 5 caracteres).')
+        if (run!.lines.some((l) => l.payments.length > 0)) {
+          fail('La planilla ya tiene pagos: no se puede anular. Corrija en la siguiente planilla.')
+        }
+        for (const l of run!.lines) {
+          l.voided = true
+          for (const [c, line] of Object.entries(o().settled)) if (line === l.id) delete o().settled[c]
+        }
+        run!.status = 'anulada'
+        run!.voidReason = reason.trim()
+      })
+    },
+    async payrollRuns() {
+      await io.guard()
+      return [...o().runs]
+        .sort((a, b) => b.periodEnd.localeCompare(a.periodEnd) || b.approvedAt.localeCompare(a.approvedAt))
+        .map((r) => ({
+          ...r,
+          lines: r.lines.map(({ voided: _v, advanceDeductions: _d, payments, ...l }) => ({
+            ...l,
+            paid: money(payments.reduce((s, p) => s + p.amount, 0)),
+            payments: payments.map((p) => ({
+              id: p.id,
+              paymentMethodName: methodName(p.paymentMethodId),
+              amount: money(p.amount),
+              paidOn: p.paidOn,
+              reference: p.reference,
+            })),
+          })),
+        }))
+    },
+    async payPayroll(input) {
+      await io.guard()
+      return tx(() => {
+        const line = o()
+          .runs.flatMap((r) => r.lines)
+          .find((l) => l.id === input.lineId)
+        if (!line) fail('No se encontró el comprobante.')
+        const existing = line!.payments.find((p) => p.requestId === input.requestId)
+        if (existing) return existing.id
+        if (line!.voided) fail('La planilla está anulada.')
+        branch(input.branchId)
+        method(input.paymentMethodId, input.reference)
+        const balance = round2(Number(line!.netAmount) - line!.payments.reduce((s, p) => s + p.amount, 0))
+        if (!isMoney(input.amount) || input.amount <= 0 || input.amount > balance) {
+          fail(`El pago debe ser mayor que cero y no superar el saldo (C$ ${money(balance)}).`)
+        }
+        const id = io.newId()
+        line!.payments.push({
+          id,
+          paymentMethodId: input.paymentMethodId,
+          amount: input.amount,
+          paidOn: io.today(),
+          reference: input.reference?.trim() || null,
+          sessionId: cashLink(input.branchId, input.paymentMethodId),
+          requestId: input.requestId,
+          createdAt: now(),
+        })
+        return id
+      })
+    },
+  }
+
+  function pay(
+    p: QaPurchase,
+    requestId: string,
+    methodId: string,
+    amount: number,
+    reference: string | null,
+    paidOn: string,
+  ) {
+    method(methodId, reference)
+    if (!isMoney(amount) || amount <= 0) fail('Indique un monto de pago válido.')
+    const balance = round2(p.total - p.payments.reduce((s, x) => s + x.amount, 0))
+    if (amount > balance) fail(`El pago (C$ ${money(amount)}) supera el saldo pendiente (C$ ${money(balance)}).`)
+    const id = io.newId()
+    p.payments.push({
+      id,
+      entryType: 'pago',
+      paymentMethodId: methodId,
+      amount,
+      paidOn,
+      reference: reference?.trim() || null,
+      sessionId: cashLink(p.branchId, methodId),
+      requestId,
+      createdAt: now(),
+    })
+    return id
+  }
+}

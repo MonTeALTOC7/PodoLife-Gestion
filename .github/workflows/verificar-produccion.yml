@@ -1,0 +1,41 @@
+name: Verificar producción
+
+# Comprueba el sitio publicado contra Supabase oficial sin crear datos: HTTPS y cabeceras, PWA,
+# RLS sin sesión, ingreso real, sesión persistente, catálogos precargados (solo conteos) y tiempo real.
+# Variables: PODOLIFE_SITE_URL y PODOLIFE_PUBLISHABLE_KEY. Secretos (entorno supabase-nube):
+# PODOLIFE_ADMIN_EMAIL y PODOLIFE_ADMIN_PASSWORD (los mismos de «crear-admin»).
+
+on:
+  workflow_dispatch:
+    inputs:
+      recuperacion:
+        description: Enviar también el correo de recuperación de contraseña al administrador
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  verificar:
+    name: Verificar el sitio publicado
+    runs-on: ubuntu-24.04
+    environment: supabase-nube
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium > /dev/null
+      - name: Verificar
+        env:
+          SITE_URL: ${{ vars.PODOLIFE_SITE_URL }}
+          SUPABASE_URL: https://ahovrulqrbrsrwsflqfs.supabase.co
+          SUPABASE_PUBLISHABLE_KEY: ${{ vars.PODOLIFE_PUBLISHABLE_KEY }}
+          PODOLIFE_ADMIN_EMAIL: ${{ secrets.PODOLIFE_ADMIN_EMAIL }}
+          PODOLIFE_ADMIN_PASSWORD: ${{ secrets.PODOLIFE_ADMIN_PASSWORD }}
+          RECUPERACION: ${{ inputs.recuperacion && '1' || '0' }}
+        run: node scripts/produccion/verificar.ts

@@ -47,8 +47,16 @@ env:
   SUPABASE_URL: https://ahovrulqrbrsrwsflqfs.supabase.co
 
 jobs:
+  # Antes de aplicar migraciones se guarda un respaldo cifrado; si falla, no se migra.
+  respaldo:
+    if: inputs.accion == 'aplicar-migraciones' && inputs.confirmar == 'ahovrulqrbrsrwsflqfs'
+    uses: ./.github/workflows/respaldo.yml
+    secrets: inherit
+
   nube:
     name: ${{ inputs.accion }}
+    needs: respaldo
+    if: ${{ !cancelled() && (needs.respaldo.result == 'success' || (needs.respaldo.result == 'skipped' && inputs.accion != 'aplicar-migraciones')) }}
     runs-on: ubuntu-24.04
     environment: supabase-nube
     timeout-minutes: 20
@@ -81,6 +89,23 @@ jobs:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
         run: npx supabase db push --remote --dry-run
+
+      - name: URL definitiva del sitio (variable PODOLIFE_SITE_URL, p. ej. https://podolife.netlify.app)
+        if: inputs.accion == 'verificar' || inputs.accion == 'configurar-auth'
+        env:
+          SITE_URL: ${{ vars.PODOLIFE_SITE_URL }}
+        run: |
+          if [ -z "$SITE_URL" ]; then
+            if [ "${{ inputs.accion }}" = "configurar-auth" ]; then
+              echo "::error::Defina la variable de repositorio PODOLIFE_SITE_URL con la URL de Netlify."; exit 1
+            fi
+            echo "PODOLIFE_SITE_URL sin definir: se compara con la configuración del repositorio."; exit 0
+          fi
+          case "$SITE_URL" in https://*) ;; *) echo "::error::PODOLIFE_SITE_URL debe empezar por https://"; exit 1 ;; esac
+          site="${SITE_URL%/}"
+          sed -i -E "s#^(\s*\"site_url\": )\"[^\"]*\"#\1\"$site/\"#" supabase/config.jsonc
+          sed -i -E "s#^(\s*\"additional_redirect_urls\": \[)#\1\"$site/**\", #" supabase/config.jsonc
+          grep -E '"(site_url|additional_redirect_urls)"' supabase/config.jsonc
 
       - name: Diferencias de configuración (solo lectura)
         if: inputs.accion == 'verificar' || inputs.accion == 'configurar-auth'

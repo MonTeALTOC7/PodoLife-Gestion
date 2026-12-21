@@ -1,0 +1,51 @@
+# Puesta en producción
+
+Netlify (plan gratuito) sirve la aplicación desde `main`; Supabase (proyecto `ahovrulqrbrsrwsflqfs`) guarda los datos. Costo: US$0.
+
+Cada paso marcado con 🔒 requiere la autorización del propietario.
+
+## Intervenciones del propietario (una sola vez, ~15 minutos)
+
+1. **GitHub → Settings → Environments → `supabase-nube` → secreto `RESPALDO_FRASE`:** frase de 20 caracteres o más. Guárdela también fuera de GitHub: sin ella los respaldos no se pueden abrir.
+2. **Netlify** (cuenta gratuita):
+   - app.netlify.com → Add new site → Import from GitHub → `MonTeALTOC7/PodoLife-Gestion`, rama `main`. `netlify.toml` define la compilación, las rutas y las cabeceras.
+   - Site configuration → Environment variables:
+     - `VITE_SUPABASE_URL` = `https://ahovrulqrbrsrwsflqfs.supabase.co`
+     - `VITE_SUPABASE_PUBLISHABLE_KEY` = la clave **publishable** (nunca la secreta).
+   - Desactive Deploy Previews (Build & deploy → Deploy Previews: None).
+   - Opcional: cambie el nombre del sitio (Site configuration → Change site name), por ejemplo `podolife`.
+3. **GitHub → Settings → Variables → Actions:**
+   - `PODOLIFE_SITE_URL` = la URL del sitio en Netlify, por ejemplo `https://podolife.netlify.app`;
+   - `PODOLIFE_PUBLISHABLE_KEY` = la misma clave publishable.
+
+## Puesta en marcha 🔒 (cada paso con autorización expresa)
+
+1. **Fusionar** el PR #5 y luego el PR #7 en `main`. Netlify publica `main` sola. Las pantallas de ventas, caja, compras y planilla funcionan en cuanto se aplica el paso 2.
+2. Actions → «Supabase en la nube» → **`aplicar-migraciones`**, con `confirmar` = `ahovrulqrbrsrwsflqfs`. Este paso:
+   - hace primero un respaldo cifrado y lo restaura en una base aislada para verificarlo; si algo falla, no se migra;
+   - aplica las 5 migraciones, cada una en una transacción.
+3. Mismo flujo → **`configurar-auth`**: fija la URL del sitio y el destino de recuperación. El registro público sigue desactivado.
+4. Actions → **«Verificar producción»** (con «recuperación» marcado una vez). Comprueba, sin crear datos:
+   - HTTPS, cabeceras y PWA;
+   - RLS sin sesión y rechazo de una contraseña incorrecta;
+   - ingreso real y sesión persistente;
+   - catálogos precargados (solo conteos);
+   - sincronización en tiempo real entre dos sesiones.
+
+## Primer día en la clínica
+
+Abrir caja → cobrar una cita → registrar un gasto → revisar existencias → cerrar caja contando el efectivo. Desde otro dispositivo, abrir el sitio y confirmar que todo aparece sin recargar. Para instalar la aplicación: Chrome/Edge, icono de instalar; iPhone, Compartir → Agregar a inicio.
+
+## Respaldos
+
+- `Respaldo de la base de datos` corre todos los días a las 03:17 (Managua). También se puede ejecutar a mano. Guarda el esquema, los datos y los usuarios en un archivo cifrado con AES-256. El archivo se conserva 30 días como artefacto de Actions.
+- Restaurar: descargue el artefacto y ejecute `gpg -d respaldo.tar.gz.gpg | tar xz`. Cargue `esquema.sql`, `usuarios.sql` y `datos.sql` con `psql` en un proyecto vacío.
+- El plan gratuito de Supabase no incluye restauración a un punto en el tiempo, y Supabase pausa los proyectos gratuitos que pasan 7 días sin actividad. Que el respaldo diario evite esa pausa no está verificado: si el proyecto se pausa, se reactiva desde el panel de Supabase sin perder datos.
+
+## Decisiones de alcance (fases 4–5)
+
+- **Planilla:** no calcula INSS, IR ni préstamos. Las retenciones legales se escriben en «Otras deducciones» con su concepto. No hay reglas aprobadas en la fuente, así que no se inventan.
+- **Planilla aprobada:** es definitiva. Solo se anula mientras no tenga pagos, y al anularla sus comisiones y adelantos vuelven a quedar pendientes.
+- **Caja:** todo movimiento en efectivo (cobro, devolución, gasto, pago a proveedor, adelanto, pago de planilla) exige caja abierta en la sucursal y queda en su arqueo. Tarjeta y transferencia no la exigen.
+- **Gastos:** la categoría es texto libre, con sugerencias tomadas de los gastos anteriores.
+- **Compras al crédito:** quedan como cuentas por pagar y se saldan con abonos.

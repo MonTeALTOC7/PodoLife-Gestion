@@ -189,6 +189,10 @@ declare
       {"payment_method_id":"63000000-0000-4000-8000-000000000001","amount":500,"tendered":1000},
       {"payment_method_id":"63000000-0000-4000-8000-000000000002","amount":620,"reference":"AUT-1"}]}';
 begin
+  -- Desde la fase 4 el efectivo exige caja abierta.
+  if to_regclass('public.cash_sessions') is not null then
+    execute 'select public.open_cash_session($1, 0)' using '61000000-0000-4000-8000-000000000001'::uuid;
+  end if;
   v_sale := public.confirm_sale('6a000000-0000-4000-8000-000000000001', v_req);
   assert (select number from public.sales where id = v_sale) = 'V-000001', 'número de venta';
   assert (select (subtotal, discount_total, total, paid_total, change_total) from public.sales where id = v_sale)

@@ -13,6 +13,7 @@ import { useToast } from '@/components/ui/Toast'
 import { toAppError } from '@/data/errors'
 import {
   useAppointments,
+  useCashSessions,
   useCommerceAction,
   useItems,
   usePaymentMethods,
@@ -121,6 +122,10 @@ export function PosScreen({ onSold }: { onSold: (saleId: string) => void }) {
     [activeMethods],
   )
   const payments = paymentState.length > 0 ? paymentState : defaultPayments
+  const cashSessions = useCashSessions()
+  // Mientras carga no se bloquea: la base de datos valida de todos modos.
+  const cashClosed =
+    cashSessions.isSuccess && !cashSessions.data.some((x) => x.status === 'abierta' && x.branchId === point.branch?.id)
   const setPayments = (update: (ps: CartPayment[]) => CartPayment[]) => setPaymentState(update(payments))
 
   const stockByItem = useMemo(() => {
@@ -200,6 +205,9 @@ export function PosScreen({ onSold }: { onSold: (saleId: string) => void }) {
       ? ['No hay un almacén de venta activo en la sucursal.']
       : []),
     ...cartProblems(ctx),
+    ...(cashClosed && payments.some((p) => ctx.isCash(p.methodId))
+      ? ['La caja está cerrada: ábrala en Caja para cobrar en efectivo, o use otro medio de pago.']
+      : []),
   ]
   const confirm = useCommerceAction((g, input: SaleInput) => g.commerce.confirmSale(input))
 

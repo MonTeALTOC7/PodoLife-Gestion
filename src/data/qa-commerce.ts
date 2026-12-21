@@ -84,7 +84,7 @@ interface QaSaleLine extends Omit<
   costTotal: number | null
 }
 
-interface QaSale {
+export interface QaSale {
   id: string
   number: string
   status: 'confirmada' | 'anulada'
@@ -115,7 +115,7 @@ interface QaSale {
   }[]
 }
 
-interface QaCommission {
+export interface QaCommission {
   id: string
   saleId: string
   lineNo: number
@@ -156,6 +156,8 @@ export interface CommerceHost {
   itemPrice: (itemId: string) => string | null
   servicePrice: (serviceId: string) => string | null
   commerce: QaCommerceState
+  /** Fase 4: el efectivo exige caja abierta en la sucursal. */
+  hasOpenCash?: (branchId: string) => boolean
 }
 
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100
@@ -176,7 +178,7 @@ const insufficient = (name: string, available: number, requested: number): never
   )
 }
 
-function stable(value: unknown): string {
+export function stable(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(stable).join(',')}]`
   if (value && typeof value === 'object') {
     return `{${Object.keys(value)
@@ -191,7 +193,11 @@ function stable(value: unknown): string {
 export function createQaCommerce(
   host: () => CommerceHost,
   io: { guard: () => Promise<void>; persist: () => void; today: () => string; newId: () => string },
-): CommerceGateway & { seed(input: InventoryDocumentInput): void } {
+): CommerceGateway & {
+  seed(input: InventoryDocumentInput): void
+  /** Para la réplica de las fases 4 y 5 (compras, caja y planilla), dentro de su propia transacción. */
+  internals: { post(input: InventoryDocumentInput): string; sales(): QaSale[]; commissions(): QaCommission[] }
+} {
   const c = () => host().commerce
 
   /** Réplica de una transacción: si algo falla, el estado comercial vuelve atrás por completo. */
@@ -544,6 +550,8 @@ export function createQaCommerce(
       const method = h.paymentMethods.find((m) => m.id === p.paymentMethodId)
       if (!method || !method.isActive) fail(`Pago ${n}: seleccione un medio de pago activo.`)
       if (!(p.amount > 0) || round2(p.amount) !== p.amount) fail(`Pago ${n}: importe inválido.`)
+      if (method!.kind === 'efectivo' && h.hasOpenCash && !h.hasOpenCash(sale.branchId))
+        fail('La caja de la sucursal está cerrada: ábrala para cobrar en efectivo.')
       const tendered = p.tendered ?? null
       if (tendered !== null && (method!.kind !== 'efectivo' || tendered < p.amount))
         fail(`Pago ${n}: el efectivo recibido solo aplica a efectivo y no puede ser menor que el importe.`)
@@ -568,6 +576,12 @@ export function createQaCommerce(
     if (!sale) throw new AppError('not_found', 'No se encontró la venta.')
     if (sale.status === 'anulada') return
     if (reason.trim().length < 5) fail('Indique el motivo de la anulación (mínimo 5 caracteres).')
+    const h = host()
+    const cash = sale.payments.some(
+      (p) => h.paymentMethods.find((m) => m.id === p.paymentMethodId)?.kind === 'efectivo',
+    )
+    if (cash && h.hasOpenCash && !h.hasOpenCash(sale.branchId))
+      fail('La caja de la sucursal está cerrada: ábrala para devolver el efectivo.')
     const out = c().documents.find((d) => d.saleId === id && d.kind === 'venta')
     if (out) {
       const doc = newDocument({
@@ -618,6 +632,11 @@ export function createQaCommerce(
     /** Carga de demostración (sin espera de red): misma lógica que un documento real. */
     seed(input) {
       tx(() => postInventory(input))
+    },
+    internals: {
+      post: (input) => postInventory(input),
+      sales: () => c().sales,
+      commissions: () => c().commissions,
     },
     async stock(filter = {}) {
       await io.guard()

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { expectAccessible, expectNoHorizontalOverflow, isPhone, login, trackConsole } from './helpers'
+import { expectAccessible, expectNoHorizontalOverflow, isPhone, login, openCash, trackConsole } from './helpers'
 
 /**
  * Fase 3 con datos ficticios del escenario QA «demo»: punto de venta, comprobante, historial,
@@ -24,6 +24,7 @@ test.describe('Punto de venta', () => {
   test('cobra servicio y productos en una sola pantalla y emite el comprobante', async ({ page }) => {
     const errors = trackConsole(page)
     await login(page)
+    await openCash(page)
     await sellServiceAndProducts(page)
     await expect(page.getByTestId('pos-total')).toHaveText('C$250.00')
 
@@ -54,6 +55,7 @@ test.describe('Punto de venta', () => {
 
   test('cobra la cita del día con pago combinado y exige la referencia de tarjeta', async ({ page }) => {
     await login(page)
+    await openCash(page)
     await page.goto('/ventas')
     await page.getByRole('button', { name: /09:00 Paciente Demo Uno/ }).click()
     await expect(page.getByText('Cobro de la cita de hoy')).toBeVisible()
@@ -78,6 +80,7 @@ test.describe('Punto de venta', () => {
 
   test('historial: busca la venta, la anula con motivo y repone el inventario', async ({ page }) => {
     await login(page)
+    await openCash(page)
     await sellServiceAndProducts(page)
     await page.getByRole('button', { name: /^Cobrar C\$250\.00/ }).click()
     await page.getByRole('dialog', { name: 'Venta registrada' }).getByRole('button', { name: 'Nueva venta' }).click()
@@ -106,6 +109,7 @@ test.describe('Inventario', () => {
   test('entrada con costo, salida por daño, ajuste por conteo y kárdex', async ({ page }, info) => {
     const errors = trackConsole(page)
     await login(page)
+    await openCash(page)
     await page.goto('/inventario')
     await expect(page.getByText('Producto demo sin precio').filter({ visible: true }).first()).toBeVisible()
     await expectAccessible(page)
@@ -151,6 +155,7 @@ test.describe('Inventario', () => {
 test.describe('Reportes', () => {
   test('ventas del día con totales, impresión y exportación a Excel', async ({ page }) => {
     await login(page)
+    await openCash(page)
     await sellServiceAndProducts(page)
     await page.getByRole('button', { name: /^Cobrar C\$250\.00/ }).click()
     await page.getByRole('dialog', { name: 'Venta registrada' }).getByRole('button', { name: 'Nueva venta' }).click()

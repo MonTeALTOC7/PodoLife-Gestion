@@ -89,4 +89,53 @@ SQL
   fi
 fi
 
+# Actualización de la nube: base con solo las migraciones ya aplicadas en producción y un catálogo
+# cargado; se aplican las pendientes y cada tabla existente debe quedar idéntica (misma huella).
+if command -v node >/dev/null 2>&1; then
+  "${PSQL[@]}" -c "create database actualizacion"
+  UPG=("$PG_BIN/psql" -h "$WORK" -p "$PORT" -U postgres -d actualizacion -v ON_ERROR_STOP=1 -q -X)
+  ok=1
+  # Los roles son del clúster y ya existen: solo se crean los esquemas y funciones del entorno.
+  grep -v "^create role " "$ROOT/supabase/tests/shim_supabase.sql" | "${UPG[@]}" || ok=0
+  for f in "$ROOT"/supabase/migrations/2026122[01]*.sql; do "${UPG[@]}" -f "$f" || ok=0; done
+  "${UPG[@]}" -v payload="$(cat "$WORK/payload.json")" <<'SQL' || ok=0
+select set_config('app.payload', :'payload', false) is not null as cargado \gset
+set role service_role;
+select public.admin_import_catalog(current_setting('app.payload')::jsonb) is not null as importado \gset
+reset role;
+create schema verif;
+create table verif.huellas as
+  select c.relname as tabla,
+         (xpath('/row/h/text()', query_to_xml(format(
+           'select md5(coalesce(string_agg(t::text, %L order by t::text), %L)) as h from public.%I t', '|', '', c.relname),
+           false, true, '')))[1]::text as huella
+    from pg_class c join pg_namespace n on n.oid = c.relnamespace
+   where n.nspname = 'public' and c.relkind = 'r';
+SQL
+  for f in "$ROOT"/supabase/migrations/2026122[23]*.sql; do "${UPG[@]}" -f "$f" || ok=0; done
+  "${UPG[@]}" <<'SQL' || ok=0
+do $$
+declare
+  r record;
+  v text;
+  n int := 0;
+begin
+  for r in select * from verif.huellas loop
+    execute format('select md5(coalesce(string_agg(t::text, %L order by t::text), %L)) from public.%I t', '|', '', r.tabla)
+      into v;
+    assert v = r.huella, 'la tabla ' || r.tabla || ' cambió al aplicar las migraciones pendientes';
+    n := n + 1;
+  end loop;
+  assert (select count(*) from public.items) > 0, 'catálogo cargado';
+  raise notice 'tablas existentes intactas: %', n;
+end $$;
+SQL
+  if [ "$ok" = 1 ]; then
+    echo "✓ actualización: las migraciones pendientes preservan datos y catálogos"
+  else
+    echo "✗ actualización: las migraciones pendientes alteran datos existentes"
+    status=1
+  fi
+fi
+
 exit $status

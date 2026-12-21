@@ -64,3 +64,13 @@ export async function expectNoHorizontalOverflow(page: Page) {
   )
   expect(overflow).toBeLessThanOrEqual(1)
 }
+
+/** Abre la caja de la sucursal principal (el efectivo exige caja abierta). */
+export async function openCash(page: Page, amount = '0') {
+  await page.goto('/caja')
+  await page.getByRole('button', { name: 'Abrir caja' }).click()
+  const dialog = page.getByRole('dialog', { name: /Abrir caja/ })
+  await dialog.getByLabel('Fondo inicial en efectivo').fill(amount)
+  await dialog.getByRole('button', { name: 'Abrir caja' }).click()
+  await expect(page.getByText('Abierta', { exact: true })).toBeVisible()
+}

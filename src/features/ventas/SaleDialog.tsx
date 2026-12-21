@@ -102,7 +102,7 @@ export function SaleDialog({
         <div className="flex flex-col gap-4">
           <Alert tone="warning" title={`Anular la venta ${data.number}`}>
             La venta no se borra: queda registrada como anulada, los productos regresan al inventario y las comisiones
-            se revierten. La devolución del dinero se registra en caja (fase 4).
+            se revierten. Si hay una caja abierta, la devolución del efectivo sale de esa caja.
           </Alert>
           <TextareaField
             label="Motivo de la anulación"

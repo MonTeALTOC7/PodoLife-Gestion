@@ -31,7 +31,7 @@ export type ModuleId =
   | 'configuracion'
 
 /** Fase del plan maestro entregada en esta versión. */
-export const CURRENT_PHASE = 3
+export const CURRENT_PHASE = 5
 
 export type ModuleGroup = 'general' | 'atencion' | 'comercial' | 'operacion' | 'equipo' | 'sistema'
 
@@ -164,11 +164,10 @@ export const MODULES: readonly AppModule[] = [
     hotkey: 'c',
     summary: 'Apertura, cierre y arqueo por medio de pago.',
     features: [
-      'Apertura y cierre',
-      'Medios de pago',
-      'Cobros y pagos',
-      'Arqueos y diferencias',
-      'Separación de ingresos devengados y efectivo',
+      'Apertura con fondo inicial',
+      'Ingresos y retiros',
+      'Resumen por medio de pago',
+      'Cierre con arqueo y diferencia',
     ],
   },
   {
@@ -196,13 +195,12 @@ export const MODULES: readonly AppModule[] = [
     group: 'operacion',
     phase: 4,
     hotkey: 'o',
-    summary: 'Proveedores, pedidos, recepción y cuentas por pagar.',
+    summary: 'Proveedores, compras al almacén y cuentas por pagar.',
     features: [
       'Proveedores',
-      'Pedidos y recepción',
       'Líneas y costos',
       'Contado o crédito',
-      'Facturas y pagos pendientes',
+      'Abonos y saldo pendiente',
       'Ingreso al almacén una sola vez',
     ],
   },
@@ -214,8 +212,8 @@ export const MODULES: readonly AppModule[] = [
     group: 'operacion',
     phase: 4,
     hotkey: 'e',
-    summary: 'Gastos por categoría y concepto con comprobantes.',
-    features: ['Categorías y conceptos', 'Fecha y monto', 'Comprobantes', 'Pagos', 'Sin duplicar compras ni adelantos'],
+    summary: 'Gastos por categoría y concepto.',
+    features: ['Categoría y descripción', 'Fecha, monto y medio de pago', 'Salida de caja', 'Anulación con motivo'],
   },
   {
     id: 'personal',
@@ -242,14 +240,13 @@ export const MODULES: readonly AppModule[] = [
     group: 'equipo',
     phase: 5,
     hotkey: 'l',
-    summary: 'Períodos de pago con comisiones configurables, adelantos y préstamos.',
+    summary: 'Planilla mensual o quincenal con comisiones, adelantos y comprobantes.',
     features: [
-      'Períodos',
-      'Salario y extras',
-      'Comisiones configurables',
-      'Adelantos, préstamos y deducciones',
+      'Mes o quincena',
+      'Salario, comisiones y extras',
+      'Adelantos y deducciones',
       'Aprobación y pago',
-      'Historial y comprobantes',
+      'Comprobante salarial',
     ],
   },
   {
