@@ -576,6 +576,8 @@ export function createQaGateway(): DataGateway {
       itemPrice: (id) => pickCurrentPrice(state.itemPrices[id] ?? [], clinicDateKey()),
       servicePrice: (id) => pickCurrentPrice(state.servicePrices[id] ?? [], clinicDateKey()),
       commerce: state.commerce,
+      hasOpenCash: (branchId) =>
+        (state.ops?.sessions ?? []).some((x) => x.branchId === branchId && x.status === 'abierta'),
     }),
     { guard, persist: () => persist(state), today: () => clinicDateKey(), newId },
   )

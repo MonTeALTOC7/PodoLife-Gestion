@@ -74,7 +74,7 @@ begin
   assert (select cash_session_id from public.sales where id = v_sale) = v_cash, 'venta ligada a la caja';
   insert into ids values ('venta1', v_sale);
 
-  -- Gasto de hoy (en caja) y de ayer (fuera de caja). Idempotencia.
+  -- Gastos: el efectivo sale de la caja abierta; la tarjeta se liga solo para el resumen por medio.
   v_exp := public.record_expense('77000000-0000-4000-8000-000000000003', jsonb_build_object(
     'branch_id', '71000000-0000-4000-8000-000000000001', 'category', 'Limpieza', 'description', 'Detergente',
     'amount', 100, 'payment_method_id', '73000000-0000-4000-8000-000000000001'));
@@ -87,7 +87,7 @@ begin
     'branch_id', '71000000-0000-4000-8000-000000000001', 'business_date', public.clinic_today() - 1,
     'category', 'Servicios', 'description', 'Agua', 'amount', 40,
     'payment_method_id', '73000000-0000-4000-8000-000000000002', 'reference', 'TX-1'));
-  assert (select cash_session_id from public.expenses where id = v_old_exp) is null, 'gasto de otro día fuera de caja';
+  assert (select cash_session_id from public.expenses where id = v_old_exp) = v_cash, 'tarjeta ligada a la caja';
   insert into ids values ('gasto1', v_exp);
   begin
     perform public.record_expense('77000000-0000-4000-8000-000000000005', jsonb_build_object(
@@ -145,15 +145,47 @@ begin
   assert (select difference from public.cash_sessions where id = v_cash) = -30, 'faltante de 30';
   assert (select status from public.cash_sessions where id = v_cash) = 'cerrada';
 
-  -- Sin caja abierta: la anulación de la venta no se liga a ninguna caja.
-  perform public.void_sale(v_sale, 'Prueba de anulación sin caja');
-  assert (select void_cash_session_id from public.sales where id = v_sale) is null, 'anulación sin caja';
+  -- Con la caja cerrada no se mueve efectivo: ni devoluciones, ni gastos, ni adelantos, ni cobros.
+  begin
+    perform public.void_sale(v_sale, 'Prueba de anulación sin caja');
+    raise exception 'debió exigir caja para devolver efectivo';
+  exception when raise_exception then
+    get stacked diagnostics v_hint = pg_exception_hint;
+    assert v_hint = 'caja_cerrada', 'anulación sin caja: ' || coalesce(v_hint, '');
+  end;
+  begin
+    perform public.record_expense('77000000-0000-4000-8000-0000000000e1', jsonb_build_object(
+      'branch_id', '71000000-0000-4000-8000-000000000001', 'category', 'Limpieza', 'description', 'Sin caja',
+      'amount', 10, 'payment_method_id', '73000000-0000-4000-8000-000000000001'));
+    raise exception 'debió exigir caja para un gasto en efectivo';
+  exception when raise_exception then
+    get stacked diagnostics v_hint = pg_exception_hint;
+    assert v_hint = 'caja_cerrada', 'gasto sin caja';
+  end;
+  begin
+    perform public.confirm_sale('77000000-0000-4000-8000-0000000000e2', jsonb_build_object(
+      'branch_id', '71000000-0000-4000-8000-000000000001',
+      'lines', jsonb_build_array(v_sale_line::jsonb),
+      'payments', jsonb_build_array(jsonb_build_object('payment_method_id', '73000000-0000-4000-8000-000000000001',
+        'amount', 580))));
+    raise exception 'debió exigir caja para cobrar en efectivo';
+  exception when raise_exception then
+    get stacked diagnostics v_hint = pg_exception_hint;
+    assert v_hint = 'caja_cerrada', 'venta sin caja';
+  end;
+  -- Los medios que no son efectivo no requieren caja.
+  perform public.record_expense('77000000-0000-4000-8000-0000000000e3', jsonb_build_object(
+    'branch_id', '71000000-0000-4000-8000-000000000001', 'category', 'Servicios', 'description', 'Pago con tarjeta',
+    'amount', 10, 'payment_method_id', '73000000-0000-4000-8000-000000000002', 'reference', 'T-1'));
 
-  -- Nueva caja: la anulación del gasto (que salió de caja) regresa el dinero a la caja abierta.
-  v_cash := public.open_cash_session('71000000-0000-4000-8000-000000000001', 600);
+  -- Nueva caja: la venta anulada devuelve su efectivo (780) y el gasto anulado lo reintegra (100).
+  v_cash := public.open_cash_session('71000000-0000-4000-8000-000000000001', 1000);
+  perform public.void_sale(v_sale, 'Prueba de anulación con caja');
+  assert (select void_cash_session_id from public.sales where id = v_sale) = v_cash, 'devolución en la caja abierta';
   perform public.void_expense(v_exp, 'Gasto duplicado');
   assert (select void_cash_session_id from public.expenses where id = v_exp) = v_cash, 'reintegro en la caja abierta';
-  assert (public.cash_session_summary(v_cash) ->> 'expected_cash')::numeric = 700, 'reintegro del gasto';
+  assert (public.cash_session_summary(v_cash) ->> 'expected_cash')::numeric = 1000 - 780 + 100,
+    'devolución de la venta y reintegro del gasto: ' || (public.cash_session_summary(v_cash) ->> 'expected_cash');
   insert into ids values ('caja2', v_cash);
 
   -- Anular la compra: devuelve existencias y revierte los pagos (el de efectivo entra a la caja abierta).
@@ -161,7 +193,8 @@ begin
   assert (select quantity from public.stock_balances where item_id = '76000000-0000-4000-8000-000000000001') = 10,
     '14 − 5 devueltos + 1 de la venta anulada';
   assert (select count(*) from public.purchase_payments where purchase_id = v_pur and entry_type = 'reversa') = 2;
-  assert (public.cash_session_summary(v_cash) ->> 'expected_cash')::numeric = 900, 'reversa del pago en efectivo';
+  assert (public.cash_session_summary(v_cash) ->> 'expected_cash')::numeric = 1000 - 780 + 100 + 200,
+    'reversa del pago en efectivo';
   assert public.void_purchase(v_pur, 'otra vez') = v_pur, 'anulación idempotente';
 
   -- Venta vigente para la planilla (comisión 40 % de 580 = 232).
@@ -243,7 +276,7 @@ begin
   perform public.record_payroll_payment('78000000-0000-4000-8000-000000000004', v_line,
     '73000000-0000-4000-8000-000000000001', 5000, '71000000-0000-4000-8000-000000000001');
   assert (public.cash_session_summary((select v from ids where k = 'caja2')) ->> 'expected_cash')::numeric
-    = 900 + 580 - 5000, 'pago de planilla en caja';
+    = 1000 - 780 + 100 + 200 + 580 - 5000, 'pago de planilla en caja';
   begin
     perform public.record_payroll_payment('78000000-0000-4000-8000-000000000005', v_line,
       '73000000-0000-4000-8000-000000000001', 5000, '71000000-0000-4000-8000-000000000001');
@@ -279,6 +312,39 @@ begin
   perform public.approve_payroll('78000000-0000-4000-8000-000000000008', jsonb_build_object(
     'period_start', v_end - 14, 'period_end', v_end,
     'lines', jsonb_build_array(jsonb_build_object('staff_id', '74000000-0000-4000-8000-000000000002', 'days', 14))));
+end $$;
+
+-- ───────────────────────────── Conciliación
+do $$
+declare
+  r record;
+begin
+  -- Ningún movimiento en efectivo queda fuera de un arqueo.
+  assert not exists (
+    select 1 from public.sale_payments sp join public.payment_methods pm on pm.id = sp.payment_method_id
+      join public.sales s on s.id = sp.sale_id
+     where pm.kind = 'efectivo' and (s.cash_session_id is null or (s.status = 'anulada' and s.void_cash_session_id is null))),
+    'venta en efectivo sin caja';
+  assert not exists (select 1 from public.expenses e join public.payment_methods pm on pm.id = e.payment_method_id
+                      where pm.kind = 'efectivo' and (e.cash_session_id is null
+                        or (e.status = 'anulado' and e.void_cash_session_id is null))), 'gasto en efectivo sin caja';
+  assert not exists (select 1 from public.purchase_payments x join public.payment_methods pm on pm.id = x.payment_method_id
+                      where pm.kind = 'efectivo' and x.cash_session_id is null), 'pago de compra en efectivo sin caja';
+  assert not exists (select 1 from public.payroll_advances a join public.payment_methods pm on pm.id = a.payment_method_id
+                      where pm.kind = 'efectivo' and a.cash_session_id is null), 'adelanto en efectivo sin caja';
+  assert not exists (select 1 from public.payroll_payments x join public.payment_methods pm on pm.id = x.payment_method_id
+                      where pm.kind = 'efectivo' and x.cash_session_id is null), 'pago de planilla en efectivo sin caja';
+  -- Cada arqueo = fondo + suma de los flujos en efectivo de su caja; el cierre guarda lo mismo.
+  for r in select * from public.cash_sessions loop
+    assert (public.cash_session_summary(r.id) ->> 'expected_cash')::numeric
+      = r.opening_cash + coalesce((select sum(f.amount) from public.cash_flows f
+                                     left join public.payment_methods pm on pm.id = f.payment_method_id
+                                    where f.session_id = r.id and coalesce(pm.kind, 'efectivo') = 'efectivo'), 0),
+      'arqueo ' || r.number;
+    if r.status = 'cerrada' then
+      assert r.difference = r.counted_cash - r.expected_cash, 'diferencia ' || r.number;
+    end if;
+  end loop;
 end $$;
 
 -- ───────────────────────────── Inmutabilidad y permisos

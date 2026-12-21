@@ -46,6 +46,6 @@ GitHub → Settings → Variables → Actions: `PODOLIFE_SITE_URL` = URL del sit
 
 - **Planilla:** no calcula INSS, IR ni préstamos. Las retenciones legales se escriben en «Otras deducciones» con su concepto. No hay reglas aprobadas en la fuente, así que no se inventan.
 - **Planilla aprobada:** es definitiva. Solo se anula mientras no tenga pagos, y al anularla sus comisiones y adelantos vuelven a quedar pendientes.
-- **Caja:** es opcional para vender. Una venta hecha sin caja abierta no entra en el arqueo.
+- **Caja:** todo movimiento en efectivo (cobro, devolución, gasto, pago a proveedor, adelanto, pago de planilla) exige caja abierta en la sucursal y queda en su arqueo. Tarjeta y transferencia no la exigen.
 - **Gastos:** la categoría es texto libre, con sugerencias tomadas de los gastos anteriores.
 - **Compras al crédito:** quedan como cuentas por pagar y se saldan con abonos.

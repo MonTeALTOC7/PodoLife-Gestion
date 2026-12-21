@@ -244,7 +244,7 @@ begin
                                        notes, cash_session_id, client_request_id, request_fingerprint)
   values (public._next_document_number('adelanto', 'AD'), v_staff.id, v_branch, v_date, v_amount, v_method.id,
           nullif(trim(p ->> 'reference'), ''), nullif(trim(p ->> 'notes'), ''),
-          case when v_date = public.clinic_today() then public._open_cash_session(v_branch) end,
+          public._cash_link(v_branch, v_method.id),
           p_request_id, p)
   returning id into v_id;
   return v_id;
@@ -278,7 +278,8 @@ begin
   end if;
   update public.payroll_advances
      set status = 'anulado', void_reason = trim(p_reason), voided_at = now(), voided_by = auth.uid(),
-         void_cash_session_id = case when v.cash_session_id is not null then public._open_cash_session(v.branch_id) end
+         void_cash_session_id = case when v.cash_session_id is not null
+                                     then public._cash_link(v.branch_id, v.payment_method_id) end
    where id = v.id;
   return v.id;
 end;
@@ -590,7 +591,7 @@ begin
   insert into public.payroll_payments (line_id, payment_method_id, amount, reference, branch_id, cash_session_id,
                                        client_request_id)
   values (v.id, v_method.id, p_amount, nullif(trim(p_reference), ''), p_branch_id,
-          public._open_cash_session(p_branch_id), p_request_id)
+          public._cash_link(p_branch_id, v_method.id), p_request_id)
   returning id into v_id;
   return v_id;
 end;

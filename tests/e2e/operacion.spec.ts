@@ -1,11 +1,23 @@
 import { expect, test } from '@playwright/test'
-import { expectAccessible, expectNoHorizontalOverflow, login, trackConsole } from './helpers'
+import { expectAccessible, expectNoHorizontalOverflow, login, openCash, trackConsole } from './helpers'
 
 /** Fases 4 y 5 con datos ficticios: caja, gastos, compras, adelantos y planilla con comprobante. */
 
 test('caja: abre, registra un gasto en efectivo y cierra con diferencia', async ({ page }) => {
   const errors = trackConsole(page)
   await login(page)
+  // Sin caja abierta, el gasto en efectivo se rechaza.
+  await page.goto('/gastos')
+  await page.getByRole('button', { name: 'Registrar gasto' }).first().click()
+  const pre = page.getByRole('dialog', { name: 'Registrar gasto' })
+  await pre.getByLabel('Monto').fill('10')
+  await pre.getByLabel('Categoría').fill('Limpieza')
+  await pre.getByLabel('Descripción').fill('Sin caja')
+  await pre.getByLabel('Medio de pago').selectOption({ label: 'Efectivo (demo)' })
+  await pre.getByRole('button', { name: 'Guardar gasto' }).click()
+  await expect(pre.getByRole('alert')).toContainText('caja de la sucursal está cerrada')
+  await pre.getByRole('button', { name: 'Cancelar' }).click()
+
   await page.goto('/caja')
   await page.getByRole('button', { name: 'Abrir caja' }).click()
   const open = page.getByRole('dialog', { name: /Abrir caja/ })
@@ -42,6 +54,7 @@ test('caja: abre, registra un gasto en efectivo y cierra con diferencia', async 
 
 test('compras: al crédito con proveedor nuevo, abono y saldo', async ({ page }) => {
   await login(page)
+  await openCash(page)
   await page.goto('/compras')
   await page.getByRole('button', { name: 'Registrar compra' }).first().click()
   const d = page.getByRole('dialog', { name: 'Registrar compra' })
@@ -68,6 +81,7 @@ test('compras: al crédito con proveedor nuevo, abono y saldo', async ({ page })
 test('planilla: adelanto, cálculo, aprobación, pago y comprobante', async ({ page }) => {
   const errors = trackConsole(page)
   await login(page)
+  await openCash(page, '20000')
   await page.goto('/planilla')
   await page.getByRole('radio', { name: 'Adelantos' }).click()
   await page.getByRole('button', { name: 'Registrar adelanto' }).first().click()

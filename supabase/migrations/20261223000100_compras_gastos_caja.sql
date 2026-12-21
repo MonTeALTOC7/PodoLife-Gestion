@@ -106,6 +106,27 @@ as $$
   select id from public.cash_sessions where branch_id = p_branch_id and status = 'abierta' for share
 $$;
 
+
+-- Caja a la que se liga un movimiento. El efectivo exige caja abierta en la sucursal: así todo el
+-- efectivo que entra o sale queda en un arqueo. Los demás medios se ligan si hay caja (resumen por medio).
+create or replace function public._cash_link(p_branch_id uuid, p_method_id uuid)
+returns uuid
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_session uuid := public._open_cash_session(p_branch_id);
+begin
+  if v_session is null
+     and exists (select 1 from public.payment_methods where id = p_method_id and kind = 'efectivo') then
+    raise exception 'La caja de la sucursal está cerrada: ábrala para registrar efectivo.'
+      using errcode = 'P0001', hint = 'caja_cerrada';
+  end if;
+  return v_session;
+end;
+$$;
+
 create table public.cash_movements (
   id                uuid primary key default gen_random_uuid(),
   session_id        uuid not null references public.cash_sessions (id) on delete restrict,
@@ -139,6 +160,12 @@ begin
     new.void_cash_session_id := old.void_cash_session_id;
     if old.status = 'confirmada' and new.status = 'anulada' then
       new.void_cash_session_id := public._open_cash_session(old.branch_id);
+      if new.void_cash_session_id is null and exists (
+           select 1 from public.sale_payments sp join public.payment_methods pm on pm.id = sp.payment_method_id
+            where sp.sale_id = old.id and pm.kind = 'efectivo') then
+        raise exception 'La caja de la sucursal está cerrada: ábrala para devolver el efectivo.'
+          using errcode = 'P0001', hint = 'caja_cerrada';
+      end if;
     end if;
   end if;
   return new;
@@ -147,6 +174,25 @@ $$;
 -- Se ejecuta antes que sales_guard_change (orden alfabético de los disparadores).
 create trigger sales_a_cash_link before insert or update on public.sales
   for each row execute function public.link_sale_cash_session();
+
+-- Un cobro en efectivo solo se acepta si la venta quedó ligada a una caja abierta.
+create or replace function public.require_cash_session_for_cash_payment()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if exists (select 1 from public.payment_methods where id = new.payment_method_id and kind = 'efectivo')
+     and (select cash_session_id from public.sales where id = new.sale_id) is null then
+    raise exception 'La caja de la sucursal está cerrada: ábrala para cobrar en efectivo.'
+      using errcode = 'P0001', hint = 'caja_cerrada';
+  end if;
+  return new;
+end;
+$$;
+create trigger sale_payments_cash_required before insert on public.sale_payments
+  for each row execute function public.require_cash_session_for_cash_payment();
 
 -- ---------------------------------------------------------------------------
 -- Inmutabilidad común: solo se permite la transición de anulación.
@@ -280,8 +326,8 @@ begin
   values (public._next_document_number('gasto', 'G'), v_branch.id, v_date, trim(p ->> 'category'),
           trim(p ->> 'description'), v_amount, v_method.id, nullif(trim(p ->> 'reference'), ''),
           nullif(p ->> 'supplier_id', '')::uuid,
-          -- El dinero sale hoy: se liga a la caja abierta solo si el gasto es de hoy.
-          case when v_date = public.clinic_today() then public._open_cash_session(v_branch.id) end,
+          -- El dinero sale de la caja abierta ahora, aunque el comprobante sea de otra fecha.
+          public._cash_link(v_branch.id, v_method.id),
           p_request_id, p)
   returning id into v_id;
   return v_id;
@@ -312,7 +358,8 @@ begin
   end if;
   update public.expenses
      set status = 'anulado', void_reason = trim(p_reason), voided_at = now(), voided_by = auth.uid(),
-         void_cash_session_id = case when v.cash_session_id is not null then public._open_cash_session(v.branch_id) end
+         void_cash_session_id = case when v.cash_session_id is not null
+                                     then public._cash_link(v.branch_id, v.payment_method_id) end
    where id = v.id;
   return v.id;
 end;
@@ -421,8 +468,7 @@ begin
                                         cash_session_id, client_request_id)
   values (p_purchase.id, 'pago', v_method.id, p_amount, coalesce(p_paid_on, public.clinic_today()),
           nullif(trim(p_reference), ''),
-          case when coalesce(p_paid_on, public.clinic_today()) = public.clinic_today()
-               then public._open_cash_session(p_purchase.branch_id) end,
+          public._cash_link(p_purchase.branch_id, v_method.id),
           p_request_id)
   returning id into v_id;
   return v_id;
@@ -603,7 +649,7 @@ begin
     insert into public.purchase_payments (purchase_id, entry_type, reverses_id, payment_method_id, amount, paid_on,
                                           reference, cash_session_id)
     values (v.id, 'reversa', r.id, r.payment_method_id, -r.amount, public.clinic_today(), r.reference,
-            case when r.cash_session_id is not null then public._open_cash_session(v.branch_id) end);
+            case when r.cash_session_id is not null then public._cash_link(v.branch_id, r.payment_method_id) end);
   end loop;
 
   update public.purchases
@@ -874,6 +920,8 @@ revoke all on public.cash_flows from anon, authenticated;
 grant select on public.cash_flows to authenticated;
 
 revoke execute on function public._open_cash_session(uuid) from public, anon, authenticated;
+revoke execute on function public._cash_link(uuid, uuid) from public, anon, authenticated;
+revoke execute on function public.require_cash_session_for_cash_payment() from public, anon, authenticated;
 revoke execute on function public.link_sale_cash_session() from public, anon, authenticated;
 revoke execute on function public.guard_void_only() from public, anon, authenticated;
 revoke execute on function public.forbid_change() from public, anon, authenticated;

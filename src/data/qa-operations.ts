@@ -198,6 +198,13 @@ export function createQaOperations(
   }
   const methodName = (id: string | null) => host().paymentMethods.find((m) => m.id === id)?.name ?? 'Efectivo (manual)'
   const methodKind = (id: string | null) => host().paymentMethods.find((m) => m.id === id)?.kind ?? 'efectivo'
+  /** El efectivo exige caja abierta; los demás medios se ligan a la caja si la hay. */
+  const cashLink = (branchId: string, methodId: string) => {
+    const session = openSession(branchId)?.id ?? null
+    if (!session && methodKind(methodId) === 'efectivo')
+      fail('La caja de la sucursal está cerrada: ábrala para registrar efectivo.')
+    return session
+  }
   const branch = (id: string) => {
     const b = host().branches.find((x) => x.id === id && x.isActive)
     if (!b) fail('Seleccione una sucursal activa.')
@@ -421,7 +428,7 @@ export function createQaOperations(
           status: 'registrado',
           voidReason: null,
           createdAt: now(),
-          sessionId: date === io.today() ? (openSession(input.branchId)?.id ?? null) : null,
+          sessionId: cashLink(input.branchId, input.paymentMethodId),
           voidSessionId: null,
           fingerprint: fp,
           requestId: input.requestId,
@@ -438,7 +445,7 @@ export function createQaOperations(
         if (reason.trim().length < 5) fail('Indique el motivo de la anulación (mínimo 5 caracteres).')
         e!.status = 'anulado'
         e!.voidReason = reason.trim()
-        e!.voidSessionId = e!.sessionId ? (openSession(e!.branchId)?.id ?? null) : null
+        e!.voidSessionId = e!.sessionId ? cashLink(e!.branchId, e!.paymentMethodId) : null
       })
     },
 
@@ -574,7 +581,7 @@ export function createQaOperations(
             amount: -x.amount,
             paidOn: io.today(),
             reference: x.reference,
-            sessionId: x.sessionId ? (openSession(p!.branchId)?.id ?? null) : null,
+            sessionId: x.sessionId ? cashLink(p!.branchId, x.paymentMethodId) : null,
             requestId: null,
             createdAt: now(),
           })
@@ -761,7 +768,7 @@ export function createQaOperations(
           notes: input.notes?.trim() || null,
           status: 'registrado',
           voidReason: null,
-          sessionId: openSession(input.branchId)?.id ?? null,
+          sessionId: cashLink(input.branchId, input.paymentMethodId),
           voidSessionId: null,
           requestId: input.requestId,
           fingerprint: fp,
@@ -783,7 +790,7 @@ export function createQaOperations(
           status: 'anulado',
           voidReason: reason.trim(),
           voidedAt: now(),
-          voidSessionId: a!.sessionId ? (openSession(a!.branchId)?.id ?? null) : null,
+          voidSessionId: a!.sessionId ? cashLink(a!.branchId, a!.paymentMethodId) : null,
         })
       })
     },
@@ -993,7 +1000,7 @@ export function createQaOperations(
           amount: input.amount,
           paidOn: io.today(),
           reference: input.reference?.trim() || null,
-          sessionId: openSession(input.branchId)?.id ?? null,
+          sessionId: cashLink(input.branchId, input.paymentMethodId),
           requestId: input.requestId,
           createdAt: now(),
         })
@@ -1022,7 +1029,7 @@ export function createQaOperations(
       amount,
       paidOn,
       reference: reference?.trim() || null,
-      sessionId: paidOn === io.today() ? (openSession(p.branchId)?.id ?? null) : null,
+      sessionId: cashLink(p.branchId, methodId),
       requestId,
       createdAt: now(),
     })
