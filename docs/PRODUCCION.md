@@ -4,37 +4,37 @@ Netlify (plan gratuito) sirve la aplicación desde `main`; Supabase (proyecto `a
 
 Cada paso marcado con 🔒 requiere la autorización del propietario.
 
-## 1. Secretos y variables (una sola vez)
+## Intervenciones del propietario (una sola vez, ~15 minutos)
 
-GitHub → Settings → Environments → `supabase-nube`:
+1. **GitHub → Settings → Environments → `supabase-nube` → secreto `RESPALDO_FRASE`:** frase de 20 caracteres o más. Guárdela también fuera de GitHub: sin ella los respaldos no se pueden abrir.
+2. **Netlify** (cuenta gratuita):
+   - app.netlify.com → Add new site → Import from GitHub → `MonTeALTOC7/PodoLife-Gestion`, rama `main`. `netlify.toml` define la compilación, las rutas y las cabeceras.
+   - Site configuration → Environment variables:
+     - `VITE_SUPABASE_URL` = `https://ahovrulqrbrsrwsflqfs.supabase.co`
+     - `VITE_SUPABASE_PUBLISHABLE_KEY` = la clave **publishable** (nunca la secreta).
+   - Desactive Deploy Previews (Build & deploy → Deploy Previews: None).
+   - Opcional: cambie el nombre del sitio (Site configuration → Change site name), por ejemplo `podolife`.
+3. **GitHub → Settings → Variables → Actions:**
+   - `PODOLIFE_SITE_URL` = la URL del sitio en Netlify, por ejemplo `https://podolife.netlify.app`;
+   - `PODOLIFE_PUBLISHABLE_KEY` = la misma clave publishable.
 
-| Secreto | Uso |
-| --- | --- |
-| `SUPABASE_ACCESS_TOKEN`, `SUPABASE_DB_PASSWORD` | ya configurados (fase 2) |
-| `RESPALDO_FRASE` | **nuevo**: frase de 20+ caracteres para cifrar los respaldos. Guárdela fuera de GitHub: sin ella no se puede restaurar. |
+## Puesta en marcha 🔒 (cada paso con autorización expresa)
 
-GitHub → Settings → Variables → Actions: `PODOLIFE_SITE_URL` = URL del sitio en Netlify (p. ej. `https://podolife.netlify.app`).
+1. **Fusionar** el PR #5 y luego el PR #7 en `main`. Netlify publica `main` sola. Las pantallas de ventas, caja, compras y planilla funcionan en cuanto se aplica el paso 2.
+2. Actions → «Supabase en la nube» → **`aplicar-migraciones`**, con `confirmar` = `ahovrulqrbrsrwsflqfs`. Este paso:
+   - hace primero un respaldo cifrado y lo restaura en una base aislada para verificarlo; si algo falla, no se migra;
+   - aplica las 5 migraciones, cada una en una transacción.
+3. Mismo flujo → **`configurar-auth`**: fija la URL del sitio y el destino de recuperación. El registro público sigue desactivado.
+4. Actions → **«Verificar producción»** (con «recuperación» marcado una vez). Comprueba, sin crear datos:
+   - HTTPS, cabeceras y PWA;
+   - RLS sin sesión y rechazo de una contraseña incorrecta;
+   - ingreso real y sesión persistente;
+   - catálogos precargados (solo conteos);
+   - sincronización en tiempo real entre dos sesiones.
 
-## 2. Base de datos 🔒
+## Primer día en la clínica
 
-1. Actions → «Supabase en la nube» → `verificar`: lista las 5 migraciones pendientes (fase 3: `20261222000100/200/300`; fases 4–5: `20261223000100/200`) sin aplicar nada.
-2. Actions → «Supabase en la nube» → `aplicar-migraciones`, `confirmar` = `ahovrulqrbrsrwsflqfs`. Antes de migrar se guarda un respaldo cifrado; si el respaldo falla, no se migra. Cada migración es transaccional: si una falla, la base queda como estaba.
-3. `configurar-auth` (con el mismo `confirmar`): fija la URL del sitio y el destino de recuperación de contraseña en Netlify. El registro público sigue desactivado.
-
-## 3. Netlify 🔒
-
-1. app.netlify.com → Add new site → Import from GitHub → `MonTeALTOC7/PodoLife-Gestion`, rama `main`. `netlify.toml` define la compilación, las rutas y las cabeceras de seguridad.
-2. Site configuration → Environment variables:
-   - `VITE_SUPABASE_URL` = `https://ahovrulqrbrsrwsflqfs.supabase.co`
-   - `VITE_SUPABASE_PUBLISHABLE_KEY` = la clave **publishable** (nunca la secreta).
-3. Deploy. Cada fusión en `main` vuelve a publicar sola. Desactive las vistas previas de PR (Site configuration → Build & deploy → Deploy Previews: None) para que solo `main` se publique.
-
-## 4. Verificación en el sitio publicado
-
-- Ingresar con el administrador; cerrar sesión; recuperar contraseña (el correo debe llevar a `…/restablecer` del dominio de Netlify).
-- Abrir el sitio en dos dispositivos: registrar un gasto en uno y verlo aparecer en el otro sin recargar.
-- Instalar la aplicación (Chrome/Edge: icono de instalar; iPhone: Compartir → Agregar a inicio).
-- Probar con un usuario no administrador (si existe): no debe ver ni escribir datos.
+Abrir caja → cobrar una cita → registrar un gasto → revisar existencias → cerrar caja contando el efectivo. Desde otro dispositivo, abrir el sitio y confirmar que todo aparece sin recargar. Para instalar la aplicación: Chrome/Edge, icono de instalar; iPhone, Compartir → Agregar a inicio.
 
 ## Respaldos
 
