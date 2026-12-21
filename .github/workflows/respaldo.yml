@@ -68,7 +68,8 @@ jobs:
           dir="$(mktemp -d "$RUNNER_TEMP/respaldo.XXXXXX")"
           trap 'rm -rf "$dir"' EXIT
           npx supabase db dump --linked -f "$dir/esquema.sql" > /dev/null
-          npx supabase db dump --linked --data-only --use-copy -f "$dir/datos.sql" > /dev/null
+          npx supabase db dump --linked --data-only --use-copy -x storage.buckets_vectors -x storage.vector_indexes \
+            -f "$dir/datos.sql" > /dev/null
           npx supabase db dump --linked --data-only --use-copy --schema auth -f "$dir/usuarios.sql" > /dev/null
           for f in esquema datos usuarios; do
             test -s "$dir/$f.sql" || { echo "::error::El volcado $f está vacío."; exit 1; }
