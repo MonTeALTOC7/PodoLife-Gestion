@@ -124,6 +124,9 @@ beforeAll(async () => {
       isActive: true,
     })
   ).id
+  // Desde la fase 4 el efectivo exige caja abierta en la sucursal.
+  if (!(await a.operations.cashSessions()).some((x) => x.branchId === branchId && x.status === 'abierta'))
+    await a.operations.openCash({ branchId, openingCash: 0 })
   staffId = await a.catalog.saveStaff(null, {
     fullName: `Técnico Ventas ${tag}`,
     roleTitle: 'Podólogo',
