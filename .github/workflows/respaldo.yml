@@ -1,0 +1,79 @@
+name: Respaldo de la base de datos
+
+# Copia diaria de la base de datos oficial (esquema, datos y usuarios de acceso), cifrada con AES-256
+# antes de salir del runner. El repositorio es público: el artefacto solo se puede abrir con la frase
+# de RESPALDO_FRASE, que no está en el repositorio. Sin esa frase el respaldo no se ejecuta.
+#
+# Secretos (entorno «supabase-nube»): SUPABASE_ACCESS_TOKEN, SUPABASE_DB_PASSWORD, RESPALDO_FRASE.
+# Restaurar: descargar el artefacto, `gpg -d respaldo.tar.gz.gpg | tar xz` y cargar los .sql con psql.
+
+on:
+  schedule:
+    - cron: '17 9 * * *' # 03:17 en Managua
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: respaldo
+  cancel-in-progress: false
+
+env:
+  PROJECT_REF: ahovrulqrbrsrwsflqfs
+
+jobs:
+  respaldo:
+    name: Respaldo cifrado
+    runs-on: ubuntu-24.04
+    environment: supabase-nube
+    timeout-minutes: 30
+    steps:
+      - name: Verificar la frase de cifrado
+        env:
+          RESPALDO_FRASE: ${{ secrets.RESPALDO_FRASE }}
+        run: |
+          if [ ${#RESPALDO_FRASE} -lt 20 ]; then
+            echo "::error::Defina RESPALDO_FRASE (20 caracteres o más) en el entorno supabase-nube."; exit 1
+          fi
+
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
+      - name: Vincular el proyecto
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+        run: npx supabase link --project-ref "$PROJECT_REF"
+
+      - name: Volcar y cifrar (nada sin cifrar sale del runner)
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          RESPALDO_FRASE: ${{ secrets.RESPALDO_FRASE }}
+        run: |
+          dir="$(mktemp -d "$RUNNER_TEMP/respaldo.XXXXXX")"
+          trap 'rm -rf "$dir"' EXIT
+          npx supabase db dump --linked -f "$dir/esquema.sql" > /dev/null
+          npx supabase db dump --linked --data-only --use-copy -f "$dir/datos.sql" > /dev/null
+          npx supabase db dump --linked --data-only --use-copy --schema auth -f "$dir/usuarios.sql" > /dev/null
+          for f in esquema datos usuarios; do
+            test -s "$dir/$f.sql" || { echo "::error::El volcado $f está vacío."; exit 1; }
+          done
+          tar -C "$dir" -czf "$dir/respaldo.tar.gz" esquema.sql datos.sql usuarios.sql
+          mkdir -p salida
+          printf '%s' "$RESPALDO_FRASE" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 \
+            --symmetric --cipher-algo AES256 -o salida/respaldo.tar.gz.gpg "$dir/respaldo.tar.gz"
+          echo "Respaldo cifrado: $(du -h salida/respaldo.tar.gz.gpg | cut -f1)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: respaldo-${{ github.run_id }}
+          path: salida/respaldo.tar.gz.gpg
+          retention-days: 30
+          if-no-files-found: error
