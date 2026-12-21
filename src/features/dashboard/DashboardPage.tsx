@@ -15,7 +15,7 @@ import { Card, CardHeader } from '@/components/ui/Card'
 import { PageHeader } from '@/components/ui/PageHeader'
 import { SegmentedControl } from '@/components/ui/SegmentedControl'
 import { Skeleton } from '@/components/ui/Skeleton'
-import { useAppointments, useSalesReport, useSettings, useStock } from '@/data/queries'
+import { useAppointments, useExpenses, useSalesReport, useSettings, useStock } from '@/data/queries'
 import { summarizeStock } from '@/features/inventario/stock'
 import { clinicInstant } from '@/lib/clinic-time'
 import { cn } from '@/lib/cn'
@@ -77,6 +77,7 @@ export function DashboardPage() {
     to: clinicInstant(addDays(range.to, 1), '00:00'),
   })
   const sales = useSalesReport(range)
+  const expenses = useExpenses(range)
   const stock = useStock()
   const lowStock = stock.data
     ? summarizeStock(stock.data, null).filter((i) => i.state === 'agotado' || i.state === 'bajo_minimo')
@@ -91,6 +92,15 @@ export function DashboardPage() {
         value: formatCurrency(sales.data.byStaff.reduce((a, r) => a + Number(r.commission), 0)),
         hint: 'Devengadas según reglas vigentes; se pagan en planilla',
       },
+    }),
+    ...(expenses.data && {
+      gastos: (() => {
+        const active = expenses.data.filter((e) => e.status === 'registrado')
+        return {
+          value: formatCurrency(active.reduce((a, e) => a + Number(e.amount), 0)),
+          hint: `${active.length} gasto(s) registrado(s)`,
+        }
+      })(),
     }),
     ...(lowStock && {
       stock: {
@@ -187,7 +197,8 @@ export function DashboardPage() {
                     </p>
                     <p className="text-xs text-ink-500">{values[ind.id]!.hint}</p>
                   </>
-                ) : m.phase <= CURRENT_PHASE && (appointments.isPending || sales.isPending || stock.isPending) ? (
+                ) : m.phase <= CURRENT_PHASE &&
+                  (appointments.isPending || sales.isPending || stock.isPending || expenses.isPending) ? (
                   <Skeleton className="mt-3 h-8 w-16" />
                 ) : (
                   <>

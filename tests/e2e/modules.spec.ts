@@ -40,7 +40,7 @@ test.describe('Acciones rápidas y estados', () => {
     await page.getByRole('radio', { name: 'Mes' }).click()
     await expect(page.getByTestId('period-range')).not.toHaveText(today ?? '')
     await expect(page.getByTestId('indicador-ventas')).toContainText('0 venta(s)')
-    await expect(page.getByTestId('indicador-gastos')).toContainText('Sin datos')
+    await expect(page.getByTestId('indicador-gastos')).toContainText('C$0.00')
     await expect(page.getByTestId('setup-progress')).toHaveText('9/10')
   })
 
