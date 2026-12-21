@@ -76,6 +76,19 @@ test('compras: al crédito con proveedor nuevo, abono y saldo', async ({ page })
   await pay.getByRole('button', { name: 'Registrar pago' }).click()
   await expect(page.getByText('Debe C$60.00').filter({ visible: true })).toBeVisible()
   await expectNoHorizontalOverflow(page)
+
+  // Reporte de compras, gastos y cuentas por pagar, con exportación a Excel.
+  await page.goto('/reportes?ver=compras')
+  await expect(page.getByRole('region', { name: 'Compras por proveedor' })).toContainText('Proveedor Ficticio')
+  const payables = page.getByRole('region', { name: /^Cuentas por pagar/ })
+  await expect(payables).toContainText('Proveedor Ficticio')
+  await expect(payables).toContainText('C$60.00')
+  await expect(page.getByRole('region', { name: 'Detalle de compras' })).toContainText('Al crédito')
+  await expectNoHorizontalOverflow(page)
+  await expectAccessible(page)
+  const download = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Excel' }).click()
+  expect((await download).suggestedFilename()).toMatch(/^Compras,? gastos y cuentas por pagar .*\.xlsx$/)
 })
 
 test('planilla: adelanto, cálculo, aprobación, pago y comprobante', async ({ page }) => {
@@ -109,6 +122,15 @@ test('planilla: adelanto, cálculo, aprobación, pago y comprobante', async ({ p
   await expect(run.getByText('Pagado', { exact: true }).filter({ visible: true }).first()).toBeVisible()
   await expect(run.getByRole('button', { name: 'Imprimir comprobantes' })).toBeEnabled()
   await expect(run.getByRole('button', { name: 'Anular' })).toHaveCount(0)
+  // El comprobante impreso lleva el logo, el cargo y el neto.
+  await page.evaluate(() => {
+    window.print = () => {}
+  })
+  await run.getByRole('button', { name: 'Imprimir comprobantes' }).click()
+  const slip = page.locator('.print-area article').first()
+  await expect(slip.getByTestId('brand-logo')).toHaveCount(1)
+  await expect(slip.getByText('Cargo', { exact: true })).toHaveCount(1)
+  await expect(slip.getByText('Neto a recibir')).toHaveCount(1)
   expect(errors).toEqual([])
 })
 

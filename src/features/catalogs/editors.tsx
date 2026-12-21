@@ -326,7 +326,7 @@ export function ServiceEditor({ target, onClose }: { target: Target<ServiceRow>;
       formId={formId}
       saving={save.isPending}
       title={row ? `Editar ${row.name}` : 'Agregar servicio'}
-      description="La tarifa y la duración se definen aquí; la fuente solo muestra importes observados."
+      description="Defina aquí la tarifa y la duración del servicio."
     >
       {target !== null && (
         <ServiceForm

@@ -49,7 +49,7 @@ const columns: Column<CommissionRule>[] = [
         <span className="font-medium text-ink-900">{r.name}</span>
         {r.fromInitialLoad && (
           <span className="text-xs text-ink-500" title={r.notes ?? undefined}>
-            {r.isActive ? 'Verificada en la fuente' : 'Propuesta de la fuente: confirmar base y activar'}
+            {r.isActive ? 'Regla inicial' : 'Regla inicial: confirmar base y activar'}
           </span>
         )}
       </span>
@@ -108,7 +108,7 @@ export function CommissionSection() {
         <CardHeader
           icon={<Percent className="size-4" />}
           title="Reglas de comisión"
-          description="Porcentajes por servicios, venta de productos y equipo. Se aplicarán en ventas y planilla (fases 3 y 5)."
+          description="Porcentajes por servicios, venta de productos y equipo. Se aplican al cobrar y se pagan en la planilla."
           actions={
             <Button icon={<Plus className="size-4" />} onClick={() => setEditing('new')}>
               Agregar
@@ -129,7 +129,7 @@ export function CommissionSection() {
                 compact
                 icon={<Percent className="size-5" />}
                 title="Aún no hay reglas de comisión"
-                description="La carga inicial crea solo las reglas verificables en la fuente; las demás se definen aquí."
+                description="Agregue los porcentajes de comisión de servicios y productos que paga la clínica."
               />
             ) : (
               <DataTable
@@ -155,9 +155,8 @@ export function CommissionSection() {
         </QueryState>
       </Card>
       <Alert tone="info">
-        Los porcentajes no están fijados en el código: provienen de la fuente verificada o de lo que se registre aquí.
-        Una regla que ya estuvo vigente conserva su porcentaje: para cambiarlo registre una nueva vigencia, que cierra
-        la anterior el día previo. Las normas laborales y fiscales se validan antes de automatizar la planilla.
+        Los porcentajes son los registrados aquí. Una regla que ya estuvo vigente conserva su porcentaje: para cambiarlo
+        registre una nueva vigencia, que cierra la anterior el día previo.
       </Alert>
 
       <Dialog
@@ -432,7 +431,8 @@ function CommissionForm({
       />
       {row?.fromInitialLoad && (
         <p className="text-xs text-ink-500 sm:col-span-2">
-          <Badge tone="teal">Carga inicial</Badge> Al guardar cambios, la carga inicial ya no sobrescribirá esta regla.
+          <Badge tone="teal">Regla inicial</Badge> Sus cambios se conservan aunque se repita la carga de datos
+          iniciales.
         </p>
       )}
     </form>

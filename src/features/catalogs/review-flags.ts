@@ -4,9 +4,9 @@ import { formatCurrency } from '@/lib/format'
 import type { ReviewFlag, ReviewReason } from '@/types/domain'
 
 export const REASON_LABEL: Record<ReviewReason, string> = {
-  ausente: 'Sin dato en la fuente',
+  ausente: 'Dato faltante',
   conflicto: 'Valores contradictorios',
-  variable: 'Variable en la fuente',
+  variable: 'Valor variable',
   inferido: 'Inferido: confirmar',
   observado: 'Por confirmar',
 }

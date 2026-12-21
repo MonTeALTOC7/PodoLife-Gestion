@@ -96,7 +96,7 @@ export function useReadiness() {
       label: 'Almacén configurado',
       href: '/configuracion/almacenes',
       some: (n) => plural(n, 'almacén activo', 'almacenes activos'),
-      none: 'Registre los almacenes de venta y de uso clínico.',
+      none: 'Registre el almacén central.',
     }),
     medios: count(payments.data?.filter((p) => p.isActive).length, {
       id: 'medios',
@@ -110,7 +110,7 @@ export function useReadiness() {
       label: 'Personal cargado',
       href: '/personal',
       some: (n) => plural(n, 'persona activa', 'personas activas'),
-      none: 'Se carga desde la fuente aprobada.',
+      none: 'Todavía no hay registros.',
       viaInitialLoad: true,
     }),
     tecnicos: count(activeStaff?.filter((s) => s.isTechnician).length, {
@@ -126,7 +126,7 @@ export function useReadiness() {
       label: 'Base salarial definida',
       href: '/personal',
       ok: 'Todo el personal activo tiene base salarial.',
-      pending: (n) => `${plural(n, 'persona', 'personas')} sin base salarial (validar con la fuente).`,
+      pending: (n) => `${plural(n, 'persona', 'personas')} sin base salarial.`,
       empty: 'Sin personal cargado.',
     }),
     servicios: count(activeServices?.length, {
@@ -134,7 +134,7 @@ export function useReadiness() {
       label: 'Catálogo de servicios',
       href: '/servicios',
       some: (n) => plural(n, 'servicio activo', 'servicios activos'),
-      none: 'Se carga desde la fuente aprobada.',
+      none: 'Todavía no hay registros.',
       viaInitialLoad: true,
     }),
     duraciones: missing(activeServices, (s) => s.durationMinutes === null, {
@@ -150,7 +150,7 @@ export function useReadiness() {
       label: 'Tarifas de servicios',
       href: '/servicios',
       ok: 'Todos los servicios activos tienen tarifa vigente.',
-      pending: (n) => `${plural(n, 'servicio', 'servicios')} sin tarifa vigente (pendiente de confirmar).`,
+      pending: (n) => `${plural(n, 'servicio', 'servicios')} sin tarifa vigente.`,
       empty: 'Sin servicios cargados.',
     }),
     productos: count(activeProducts?.length, {
@@ -158,7 +158,7 @@ export function useReadiness() {
       label: 'Productos comerciales',
       href: '/inventario',
       some: (n) => plural(n, 'producto activo', 'productos activos'),
-      none: 'Se carga desde la fuente aprobada.',
+      none: 'Todavía no hay registros.',
       viaInitialLoad: true,
     }),
     precios: missing(activeProducts, (i) => i.currentPrice === null, {
@@ -174,7 +174,7 @@ export function useReadiness() {
       label: 'Suministros clínicos',
       href: '/inventario',
       some: (n) => plural(n, 'suministro activo', 'suministros activos'),
-      none: 'Se carga desde la fuente aprobada.',
+      none: 'Todavía no hay registros.',
       viaInitialLoad: true,
     }),
   }

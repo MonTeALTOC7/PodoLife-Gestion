@@ -74,7 +74,7 @@ export function AppointmentDialog({
       description={
         appointment
           ? `${appointment.patientName} · ${appointment.serviceName}. La cita vuelve a «Programada» y se recalculan sus recordatorios.`
-          : 'La disponibilidad se verifica en la base de datos, también frente a otros dispositivos.'
+          : 'Al guardar se comprueba que el técnico esté libre, también frente a otros equipos conectados.'
       }
       footer={
         <>
@@ -404,20 +404,23 @@ function AppointmentForm({
             </option>
           ))}
         </SelectField>
-        <SelectField
-          label="Sucursal"
-          required
-          value={branchId}
-          onChange={(e) => set({ branchId: e.target.value })}
-          error={errors.branchId}
-        >
-          <option value="">Seleccione…</option>
-          {activeBranches.map((b) => (
-            <option key={b.id} value={b.id}>
-              {b.name}
-            </option>
-          ))}
-        </SelectField>
+        {/* Con una sola sucursal activa se asigna sola y no se pregunta. */}
+        {!(activeBranches.length === 1 && branchId === activeBranches[0]!.id) && (
+          <SelectField
+            label="Sucursal"
+            required
+            value={branchId}
+            onChange={(e) => set({ branchId: e.target.value })}
+            error={errors.branchId}
+          >
+            <option value="">Seleccione…</option>
+            {activeBranches.map((b) => (
+              <option key={b.id} value={b.id}>
+                {b.name}
+              </option>
+            ))}
+          </SelectField>
+        )}
         <InputField
           label="Fecha"
           type="date"

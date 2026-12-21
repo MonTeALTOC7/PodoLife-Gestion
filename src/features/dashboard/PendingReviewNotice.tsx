@@ -8,8 +8,8 @@ export function PendingReviewNotice() {
   if (open.length === 0) return null
   return (
     <Alert tone="warning" title="Catálogos por completar">
-      La carga inicial dejó {open.length} {open.length === 1 ? 'dato pendiente' : 'datos pendientes'} (precios, tarifas,
-      duraciones, salarios o comisiones que la fuente no trae o trae contradictorios).{' '}
+      Quedan {open.length} {open.length === 1 ? 'dato por completar' : 'datos por completar'} (precios, tarifas,
+      duraciones, salarios o comisiones que faltaban o no estaban claros).{' '}
       <Link to="/configuracion/pendientes" className="font-medium text-teal-700 underline underline-offset-4">
         Revisar pendientes
       </Link>

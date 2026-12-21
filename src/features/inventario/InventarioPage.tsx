@@ -9,7 +9,7 @@ import {
   Plus,
 } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { Link, useSearchParams } from 'react-router'
+import { useSearchParams } from 'react-router'
 import { Badge, type BadgeTone } from '@/components/ui/Badge'
 import { Button, IconButton } from '@/components/ui/Button'
 import { Card } from '@/components/ui/Card'
@@ -28,7 +28,6 @@ import { FlagBadge } from '../catalogs/review'
 import { useOpenFlags } from '../catalogs/review-flags'
 import { StatTile } from '../catalogs/CatalogToolbar'
 import { useEditTarget } from '../catalogs/useEditTarget'
-import { PhaseBadge } from '../PhaseBadge'
 import { KardexDialog } from './KardexDialog'
 import { MovementDialog, type MovementRequest } from './MovementDialog'
 import { STATE_LABEL, summarizeStock, type ItemStock, type StockState } from './stock'
@@ -175,7 +174,6 @@ export function InventarioPage() {
   return (
     <div className="flex flex-col gap-5">
       <PageHeader
-        eyebrow={<PhaseBadge module={module} />}
         title={module.label}
         description="Existencias, entradas, salidas y ajustes de productos e insumos."
         actions={
@@ -273,14 +271,11 @@ export function InventarioPage() {
               <EmptyState
                 icon={<Boxes className="size-6" />}
                 title="Aún no hay artículos"
-                description="Los productos e insumos se crean con la carga inicial o con el botón «Nuevo»."
+                description="Agregue los productos que vende y los suministros que usa en las atenciones."
                 actions={
-                  <Link
-                    to="/configuracion/carga-inicial"
-                    className="text-sm font-medium text-teal-700 underline-offset-4 hover:underline"
-                  >
-                    Ver estado de la carga inicial
-                  </Link>
+                  <Button icon={<Plus className="size-4" />} onClick={() => editor.open('new')}>
+                    Agregar artículo
+                  </Button>
                 }
               />
             ) : rows.length === 0 ? (

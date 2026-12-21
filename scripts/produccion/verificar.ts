@@ -6,6 +6,9 @@
  *
  * Variables: SITE_URL, SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, PODOLIFE_ADMIN_EMAIL, PODOLIFE_ADMIN_PASSWORD,
  * RECUPERACION=1 (opcional: envía el correo de recuperación al administrador).
+ * Sin PODOLIFE_ADMIN_EMAIL/PASSWORD se ejecutan solo las verificaciones públicas (sitio, PWA, RLS sin sesión)
+ * y las que requieren ingresar se informan como omitidas: así los secretos del administrador pueden
+ * retirarse de GitHub al entregar el sistema sin que la verificación falle.
  * Nunca imprime correos, claves ni contenido de registros.
  */
 import { chromium } from '@playwright/test'
@@ -19,8 +22,10 @@ const env = (name: string) => {
 const site = env('SITE_URL').replace(/\/$/, '')
 const supabaseUrl = env('SUPABASE_URL')
 const key = env('SUPABASE_PUBLISHABLE_KEY')
-const email = env('PODOLIFE_ADMIN_EMAIL')
-const password = env('PODOLIFE_ADMIN_PASSWORD')
+const email = process.env.PODOLIFE_ADMIN_EMAIL ?? ''
+const password = process.env.PODOLIFE_ADMIN_PASSWORD ?? ''
+const conCuenta = Boolean(email && password)
+if (!conCuenta) console.log('Sin credenciales del administrador: se omiten las verificaciones que requieren ingresar.')
 
 let failures = 0
 const check = async (name: string, fn: () => Promise<string | void>) => {
@@ -31,6 +36,11 @@ const check = async (name: string, fn: () => Promise<string | void>) => {
     failures++
     console.log(`✗ ${name} — ${e instanceof Error ? e.message : String(e)}`)
   }
+}
+/** Verificación que requiere ingresar: se omite (sin fallar) cuando no hay credenciales. */
+const checkCuenta = async (name: string, fn: () => Promise<string | void>) => {
+  if (!conCuenta) return console.log(`– ${name} — omitida (sin credenciales)`)
+  await check(name, fn)
 }
 const assert = (ok: unknown, message: string) => {
   if (!ok) throw new Error(message)
@@ -65,7 +75,7 @@ await check('Sin sesión no se leen datos (RLS)', async () => {
   }
 })
 
-await check('Contraseña incorrecta rechazada', async () => {
+await checkCuenta('Contraseña incorrecta rechazada', async () => {
   const { error } = await client().auth.signInWithPassword({ email, password: `${password}-incorrecta` })
   assert(
     error?.status === 400,
@@ -74,7 +84,7 @@ await check('Contraseña incorrecta rechazada', async () => {
 })
 
 let a: SupabaseClient | null = null
-await check('Ingreso del administrador y catálogos precargados', async () => {
+await checkCuenta('Ingreso del administrador y catálogos precargados', async () => {
   a = await signedIn()
   const counts: string[] = []
   for (const table of ['branches', 'payment_methods', 'items', 'services', 'staff_members', 'commission_rules']) {
@@ -89,7 +99,7 @@ await check('Ingreso del administrador y catálogos precargados', async () => {
   return counts.join(', ')
 })
 
-await check('Sincronización en tiempo real entre dos sesiones', async () => {
+await checkCuenta('Sincronización en tiempo real entre dos sesiones', async () => {
   assert(a, 'sin sesión')
   const b = await signedIn()
   const { data: before, error } = await a!.from('clinic_settings').select('*').eq('id', 1).single()
@@ -139,7 +149,7 @@ try {
     await page.close()
   })
 
-  await check('Ingreso en el sitio y sesión persistente al recargar', async () => {
+  await checkCuenta('Ingreso en el sitio y sesión persistente al recargar', async () => {
     const page = await browser.newPage()
     await page.goto(`${site}/ingresar`)
     await page.getByLabel('Correo electrónico').fill(email)
@@ -157,7 +167,7 @@ try {
 }
 
 if (process.env.RECUPERACION === '1') {
-  await check('Recuperación de contraseña (correo enviado al administrador)', async () => {
+  await checkCuenta('Recuperación de contraseña (correo enviado al administrador)', async () => {
     const { error } = await client().auth.resetPasswordForEmail(email, { redirectTo: `${site}/restablecer` })
     if (error) throw new Error(error.message)
     return 'abra el correo y confirme que el enlace lleva a /restablecer del sitio'

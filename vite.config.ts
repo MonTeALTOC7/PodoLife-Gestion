@@ -46,6 +46,9 @@ export default defineConfig(({ mode }) => {
           // Solo se almacenan en caché los recursos estáticos de la aplicación.
           // Las respuestas de Supabase (datos operativos y clínicos) nunca se cachean.
           globPatterns: ['**/*.{js,css,html,svg,png,webp,woff2}'],
+          // Menos descarga por dispositivo en cada actualización: la exportación a Excel y las
+          // tipografías de alfabetos que no usa la clínica se descargan solo si se necesitan.
+          globIgnores: ['**/exceljs*.js', '**/*-{cyrillic,cyrillic-ext,greek,greek-ext,vietnamese,latin-ext}-*.woff2'],
           navigateFallback: 'index.html',
           navigateFallbackDenylist: [/^\/auth\//, /^\/rest\//],
           runtimeCaching: [],
@@ -63,7 +66,7 @@ export default defineConfig(({ mode }) => {
       environment: 'jsdom',
       globals: false,
       setupFiles: ['./src/test/setup.ts'],
-      include: ['src/**/*.test.{ts,tsx}', 'scripts/**/*.test.ts'],
+      include: ['src/**/*.test.{ts,tsx}', 'scripts/**/*.test.ts', 'netlify/**/*.test.ts'],
       css: false,
     },
   }

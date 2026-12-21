@@ -24,7 +24,6 @@ export function AccountSection() {
 
 function AccountCard() {
   const { user, signOut } = useAuth()
-  const gateway = useGateway()
   return (
     <Card>
       <CardHeader
@@ -44,15 +43,9 @@ function AccountCard() {
           </dd>
         </div>
         <div>
-          <dt className="text-xs text-ink-500">Fuente de datos</dt>
-          <dd className="mt-0.5 text-sm text-ink-900">
-            {gateway.kind === 'qa' ? 'QA (ficticia, en memoria)' : 'Supabase (proyecto Podo Life)'}
-          </dd>
-        </div>
-        <div>
           <dt className="text-xs text-ink-500">Seguridad</dt>
           <dd className="mt-0.5 text-sm text-ink-700">
-            Acceso validado por RLS en la base de datos. Sin acceso anónimo.
+            Solo esta cuenta puede ver y modificar la información de la clínica.
           </dd>
         </div>
       </dl>

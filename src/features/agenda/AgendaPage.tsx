@@ -15,7 +15,6 @@ import { clinicDateKey, formatDateKey } from '@/lib/format'
 import { useNow } from '@/lib/useNow'
 import { getModule } from '@/navigation/modules'
 import type { Appointment, ScheduleBlock, StaffMember, TimeOff } from '@/types/domain'
-import { PhaseBadge } from '../PhaseBadge'
 import { AppointmentDetail } from './AppointmentDetail'
 import { AppointmentDialog, type AppointmentDraft } from './AppointmentDialog'
 import { STATUS_LABELS, workWindows } from './availability'
@@ -96,7 +95,6 @@ export function AgendaPage() {
   return (
     <div className="flex flex-col gap-6">
       <PageHeader
-        eyebrow={<PhaseBadge module={module} />}
         title={module.label}
         description={module.summary}
         actions={
@@ -162,19 +160,21 @@ export function AgendaPage() {
               />
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <select
-                aria-label="Filtrar por sucursal"
-                value={branchFilter}
-                onChange={(e) => update({ sucursal: e.target.value })}
-                className="h-9 rounded-lg border border-line-strong bg-surface px-3 text-sm"
-              >
-                <option value="">Todas las sucursales</option>
-                {activeBranches.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {b.name}
-                  </option>
-                ))}
-              </select>
+              {activeBranches.length > 1 && (
+                <select
+                  aria-label="Filtrar por sucursal"
+                  value={branchFilter}
+                  onChange={(e) => update({ sucursal: e.target.value })}
+                  className="h-9 rounded-lg border border-line-strong bg-surface px-3 text-sm"
+                >
+                  <option value="">Todas las sucursales</option>
+                  {activeBranches.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.name}
+                    </option>
+                  ))}
+                </select>
+              )}
               <select
                 aria-label="Filtrar por técnico"
                 value={staffFilter}

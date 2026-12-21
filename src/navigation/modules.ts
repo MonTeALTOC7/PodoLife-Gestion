@@ -223,7 +223,7 @@ export const MODULES: readonly AppModule[] = [
     group: 'equipo',
     phase: 5,
     hotkey: 't',
-    summary: 'Empleados y técnicos, horarios, especialidades y contratos.',
+    summary: 'Empleados y técnicos, salarios, horarios y servicios que atiende cada uno.',
     features: [
       'Empleados y técnicos',
       'Horarios y especialidades',
@@ -273,7 +273,7 @@ export const MODULES: readonly AppModule[] = [
     group: 'sistema',
     phase: 1,
     hotkey: 'x',
-    summary: 'Datos de la clínica, sucursales, almacenes, medios de pago y carga inicial.',
+    summary: 'Datos de la clínica, sucursal, almacén, medios de pago y datos iniciales.',
     features: [
       'Datos de la clínica',
       'Sucursales',

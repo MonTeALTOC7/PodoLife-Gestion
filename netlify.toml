@@ -3,10 +3,17 @@
 #   VITE_SUPABASE_URL              https://ahovrulqrbrsrwsflqfs.supabase.co
 #   VITE_SUPABASE_PUBLISHABLE_KEY  clave publishable del proyecto (la única clave que va al navegador)
 # Ninguna clave secreta, contraseña ni dato de pacientes se configura aquí.
+#   RESPALDO_GITHUB_TOKEN          (opcional) token fino de GitHub, solo este repositorio, permiso «Actions: Read and write».
+#                                  Lo usa la función programada netlify/functions/vigia-respaldo.ts para despertar al
+#                                  vigía de respaldos cada 3 horas, porque los horarios de GitHub Actions no son fiables.
+#                                  No da acceso a datos de pacientes ni a Supabase.
 
 [build]
   command = "npm run build"
   publish = "dist"
+  # Costo cero: cada publicación de producción consume 15 de los 300 créditos mensuales gratuitos.
+  # No se construye cuando solo cambian documentación, pruebas, base de datos, respaldos o flujos.
+  ignore = "bash ./scripts/netlify/omitir-build.sh"
 
 [build.environment]
   NODE_VERSION = "22"

@@ -18,7 +18,6 @@ import { useRequestId } from '@/lib/request-id'
 import { getModule } from '@/navigation/modules'
 import type { CashFlowSource, CashSession, CashSummary } from '@/types/operations'
 import type { ClinicSettings } from '@/types/domain'
-import { PhaseBadge } from '../PhaseBadge'
 import { parseMoney, round2 } from './money'
 import { useBranchChoice } from './hooks'
 import { BranchSelect, MoneyField } from './shared'
@@ -49,7 +48,6 @@ export function CajaPage() {
   return (
     <div className="flex flex-col gap-5">
       <PageHeader
-        eyebrow={<PhaseBadge module={module} />}
         title={module.label}
         description="Abra la caja al iniciar el día con el fondo en efectivo y ciérrela contando el dinero. Ventas, gastos y pagos en efectivo se suman solos."
         actions={<BranchSelect value={branch} />}

@@ -55,8 +55,8 @@ export function ReviewSection() {
     <Card>
       <CardHeader
         icon={<ClipboardCheck className="size-4" />}
-        title="Pendientes de la carga inicial"
-        description="Datos que la fuente no trae o trae contradictorios. No se inventaron: complételos o confirme el valor actual."
+        title="Datos por completar"
+        description="Datos que faltaban o no estaban claros en la información original. Complételos o confirme el valor actual."
       />
       <QueryState query={query}>
         {(flags) => {
@@ -68,7 +68,7 @@ export function ReviewSection() {
                 compact
                 icon={<ClipboardCheck className="size-5" />}
                 title="Sin pendientes"
-                description="La carga inicial aún no se ha ejecutado o no dejó campos por completar."
+                description="No hay datos por completar."
               />
             )
           }
@@ -83,7 +83,7 @@ export function ReviewSection() {
                   compact
                   icon={<CheckCircle2 className="size-5" />}
                   title="Todo revisado"
-                  description="No quedan campos pendientes de la carga inicial."
+                  description="No quedan datos por completar."
                 />
               )}
               {GROUPS.map(({ entity, title }) => {
@@ -169,7 +169,7 @@ function FlagRow({
           <Badge tone={flag.reason === 'conflicto' ? 'danger' : 'warning'}>{REASON_LABEL[flag.reason]}</Badge>
         </p>
         <p className="mt-0.5 text-xs text-ink-500">{flag.message}</p>
-        {observed && <p className="mt-0.5 text-xs text-ink-600">Valores en la fuente: {observed}</p>}
+        {observed && <p className="mt-0.5 text-xs text-ink-600">Valores en la información original: {observed}</p>}
       </div>
       <div className="flex shrink-0 gap-2">
         {action}

@@ -55,15 +55,15 @@ export function ImportSection() {
       <Card>
         <CardHeader
           icon={<DatabaseZap className="size-4" />}
-          title="Carga inicial de catálogos"
-          description="Productos, suministros, servicios, personal, salarios y reglas de comisión desde la fuente aprobada."
+          title="Datos iniciales de la clínica"
+          description="Productos, suministros, servicios, personal, salarios y comisiones con los que empezó el sistema."
         />
         <div className="grid gap-4 px-5 py-4 md:grid-cols-3">
-          <Step icon={<FileSpreadsheet className="size-4" />} title="Fuente privada">
-            El Excel aprobado se procesa fuera del repositorio y del navegador; nunca se publica.
+          <Step icon={<FileSpreadsheet className="size-4" />} title="Información privada">
+            La lista original de la clínica no se publica ni queda guardada en el navegador.
           </Step>
-          <Step icon={<ShieldCheck className="size-4" />} title="Proceso autorizado">
-            Se ejecuta con credenciales administrativas del propietario, en una transacción única.
+          <Step icon={<ShieldCheck className="size-4" />} title="Carga completa o nada">
+            Cada carga se guarda entera o no se guarda; nunca queda a medias.
           </Step>
           <Step icon={<DatabaseZap className="size-4" />} title="Sin sobrescribir">
             Repetir la carga no restaura valores antiguos sobre los registros que usted editó.
@@ -71,23 +71,23 @@ export function ImportSection() {
         </div>
         <div className="px-5 pb-5">
           <Alert tone="info">
-            No se cargan citas, pacientes, cobros, ventas, gastos, pagos, saldos de inventario ni planillas históricas.
-            Las ambigüedades de la fuente (por ejemplo tarifas variables) quedan marcadas como pendientes de
-            confirmación.
+            El sistema empieza sin citas, pacientes, ventas, gastos, existencias ni planillas anteriores: se registran
+            desde el primer día de uso. Los datos que faltaban o no estaban claros (por ejemplo, tarifas variables)
+            aparecen en «Datos por completar».
           </Alert>
         </div>
       </Card>
 
       <Card>
-        <CardHeader title="Historial de cargas" description="Registro de cada ejecución para trazabilidad." />
+        <CardHeader title="Historial de cargas" description="Fecha y resumen de cada carga de datos." />
         <QueryState query={query}>
           {(rows) =>
             rows.length === 0 ? (
               <EmptyState
                 compact
                 icon={<DatabaseZap className="size-5" />}
-                title="La carga inicial aún no se ha ejecutado"
-                description="Cuando el propietario autorice la carga, cada ejecución aparecerá aquí con su resumen."
+                title="Todavía no hay cargas registradas"
+                description="Cada carga de datos iniciales aparecerá aquí con su resumen."
               />
             ) : (
               <DataTable rows={rows} columns={columns} getRowKey={(r) => r.id} caption="Historial de cargas" />

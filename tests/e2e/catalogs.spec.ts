@@ -13,7 +13,7 @@ test.describe('Catálogos precargados y pendientes', () => {
     await expect(page).toHaveURL(/\/configuracion\/pendientes$/)
     await expect(page.getByTestId('review-summary')).toContainText('7 pendiente(s) · 0 resuelto(s)')
     await expect(page.getByTestId('review-flag')).toHaveCount(7)
-    await expect(page.getByText('Valores en la fuente: C$50.00 / C$90.00')).toBeVisible()
+    await expect(page.getByText('Valores en la información original: C$50.00 / C$90.00')).toBeVisible()
     await expectNoHorizontalOverflow(page)
     await expectAccessible(page)
   })
@@ -83,9 +83,7 @@ test.describe('Catálogos precargados y pendientes', () => {
     // Queda solo la propuesta inactiva de equipo, que se confirma al activarla.
     await expect(page.getByTestId('commission-pending')).toHaveCount(1)
     await expect(page.getByTestId('commission-pending')).toContainText('propuesta inactiva')
-    await expect(
-      page.getByText('Propuesta de la fuente: confirmar base y activar').filter({ visible: true }),
-    ).toHaveCount(1)
+    await expect(page.getByText('Regla inicial: confirmar base y activar').filter({ visible: true })).toHaveCount(1)
     await page.getByRole('button', { name: 'Editar Comisión demo de equipo' }).filter({ visible: true }).click()
     const team = page.getByRole('dialog', { name: 'Editar Comisión demo de equipo' })
     await team.getByRole('switch', { name: 'Activa' }).click()

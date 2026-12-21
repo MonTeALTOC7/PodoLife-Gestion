@@ -71,7 +71,7 @@ describe('App', () => {
 describe('ConfigMissingScreen', () => {
   it('lista los problemas de configuración sin mostrar datos', () => {
     render(<ConfigMissingScreen issues={['Falta VITE_SUPABASE_URL.']} />)
-    expect(screen.getByRole('heading', { name: 'Configuración pendiente' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Aplicación no disponible' })).toBeInTheDocument()
     expect(screen.getByText('Falta VITE_SUPABASE_URL.')).toBeInTheDocument()
   })
 })

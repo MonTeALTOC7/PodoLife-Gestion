@@ -3,7 +3,7 @@ import { NavLink } from 'react-router'
 import { useAuth } from '@/auth/AuthContext'
 import { BrandLogo } from '@/components/BrandLogo'
 import { cn } from '@/lib/cn'
-import { CURRENT_PHASE, groupedModules, type AppModule } from '@/navigation/modules'
+import { groupedModules, type AppModule } from '@/navigation/modules'
 
 export function ModuleNavLink({
   module,
@@ -42,14 +42,6 @@ export function ModuleNavLink({
             )}
           />
           <span className={cn('truncate', collapsed && 'sr-only')}>{module.label}</span>
-          {!collapsed && module.phase > CURRENT_PHASE && (
-            <span
-              className="ml-auto rounded px-1.5 py-px text-[0.625rem] font-semibold tracking-wide text-ink-300 ring-1 ring-white/12"
-              title={`Operativo en la fase ${module.phase}`}
-            >
-              F{module.phase}
-            </span>
-          )}
         </>
       )}
     </NavLink>
