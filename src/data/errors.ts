@@ -50,6 +50,15 @@ export function toAppError(error: unknown): AppError {
   }
 
   switch (e.code) {
+    // Contención entre transacciones simultáneas (bloqueo mutuo o serialización): PostgreSQL deshizo
+    // la operación completa, así que repetirla es seguro.
+    case '40P01':
+    case '40001':
+      return new AppError(
+        'conflict',
+        'Otra operación simultánea afectó los mismos datos. Actualice e intente de nuevo.',
+        message,
+      )
     case '23P01':
       return new AppError(
         'conflict',
