@@ -32,10 +32,21 @@ export const TABLE_QUERY_KEYS: Record<string, QueryKey[]> = {
   stock_lots: [queryKeys.stock],
   inventory_documents: [queryKeys.reports],
   inventory_movements: [queryKeys.stock, queryKeys.reports],
-  sales: [queryKeys.sales, queryKeys.reports],
+  sales: [queryKeys.sales, queryKeys.reports, ['commerce', 'ops']],
   sale_lines: [queryKeys.sales, queryKeys.reports],
   sale_payments: [queryKeys.sales, queryKeys.reports],
-  commission_entries: [queryKeys.reports],
+  commission_entries: [queryKeys.reports, ['commerce', 'ops']],
+  // Fases 4 y 5: caja, compras, gastos y planilla.
+  suppliers: [['commerce', 'ops']],
+  cash_sessions: [['commerce', 'ops']],
+  cash_movements: [['commerce', 'ops']],
+  expenses: [['commerce', 'ops']],
+  purchases: [['commerce', 'ops']],
+  purchase_payments: [['commerce', 'ops']],
+  payroll_advances: [['commerce', 'ops']],
+  payroll_runs: [['commerce', 'ops']],
+  payroll_lines: [['commerce', 'ops']],
+  payroll_payments: [['commerce', 'ops']],
 }
 
 /**

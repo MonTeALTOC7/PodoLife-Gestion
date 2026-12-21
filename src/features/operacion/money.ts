@@ -1,0 +1,40 @@
+/** Monto en córdobas escrito por la persona: «1,250.50», «1250,5» o «1250». null si no es válido. */
+export function parseMoney(text: string): number | null {
+  let t = text.trim().replace(/\s/g, '')
+  if (!t) return null
+  // «1,250.50» → miles con coma; «1250,50» → coma decimal.
+  if (/^\d{1,3}(,\d{3})+(\.\d{1,2})?$/.test(t)) t = t.replace(/,/g, '')
+  else t = t.replace(',', '.')
+  if (!/^\d+(\.\d{1,2})?$/.test(t)) return null
+  return Number(t)
+}
+
+export const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100
+
+/** Neto de una línea de planilla tal como lo calcula approve_payroll. */
+export function payrollNet(input: {
+  monthlyBaseSalary: number
+  salaryDayDivisor: number
+  days: number
+  commissions: number
+  extras: number
+  advanceDeduction: number
+  otherDeductions: number
+}) {
+  const ordinary = round2((input.monthlyBaseSalary / input.salaryDayDivisor) * input.days)
+  const gross = round2(ordinary + input.commissions + input.extras)
+  const deductions = round2(input.advanceDeduction + input.otherDeductions)
+  return { ordinary, gross, deductions, net: round2(gross - deductions) }
+}
+
+/** Períodos rápidos de planilla para un mes (AAAA-MM). */
+export function payrollPeriods(month: string) {
+  const [y, m] = month.split('-').map(Number) as [number, number]
+  const last = new Date(Date.UTC(y, m, 0)).getUTCDate()
+  const d = (day: number) => `${month}-${String(day).padStart(2, '0')}`
+  return {
+    mes: { start: d(1), end: d(last), label: 'Mes completo' },
+    q1: { start: d(1), end: d(15), label: '1.ª quincena' },
+    q2: { start: d(16), end: d(last), label: '2.ª quincena' },
+  } as const
+}

@@ -1,0 +1,274 @@
+/**
+ * Tipos de las fases 4 y 5: compras, gastos, caja, adelantos y planilla.
+ * Los importes viajan como texto decimal (igual que el resto del dominio) para no perder céntimos.
+ */
+
+export interface Supplier {
+  id: string
+  name: string
+  phone: string | null
+  taxId: string | null
+  notes: string | null
+  isActive: boolean
+}
+
+export interface SupplierInput {
+  name: string
+  phone?: string | null
+  taxId?: string | null
+  notes?: string | null
+  isActive?: boolean
+}
+
+export type RecordStatus = 'registrado' | 'anulado'
+
+export interface Expense {
+  id: string
+  number: string
+  branchId: string
+  branchName: string
+  businessDate: string
+  category: string
+  description: string
+  amount: string
+  paymentMethodId: string
+  paymentMethodName: string
+  reference: string | null
+  supplierId: string | null
+  supplierName: string | null
+  status: RecordStatus
+  voidReason: string | null
+  createdAt: string
+}
+
+export interface ExpenseInput {
+  requestId: string
+  branchId: string
+  businessDate?: string
+  category: string
+  description: string
+  amount: number
+  paymentMethodId: string
+  reference?: string | null
+  supplierId?: string | null
+}
+
+export interface PurchaseLine {
+  lineNo: number
+  itemId: string
+  itemName: string
+  quantity: string
+  unitCost: string
+  lineTotal: string
+}
+
+export interface PurchasePayment {
+  id: string
+  entryType: 'pago' | 'reversa'
+  paymentMethodName: string
+  amount: string
+  paidOn: string
+  reference: string | null
+}
+
+export interface Purchase {
+  id: string
+  number: string
+  supplierId: string
+  supplierName: string
+  branchId: string
+  warehouseId: string
+  warehouseName: string
+  businessDate: string
+  invoiceRef: string | null
+  notes: string | null
+  total: string
+  paid: string
+  balance: string
+  status: 'registrada' | 'anulada'
+  voidReason: string | null
+  lines: PurchaseLine[]
+  payments: PurchasePayment[]
+}
+
+export interface PurchaseInput {
+  requestId: string
+  supplierId: string
+  warehouseId: string
+  businessDate?: string
+  invoiceRef?: string | null
+  notes?: string | null
+  lines: { itemId: string; quantity: number; unitCost: number }[]
+  payments: { paymentMethodId: string; amount: number; reference?: string | null }[]
+}
+
+export interface PurchasePaymentInput {
+  requestId: string
+  purchaseId: string
+  paymentMethodId: string
+  amount: number
+  reference?: string | null
+}
+
+export interface PurchasesExpensesReport {
+  expensesTotal: string
+  expensesCount: number
+  purchasesTotal: string
+  purchasesCount: number
+  byCategory: { category: string; count: number; amount: string }[]
+  bySupplier: { supplier: string; count: number; amount: string }[]
+  payables: { purchaseId: string; number: string; supplier: string; date: string; total: string; balance: string }[]
+}
+
+export type CashFlowSource =
+  | 'venta'
+  | 'anulacion_venta'
+  | 'gasto'
+  | 'anulacion_gasto'
+  | 'pago_compra'
+  | 'reversa_compra'
+  | 'ingreso_manual'
+  | 'egreso_manual'
+  | 'adelanto'
+  | 'anulacion_adelanto'
+  | 'pago_planilla'
+
+export interface CashSummary {
+  openingCash: string
+  cashIn: string
+  cashOut: string
+  expectedCash: string
+  byMethod: { method: string; kind: string; in: string; out: string; net: string }[]
+  bySource: { source: CashFlowSource; count: number; amount: string }[]
+}
+
+export interface CashSession {
+  id: string
+  number: string
+  branchId: string
+  branchName: string
+  status: 'abierta' | 'cerrada'
+  openedAt: string
+  openingCash: string
+  closedAt: string | null
+  expectedCash: string | null
+  countedCash: string | null
+  difference: string | null
+  notes: string | null
+  /** Resumen congelado al cerrar (null mientras está abierta). */
+  summary: CashSummary | null
+}
+
+export interface CashMovementInput {
+  requestId: string
+  sessionId: string
+  kind: 'ingreso' | 'egreso'
+  amount: number
+  reason: string
+}
+
+export interface Advance {
+  id: string
+  number: string
+  staffId: string
+  staffName: string
+  branchId: string
+  businessDate: string
+  amount: string
+  balance: string
+  paymentMethodName: string
+  reference: string | null
+  notes: string | null
+  status: RecordStatus
+  voidReason: string | null
+}
+
+export interface AdvanceInput {
+  requestId: string
+  staffId: string
+  branchId: string
+  amount: number
+  paymentMethodId: string
+  reference?: string | null
+  notes?: string | null
+}
+
+export interface PayrollPreviewRow {
+  staffId: string
+  staffName: string
+  roleTitle: string | null
+  monthlyBaseSalary: string | null
+  salaryDayDivisor: number | null
+  days: string | null
+  ordinary: string | null
+  commissions: string
+  advancesPending: string
+  alreadyPaid: boolean
+}
+
+export interface PayrollLineInput {
+  staffId: string
+  days: number
+  extras?: number
+  extrasNote?: string | null
+  otherDeductions?: number
+  otherDeductionsNote?: string | null
+  advanceDeduction?: number
+}
+
+export interface PayrollInput {
+  requestId: string
+  periodStart: string
+  periodEnd: string
+  notes?: string | null
+  lines: PayrollLineInput[]
+}
+
+export interface PayrollLine {
+  id: string
+  slipNumber: string
+  staffId: string
+  staffName: string
+  roleTitle: string | null
+  periodStart: string
+  periodEnd: string
+  monthlyBaseSalary: string
+  salaryDayDivisor: number
+  days: string
+  ordinaryAmount: string
+  commissionsAmount: string
+  extrasAmount: string
+  extrasNote: string | null
+  advancesAmount: string
+  otherDeductions: string
+  otherDeductionsNote: string | null
+  grossAmount: string
+  deductionsAmount: string
+  netAmount: string
+  paid: string
+  payments: { id: string; paymentMethodName: string; amount: string; paidOn: string; reference: string | null }[]
+}
+
+export interface PayrollRun {
+  id: string
+  number: string
+  periodStart: string
+  periodEnd: string
+  status: 'aprobada' | 'anulada'
+  grossTotal: string
+  deductionsTotal: string
+  netTotal: string
+  notes: string | null
+  approvedAt: string
+  voidReason: string | null
+  lines: PayrollLine[]
+}
+
+export interface PayrollPaymentInput {
+  requestId: string
+  lineId: string
+  paymentMethodId: string
+  amount: number
+  branchId: string
+  reference?: string | null
+}

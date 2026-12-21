@@ -1,0 +1,495 @@
+import type { SupabaseClient } from '@supabase/supabase-js'
+import type {
+  Advance,
+  CashSession,
+  CashSummary,
+  Expense,
+  PayrollLine,
+  PayrollPreviewRow,
+  PayrollRun,
+  Purchase,
+  PurchasesExpensesReport,
+  Supplier,
+} from '@/types/operations'
+import { toAppError } from './errors'
+import type { OperationsGateway } from './gateway'
+
+type Row = Record<string, unknown>
+
+const str = (v: unknown) => (v === null || v === undefined ? null : String(v))
+const num = (v: unknown) => String(v ?? '0')
+const name = (v: unknown) =>
+  ((v as { name?: string; full_name?: string } | null)?.name ??
+    (v as { full_name?: string } | null)?.full_name ??
+    '') as string
+const sum = (values: unknown[]) => values.reduce<number>((acc, v) => acc + Number(v ?? 0), 0)
+const money = (n: number) => (Math.round((n + Number.EPSILON) * 100) / 100).toFixed(2)
+
+async function run<T>(promise: PromiseLike<{ data: unknown; error: unknown }>): Promise<T> {
+  let result: { data: unknown; error: unknown }
+  try {
+    result = await promise
+  } catch (error) {
+    throw toAppError(error)
+  }
+  if (result.error) throw toAppError(result.error)
+  return result.data as T
+}
+
+const summaryFromJson = (j: Row): CashSummary => ({
+  openingCash: num(j.opening_cash),
+  cashIn: num(j.cash_in),
+  cashOut: num(j.cash_out),
+  expectedCash: num(j.expected_cash),
+  byMethod: ((j.by_method as Row[]) ?? []).map((m) => ({
+    method: String(m.method),
+    kind: String(m.kind),
+    in: num(m.in),
+    out: num(m.out),
+    net: num(m.net),
+  })),
+  bySource: ((j.by_source as Row[]) ?? []).map((s) => ({
+    source: s.source as CashSummary['bySource'][number]['source'],
+    count: Number(s.count),
+    amount: num(s.amount),
+  })),
+})
+
+export function createSupabaseOperations(client: SupabaseClient): OperationsGateway {
+  return {
+    async suppliers() {
+      const rows = await run<Row[]>(
+        client.from('suppliers').select('id, name, phone, tax_id, notes, is_active').order('name').limit(1000),
+      )
+      return rows.map(
+        (r): Supplier => ({
+          id: r.id as string,
+          name: r.name as string,
+          phone: str(r.phone),
+          taxId: str(r.tax_id),
+          notes: str(r.notes),
+          isActive: Boolean(r.is_active),
+        }),
+      )
+    },
+    async saveSupplier(id, input) {
+      return run<string>(
+        client.rpc('save_supplier', {
+          p_id: id,
+          p_name: input.name,
+          p_phone: input.phone ?? null,
+          p_tax_id: input.taxId ?? null,
+          p_notes: input.notes ?? null,
+          p_is_active: input.isActive ?? true,
+        }),
+      )
+    },
+
+    async expenses({ from, to }) {
+      const rows = await run<Row[]>(
+        client
+          .from('expenses')
+          .select(
+            'id, number, branch_id, business_date, category, description, amount, payment_method_id, reference, ' +
+              'supplier_id, status, void_reason, created_at, branches(name), payment_methods(name), suppliers(name)',
+          )
+          .gte('business_date', from)
+          .lte('business_date', to)
+          .order('created_at', { ascending: false })
+          .limit(2000),
+      )
+      return rows.map(
+        (r): Expense => ({
+          id: r.id as string,
+          number: r.number as string,
+          branchId: r.branch_id as string,
+          branchName: name(r.branches),
+          businessDate: r.business_date as string,
+          category: r.category as string,
+          description: r.description as string,
+          amount: num(r.amount),
+          paymentMethodId: r.payment_method_id as string,
+          paymentMethodName: name(r.payment_methods),
+          reference: str(r.reference),
+          supplierId: str(r.supplier_id),
+          supplierName: r.suppliers ? name(r.suppliers) : null,
+          status: r.status as Expense['status'],
+          voidReason: str(r.void_reason),
+          createdAt: r.created_at as string,
+        }),
+      )
+    },
+    async recordExpense(input) {
+      return run<string>(
+        client.rpc('record_expense', {
+          p_request_id: input.requestId,
+          p: {
+            branch_id: input.branchId,
+            business_date: input.businessDate ?? null,
+            category: input.category,
+            description: input.description,
+            amount: input.amount,
+            payment_method_id: input.paymentMethodId,
+            reference: input.reference ?? null,
+            supplier_id: input.supplierId ?? null,
+          },
+        }),
+      )
+    },
+    async voidExpense(id, reason) {
+      await run(client.rpc('void_expense', { p_id: id, p_reason: reason }))
+    },
+
+    async purchases({ from, to }) {
+      const rows = await run<Row[]>(
+        client
+          .from('purchases')
+          .select(
+            'id, number, supplier_id, branch_id, warehouse_id, business_date, invoice_ref, notes, total, status, ' +
+              'void_reason, created_at, suppliers(name), warehouses(name), ' +
+              'purchase_lines(line_no, item_id, quantity, unit_cost, line_total, items(name)), ' +
+              'purchase_payments(id, entry_type, amount, paid_on, reference, created_at, payment_methods(name))',
+          )
+          .gte('business_date', from)
+          .lte('business_date', to)
+          .order('created_at', { ascending: false })
+          .limit(1000),
+      )
+      return rows.map((r): Purchase => {
+        const payments = ((r.purchase_payments as Row[]) ?? []).sort((a, b) =>
+          String(a.created_at).localeCompare(String(b.created_at)),
+        )
+        const paid = sum(payments.map((p) => p.amount))
+        return {
+          id: r.id as string,
+          number: r.number as string,
+          supplierId: r.supplier_id as string,
+          supplierName: name(r.suppliers),
+          branchId: r.branch_id as string,
+          warehouseId: r.warehouse_id as string,
+          warehouseName: name(r.warehouses),
+          businessDate: r.business_date as string,
+          invoiceRef: str(r.invoice_ref),
+          notes: str(r.notes),
+          total: num(r.total),
+          paid: money(paid),
+          balance: r.status === 'anulada' ? '0.00' : money(Number(r.total) - paid),
+          status: r.status as Purchase['status'],
+          voidReason: str(r.void_reason),
+          lines: ((r.purchase_lines as Row[]) ?? [])
+            .sort((a, b) => Number(a.line_no) - Number(b.line_no))
+            .map((l) => ({
+              lineNo: Number(l.line_no),
+              itemId: l.item_id as string,
+              itemName: name(l.items),
+              quantity: num(l.quantity),
+              unitCost: num(l.unit_cost),
+              lineTotal: num(l.line_total),
+            })),
+          payments: payments.map((p) => ({
+            id: p.id as string,
+            entryType: p.entry_type as 'pago' | 'reversa',
+            paymentMethodName: name(p.payment_methods),
+            amount: num(p.amount),
+            paidOn: p.paid_on as string,
+            reference: str(p.reference),
+          })),
+        }
+      })
+    },
+    async recordPurchase(input) {
+      return run<string>(
+        client.rpc('record_purchase', {
+          p_request_id: input.requestId,
+          p: {
+            supplier_id: input.supplierId,
+            warehouse_id: input.warehouseId,
+            business_date: input.businessDate ?? null,
+            invoice_ref: input.invoiceRef ?? null,
+            notes: input.notes ?? null,
+            lines: input.lines.map((l) => ({ item_id: l.itemId, quantity: l.quantity, unit_cost: l.unitCost })),
+            payments: input.payments.map((p) => ({
+              payment_method_id: p.paymentMethodId,
+              amount: p.amount,
+              reference: p.reference ?? null,
+            })),
+          },
+        }),
+      )
+    },
+    async payPurchase(input) {
+      return run<string>(
+        client.rpc('record_purchase_payment', {
+          p_request_id: input.requestId,
+          p_purchase_id: input.purchaseId,
+          p_payment_method_id: input.paymentMethodId,
+          p_amount: input.amount,
+          p_reference: input.reference ?? null,
+        }),
+      )
+    },
+    async voidPurchase(id, reason) {
+      await run(client.rpc('void_purchase', { p_id: id, p_reason: reason }))
+    },
+    async purchasesExpensesReport({ from, to, branchId }) {
+      const j = await run<Row>(
+        client.rpc('report_purchases_expenses', { p_from: from, p_to: to, p_branch_id: branchId ?? null }),
+      )
+      return {
+        expensesTotal: num(j.expenses_total),
+        expensesCount: Number(j.expenses_count),
+        purchasesTotal: num(j.purchases_total),
+        purchasesCount: Number(j.purchases_count),
+        byCategory: ((j.by_category as Row[]) ?? []).map((x) => ({
+          category: String(x.category),
+          count: Number(x.count),
+          amount: num(x.amount),
+        })),
+        bySupplier: ((j.by_supplier as Row[]) ?? []).map((x) => ({
+          supplier: String(x.supplier),
+          count: Number(x.count),
+          amount: num(x.amount),
+        })),
+        payables: ((j.payables as Row[]) ?? []).map((x) => ({
+          purchaseId: String(x.purchase_id),
+          number: String(x.number),
+          supplier: String(x.supplier),
+          date: String(x.date),
+          total: num(x.total),
+          balance: num(x.balance),
+        })),
+      } satisfies PurchasesExpensesReport
+    },
+
+    async cashSessions() {
+      const rows = await run<Row[]>(
+        client
+          .from('cash_sessions')
+          .select(
+            'id, number, branch_id, status, opened_at, opening_cash, closed_at, expected_cash, counted_cash, ' +
+              'difference, notes, summary, branches(name)',
+          )
+          .order('opened_at', { ascending: false })
+          .limit(60),
+      )
+      return rows
+        .map(
+          (r): CashSession => ({
+            id: r.id as string,
+            number: r.number as string,
+            branchId: r.branch_id as string,
+            branchName: name(r.branches),
+            status: r.status as CashSession['status'],
+            openedAt: r.opened_at as string,
+            openingCash: num(r.opening_cash),
+            closedAt: str(r.closed_at),
+            expectedCash: str(r.expected_cash),
+            countedCash: str(r.counted_cash),
+            difference: str(r.difference),
+            notes: str(r.notes),
+            summary: r.summary ? summaryFromJson(r.summary as Row) : null,
+          }),
+        )
+        .sort((a, b) => Number(b.status === 'abierta') - Number(a.status === 'abierta'))
+    },
+    async cashSummary(sessionId) {
+      return summaryFromJson(await run<Row>(client.rpc('cash_session_summary', { p_session_id: sessionId })))
+    },
+    async openCash({ branchId, openingCash, notes }) {
+      return run<string>(
+        client.rpc('open_cash_session', { p_branch_id: branchId, p_opening_cash: openingCash, p_notes: notes ?? null }),
+      )
+    },
+    async cashMovement(input) {
+      return run<string>(
+        client.rpc('record_cash_movement', {
+          p_request_id: input.requestId,
+          p_session_id: input.sessionId,
+          p_kind: input.kind,
+          p_amount: input.amount,
+          p_reason: input.reason,
+        }),
+      )
+    },
+    async closeCash({ sessionId, countedCash, notes }) {
+      await run(
+        client.rpc('close_cash_session', {
+          p_session_id: sessionId,
+          p_counted_cash: countedCash,
+          p_notes: notes ?? null,
+        }),
+      )
+    },
+
+    async advances() {
+      const rows = await run<Row[]>(
+        client
+          .from('payroll_advances')
+          .select(
+            'id, number, staff_id, branch_id, business_date, amount, reference, notes, status, void_reason, ' +
+              'staff_members(full_name), payment_methods(name), payroll_advance_deductions(amount, payroll_lines(voided))',
+          )
+          .order('created_at', { ascending: false })
+          .limit(500),
+      )
+      return rows.map((r): Advance => {
+        const deducted = sum(
+          ((r.payroll_advance_deductions as Row[]) ?? [])
+            .filter((d) => !(d.payroll_lines as { voided?: boolean } | null)?.voided)
+            .map((d) => d.amount),
+        )
+        return {
+          id: r.id as string,
+          number: r.number as string,
+          staffId: r.staff_id as string,
+          staffName: name(r.staff_members),
+          branchId: r.branch_id as string,
+          businessDate: r.business_date as string,
+          amount: num(r.amount),
+          balance: r.status === 'anulado' ? '0.00' : money(Number(r.amount) - deducted),
+          paymentMethodName: name(r.payment_methods),
+          reference: str(r.reference),
+          notes: str(r.notes),
+          status: r.status as Advance['status'],
+          voidReason: str(r.void_reason),
+        }
+      })
+    },
+    async recordAdvance(input) {
+      return run<string>(
+        client.rpc('record_advance', {
+          p_request_id: input.requestId,
+          p: {
+            staff_id: input.staffId,
+            branch_id: input.branchId,
+            amount: input.amount,
+            payment_method_id: input.paymentMethodId,
+            reference: input.reference ?? null,
+            notes: input.notes ?? null,
+          },
+        }),
+      )
+    },
+    async voidAdvance(id, reason) {
+      await run(client.rpc('void_advance', { p_id: id, p_reason: reason }))
+    },
+
+    async payrollPreview({ periodStart, periodEnd }) {
+      const rows = await run<Row[]>(client.rpc('payroll_preview', { p_start: periodStart, p_end: periodEnd }))
+      return rows.map(
+        (r): PayrollPreviewRow => ({
+          staffId: r.staff_id as string,
+          staffName: r.staff_name as string,
+          roleTitle: str(r.role_title),
+          monthlyBaseSalary: str(r.monthly_base_salary),
+          salaryDayDivisor: r.salary_day_divisor === null ? null : Number(r.salary_day_divisor),
+          days: str(r.days),
+          ordinary: str(r.ordinary),
+          commissions: num(r.commissions),
+          advancesPending: num(r.advances_pending),
+          alreadyPaid: Boolean(r.already_paid),
+        }),
+      )
+    },
+    async approvePayroll(input) {
+      return run<string>(
+        client.rpc('approve_payroll', {
+          p_request_id: input.requestId,
+          p: {
+            period_start: input.periodStart,
+            period_end: input.periodEnd,
+            notes: input.notes ?? null,
+            lines: input.lines.map((l) => ({
+              staff_id: l.staffId,
+              days: l.days,
+              extras: l.extras ?? 0,
+              extras_note: l.extrasNote ?? null,
+              other_deductions: l.otherDeductions ?? 0,
+              other_deductions_note: l.otherDeductionsNote ?? null,
+              advance_deduction: l.advanceDeduction ?? 0,
+            })),
+          },
+        }),
+      )
+    },
+    async voidPayroll(id, reason) {
+      await run(client.rpc('void_payroll', { p_run_id: id, p_reason: reason }))
+    },
+    async payrollRuns() {
+      const rows = await run<Row[]>(
+        client
+          .from('payroll_runs')
+          .select(
+            'id, number, period_start, period_end, status, gross_total, deductions_total, net_total, notes, ' +
+              'approved_at, void_reason, payroll_lines(*, payroll_payments(id, amount, paid_on, reference, ' +
+              'payment_methods(name)))',
+          )
+          .order('period_end', { ascending: false })
+          .order('approved_at', { ascending: false })
+          .limit(48),
+      )
+      return rows.map(
+        (r): PayrollRun => ({
+          id: r.id as string,
+          number: r.number as string,
+          periodStart: r.period_start as string,
+          periodEnd: r.period_end as string,
+          status: r.status as PayrollRun['status'],
+          grossTotal: num(r.gross_total),
+          deductionsTotal: num(r.deductions_total),
+          netTotal: num(r.net_total),
+          notes: str(r.notes),
+          approvedAt: r.approved_at as string,
+          voidReason: str(r.void_reason),
+          lines: ((r.payroll_lines as Row[]) ?? [])
+            .map((l): PayrollLine => {
+              const payments = (l.payroll_payments as Row[]) ?? []
+              return {
+                id: l.id as string,
+                slipNumber: l.slip_number as string,
+                staffId: l.staff_id as string,
+                staffName: l.staff_name as string,
+                roleTitle: str(l.role_title),
+                periodStart: l.period_start as string,
+                periodEnd: l.period_end as string,
+                monthlyBaseSalary: num(l.monthly_base_salary),
+                salaryDayDivisor: Number(l.salary_day_divisor),
+                days: num(l.days),
+                ordinaryAmount: num(l.ordinary_amount),
+                commissionsAmount: num(l.commissions_amount),
+                extrasAmount: num(l.extras_amount),
+                extrasNote: str(l.extras_note),
+                advancesAmount: num(l.advances_amount),
+                otherDeductions: num(l.other_deductions),
+                otherDeductionsNote: str(l.other_deductions_note),
+                grossAmount: num(l.gross_amount),
+                deductionsAmount: num(l.deductions_amount),
+                netAmount: num(l.net_amount),
+                paid: money(sum(payments.map((p) => p.amount))),
+                payments: payments.map((p) => ({
+                  id: p.id as string,
+                  paymentMethodName: name(p.payment_methods),
+                  amount: num(p.amount),
+                  paidOn: p.paid_on as string,
+                  reference: str(p.reference),
+                })),
+              }
+            })
+            .sort((a, b) => a.slipNumber.localeCompare(b.slipNumber)),
+        }),
+      )
+    },
+    async payPayroll(input) {
+      return run<string>(
+        client.rpc('record_payroll_payment', {
+          p_request_id: input.requestId,
+          p_line_id: input.lineId,
+          p_payment_method_id: input.paymentMethodId,
+          p_amount: input.amount,
+          p_branch_id: input.branchId,
+          p_reference: input.reference ?? null,
+        }),
+      )
+    },
+  }
+}

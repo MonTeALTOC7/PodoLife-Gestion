@@ -343,3 +343,59 @@ export function useCommerceAction<V, R>(action: (g: ReturnType<typeof useGateway
       ]),
   })
 }
+
+// ─── Fases 4 y 5: bajo la clave «commerce» para que cualquier operación refresque caja, stock y ventas.
+const ops = (...parts: unknown[]) => ['commerce', 'ops', ...parts] as const
+
+export function useSuppliers() {
+  const g = useGateway()
+  return useQuery({ queryKey: ops('suppliers'), queryFn: () => g.operations.suppliers() })
+}
+
+export function useExpenses(query: { from: string; to: string }) {
+  const g = useGateway()
+  return useQuery({ queryKey: ops('expenses', query), queryFn: () => g.operations.expenses(query) })
+}
+
+export function usePurchases(query: { from: string; to: string }) {
+  const g = useGateway()
+  return useQuery({ queryKey: ops('purchases', query), queryFn: () => g.operations.purchases(query) })
+}
+
+export function usePurchasesExpensesReport(query: { from: string; to: string; branchId?: string | null }) {
+  const g = useGateway()
+  return useQuery({ queryKey: ops('report', query), queryFn: () => g.operations.purchasesExpensesReport(query) })
+}
+
+export function useCashSessions() {
+  const g = useGateway()
+  return useQuery({ queryKey: ops('cash'), queryFn: () => g.operations.cashSessions() })
+}
+
+export function useCashSummary(sessionId: string | null) {
+  const g = useGateway()
+  return useQuery({
+    queryKey: ops('cash', 'summary', sessionId),
+    queryFn: () => g.operations.cashSummary(sessionId!),
+    enabled: Boolean(sessionId),
+  })
+}
+
+export function useAdvances() {
+  const g = useGateway()
+  return useQuery({ queryKey: ops('advances'), queryFn: () => g.operations.advances() })
+}
+
+export function usePayrollPreview(query: { periodStart: string; periodEnd: string } | null) {
+  const g = useGateway()
+  return useQuery({
+    queryKey: ops('payroll', 'preview', query),
+    queryFn: () => g.operations.payrollPreview(query!),
+    enabled: Boolean(query),
+  })
+}
+
+export function usePayrollRuns() {
+  const g = useGateway()
+  return useQuery({ queryKey: ops('payroll', 'runs'), queryFn: () => g.operations.payrollRuns() })
+}

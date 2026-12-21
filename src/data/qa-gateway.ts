@@ -7,6 +7,7 @@ import { addDays, clinicDateKey } from '@/lib/format'
 import { pickCurrentPrice as pickRow } from './current-price'
 import { createQaPatientsAndAgenda, emptyAgenda, seedDemoAgenda, type QaAgendaState } from './qa-agenda'
 import { createQaCommerce, emptyCommerce, type QaCommerceState } from './qa-commerce'
+import { createQaOperations, emptyOperations, type QaOperationsState } from './qa-operations'
 import type {
   Branch,
   BranchInput,
@@ -53,6 +54,7 @@ interface QaState {
   salaries: Record<string, (EffectiveVersion & { salaryDayDivisor: number })[]>
   agenda: QaAgendaState
   commerce: QaCommerceState
+  ops?: QaOperationsState
   /** La existencia inicial de demostración ya se registró. */
   commerceSeeded?: boolean
 }
@@ -577,6 +579,29 @@ export function createQaGateway(): DataGateway {
     }),
     { guard, persist: () => persist(state), today: () => clinicDateKey(), newId },
   )
+  state.ops ??= emptyOperations()
+  const qaOperations = createQaOperations(
+    () => ({
+      items: state.items,
+      staff: state.staff,
+      branches: state.branches,
+      warehouses: state.warehouses,
+      paymentMethods: state.paymentMethods,
+      salary: (staffId, on) => {
+        const v = [...(state.salaries[staffId] ?? [])]
+          .filter((x) => x.validFrom <= on)
+          .sort((a, b) => b.validFrom.localeCompare(a.validFrom))[0]
+        return v ? { monthly: v.value === null ? null : Number(v.value), divisor: v.salaryDayDivisor } : null
+      },
+      ops: state.ops!,
+      commerce: qaCommerce.internals,
+      snapshotCommerce: () => {
+        const copy = structuredClone(state.commerce)
+        return () => Object.assign(state.commerce, copy)
+      },
+    }),
+    { guard, persist: () => persist(state), today: () => clinicDateKey(), newId },
+  )
   // Existencia inicial ficticia de la demostración, registrada como un conteo físico real.
   if (state.scenario === 'demo' && !state.commerceSeeded) {
     qaCommerce.seed({
@@ -695,6 +720,7 @@ export function createQaGateway(): DataGateway {
     patients: qaAgenda.patients,
     agenda: qaAgenda.agenda,
     commerce: qaCommerce,
+    operations: qaOperations,
     catalog: {
       async staff() {
         await guard()

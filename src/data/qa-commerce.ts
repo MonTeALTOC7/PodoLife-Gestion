@@ -84,7 +84,7 @@ interface QaSaleLine extends Omit<
   costTotal: number | null
 }
 
-interface QaSale {
+export interface QaSale {
   id: string
   number: string
   status: 'confirmada' | 'anulada'
@@ -115,7 +115,7 @@ interface QaSale {
   }[]
 }
 
-interface QaCommission {
+export interface QaCommission {
   id: string
   saleId: string
   lineNo: number
@@ -176,7 +176,7 @@ const insufficient = (name: string, available: number, requested: number): never
   )
 }
 
-function stable(value: unknown): string {
+export function stable(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(stable).join(',')}]`
   if (value && typeof value === 'object') {
     return `{${Object.keys(value)
@@ -191,7 +191,11 @@ function stable(value: unknown): string {
 export function createQaCommerce(
   host: () => CommerceHost,
   io: { guard: () => Promise<void>; persist: () => void; today: () => string; newId: () => string },
-): CommerceGateway & { seed(input: InventoryDocumentInput): void } {
+): CommerceGateway & {
+  seed(input: InventoryDocumentInput): void
+  /** Para la réplica de las fases 4 y 5 (compras, caja y planilla), dentro de su propia transacción. */
+  internals: { post(input: InventoryDocumentInput): string; sales(): QaSale[]; commissions(): QaCommission[] }
+} {
   const c = () => host().commerce
 
   /** Réplica de una transacción: si algo falla, el estado comercial vuelve atrás por completo. */
@@ -618,6 +622,11 @@ export function createQaCommerce(
     /** Carga de demostración (sin espera de red): misma lógica que un documento real. */
     seed(input) {
       tx(() => postInventory(input))
+    },
+    internals: {
+      post: (input) => postInventory(input),
+      sales: () => c().sales,
+      commissions: () => c().commissions,
     },
     async stock(filter = {}) {
       await io.guard()

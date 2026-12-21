@@ -1,4 +1,23 @@
 import type {
+  Advance,
+  AdvanceInput,
+  CashMovementInput,
+  CashSession,
+  CashSummary,
+  Expense,
+  ExpenseInput,
+  PayrollInput,
+  PayrollPaymentInput,
+  PayrollPreviewRow,
+  PayrollRun,
+  Purchase,
+  PurchaseInput,
+  PurchasePaymentInput,
+  PurchasesExpensesReport,
+  Supplier,
+  SupplierInput,
+} from '@/types/operations'
+import type {
   CommissionEntryRow,
   InventoryDocumentInput,
   Kardex,
@@ -191,6 +210,38 @@ export interface CommerceGateway {
   commissions(query: { from: string; to: string; staffId?: string | null }): Promise<CommissionEntryRow[]>
 }
 
+/** Fases 4 y 5: compras, gastos, caja, adelantos y planilla. Todas las escrituras son RPC idempotentes. */
+export interface OperationsGateway {
+  suppliers(): Promise<Supplier[]>
+  saveSupplier(id: string | null, input: SupplierInput): Promise<string>
+  expenses(query: { from: string; to: string }): Promise<Expense[]>
+  recordExpense(input: ExpenseInput): Promise<string>
+  voidExpense(id: string, reason: string): Promise<void>
+  purchases(query: { from: string; to: string }): Promise<Purchase[]>
+  recordPurchase(input: PurchaseInput): Promise<string>
+  payPurchase(input: PurchasePaymentInput): Promise<string>
+  voidPurchase(id: string, reason: string): Promise<void>
+  purchasesExpensesReport(query: {
+    from: string
+    to: string
+    branchId?: string | null
+  }): Promise<PurchasesExpensesReport>
+  /** Cajas recientes (la abierta primero). */
+  cashSessions(): Promise<CashSession[]>
+  cashSummary(sessionId: string): Promise<CashSummary>
+  openCash(input: { branchId: string; openingCash: number; notes?: string | null }): Promise<string>
+  cashMovement(input: CashMovementInput): Promise<string>
+  closeCash(input: { sessionId: string; countedCash: number; notes?: string | null }): Promise<void>
+  advances(): Promise<Advance[]>
+  recordAdvance(input: AdvanceInput): Promise<string>
+  voidAdvance(id: string, reason: string): Promise<void>
+  payrollPreview(query: { periodStart: string; periodEnd: string }): Promise<PayrollPreviewRow[]>
+  approvePayroll(input: PayrollInput): Promise<string>
+  voidPayroll(id: string, reason: string): Promise<void>
+  payrollRuns(): Promise<PayrollRun[]>
+  payPayroll(input: PayrollPaymentInput): Promise<string>
+}
+
 export interface DataGateway {
   readonly kind: 'supabase' | 'qa'
   readonly auth: AuthGateway
@@ -204,6 +255,7 @@ export interface DataGateway {
   readonly patients: PatientsGateway
   readonly agenda: AgendaGateway
   readonly commerce: CommerceGateway
+  readonly operations: OperationsGateway
   readonly catalog: {
     staff(): Promise<StaffMember[]>
     services(): Promise<ServiceRow[]>
