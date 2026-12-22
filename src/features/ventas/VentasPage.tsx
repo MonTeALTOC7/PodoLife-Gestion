@@ -51,6 +51,7 @@ export function VentasPage() {
           onSold={(id) => setOpened({ id, justCreated: true })}
           appointmentToCharge={appointmentToCharge}
           onAppointmentLoaded={clearAppointment}
+          onAppointmentDismiss={clearAppointment}
         />
       ) : (
         <SalesHistory onOpen={(id) => setOpened({ id, justCreated: false })} />

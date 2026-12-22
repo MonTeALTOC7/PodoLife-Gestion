@@ -7,12 +7,14 @@ import {
   ListChecks,
   PackageSearch,
   Receipt,
+  RefreshCw,
   ShoppingBag,
   Stethoscope,
   Wallet,
 } from 'lucide-react'
 import { useId, useState, type ReactNode } from 'react'
 import { Link } from 'react-router'
+import { Button } from '@/components/ui/Button'
 import { Card, CardHeader } from '@/components/ui/Card'
 import { PageHeader } from '@/components/ui/PageHeader'
 import { SegmentedControl } from '@/components/ui/SegmentedControl'
@@ -116,6 +118,8 @@ export function DashboardPage() {
               <div className="p-5">
                 <Skeleton className="h-6 w-full" />
               </div>
+            ) : appointments.isError ? (
+              <LoadError what="las citas de hoy" queries={[appointments]} />
             ) : todayList.length === 0 ? (
               <p className="px-5 py-6 text-sm text-ink-500">No hay citas para hoy.</p>
             ) : (
@@ -151,7 +155,10 @@ export function DashboardPage() {
 
           <Card>
             <CardHeader icon={<HandCoins className="size-4" />} title="Cobros pendientes" />
-            {appointments.isPending || todaySales.isPending ? (
+            {appointments.isError || todaySales.isError ? (
+              // Sin citas o sin ventas no se sabe qué falta cobrar: nunca se afirma que todo está cobrado.
+              <LoadError what="los cobros pendientes" queries={[appointments, todaySales]} />
+            ) : appointments.isPending || todaySales.isPending ? (
               <div className="p-5">
                 <Skeleton className="h-6 w-full" />
               </div>
@@ -205,6 +212,34 @@ export function DashboardPage() {
       )}
 
       <PeriodSummary today={today} />
+    </div>
+  )
+}
+
+/** Error de carga dentro de una tarjeta del Inicio: dice qué faltó y permite reintentar. */
+function LoadError({
+  what,
+  queries,
+  inset = true,
+}: {
+  what: string
+  queries: { isError: boolean; isFetching: boolean; refetch: () => unknown }[]
+  inset?: boolean
+}) {
+  return (
+    <div role="alert" className={cn('flex flex-wrap items-center gap-3 text-sm', inset && 'px-5 py-4')}>
+      <p className="min-w-0 flex-1 text-ink-700">
+        No se pudieron cargar {what}. Revise la conexión e intente de nuevo.
+      </p>
+      <Button
+        variant="secondary"
+        size="sm"
+        icon={<RefreshCw className="size-4" />}
+        loading={queries.some((q) => q.isError && q.isFetching)}
+        onClick={() => queries.forEach((q) => q.isError && q.refetch())}
+      >
+        Reintentar
+      </Button>
     </div>
   )
 }
@@ -270,7 +305,7 @@ function SalesToday({ today }: { today: string }) {
             )}
           </>
         ) : (
-          <p className="text-sm text-ink-500">No se pudieron cargar las ventas.</p>
+          <LoadError what="las ventas de hoy" queries={[sales]} inset={false} />
         )}
       </div>
     </Card>
@@ -295,6 +330,8 @@ function CashStatus() {
       <div className="px-5 py-4" data-testid="estado-caja">
         {sessions.isPending ? (
           <Skeleton className="h-6 w-32" />
+        ) : sessions.isError ? (
+          <LoadError what="el estado de la caja" queries={[sessions]} inset={false} />
         ) : open.length === 0 ? (
           <p className="flex items-center gap-2 font-medium text-ink-800">
             <span aria-hidden className="size-2.5 rounded-full bg-ink-300" /> Cerrada
@@ -341,6 +378,8 @@ function Restock() {
           <div className="px-5 py-4">
             <Skeleton className="h-6 w-full" />
           </div>
+        ) : stock.isError ? (
+          <LoadError what="las existencias" queries={[stock]} />
         ) : low.length === 0 ? (
           <p className="px-5 py-4 text-sm text-ink-500">Todo está sobre el mínimo.</p>
         ) : (
