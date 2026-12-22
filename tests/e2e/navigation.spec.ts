@@ -29,7 +29,7 @@ test('navega por todos los módulos sin errores, sin desbordes y con accesibilid
   test.slow()
   const errors = trackConsole(page)
   await login(page)
-  await expect(page.getByRole('heading', { name: 'Indicadores' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Citas de hoy' })).toBeVisible()
   await expectAccessible(page)
 
   for (const [label, url] of MODULES) {
@@ -46,7 +46,7 @@ test('navega por todos los módulos sin errores, sin desbordes y con accesibilid
 
 test('adapta la navegación al dispositivo', async ({ page }, info) => {
   await login(page)
-  await expect(page.getByRole('heading', { name: 'Indicadores' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Citas de hoy' })).toBeVisible()
   const tabBar = page.getByRole('navigation', { name: 'Navegación principal' })
   const sidebar = page.getByRole('complementary', { name: 'Barra lateral' })
   if (isPhone(info)) {
@@ -67,7 +67,7 @@ test('adapta la navegación al dispositivo', async ({ page }, info) => {
 
 test('conserva la marca: muestra el logo oficial o, si falta, solo el nombre en texto', async ({ page }) => {
   await login(page)
-  await expect(page.getByRole('heading', { name: 'Indicadores' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Citas de hoy' })).toBeVisible()
   const logo = page.getByTestId('brand-logo')
   if ((await logo.count()) > 0) {
     await expect(logo.first()).toHaveAttribute('src', /brand\/podolife-logo\./)
@@ -78,11 +78,11 @@ test('conserva la marca: muestra el logo oficial o, si falta, solo el nombre en 
 
 test('muestra página no encontrada para rutas inexistentes', async ({ page }) => {
   await login(page)
-  await expect(page.getByRole('heading', { name: 'Indicadores' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Citas de hoy' })).toBeVisible()
   await page.goto('/no-existe')
   await expect(page.getByText('Página no encontrada')).toBeVisible()
   await page.getByRole('link', { name: 'Volver al inicio' }).click()
-  await expect(page.getByRole('heading', { name: 'Indicadores' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Citas de hoy' })).toBeVisible()
 })
 
 test.describe('teclado', () => {
@@ -90,7 +90,7 @@ test.describe('teclado', () => {
 
   test('Ctrl+K abre la búsqueda y navega con Enter', async ({ page }) => {
     await login(page)
-    await expect(page.getByRole('heading', { name: 'Indicadores' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Citas de hoy' })).toBeVisible()
     await page.keyboard.press('Control+k')
     const search = page.getByRole('combobox', { name: 'Buscar' })
     await expect(search).toBeFocused()
@@ -102,7 +102,7 @@ test.describe('teclado', () => {
 
   test('atajos «g + tecla», «?» y «n»', async ({ page }) => {
     await login(page)
-    await expect(page.getByRole('heading', { name: 'Indicadores' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Citas de hoy' })).toBeVisible()
     await page.keyboard.press('g')
     await page.keyboard.press('a')
     await expect(page).toHaveURL(/\/agenda$/)

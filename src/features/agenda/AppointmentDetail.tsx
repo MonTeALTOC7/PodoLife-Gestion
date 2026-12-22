@@ -9,10 +9,11 @@ import {
   History,
   MessageCircle,
   Play,
+  ShoppingBag,
   UserX,
 } from 'lucide-react'
 import { useState } from 'react'
-import { Link } from 'react-router'
+import { Link, useNavigate } from 'react-router'
 import { Button } from '@/components/ui/Button'
 import { Dialog } from '@/components/ui/Dialog'
 import { InputField, SelectField, TextareaField } from '@/components/ui/Field'
@@ -20,9 +21,9 @@ import { Spinner } from '@/components/ui/Spinner'
 import { useToast } from '@/components/ui/Toast'
 import { toAppError } from '@/data/errors'
 import { useGateway } from '@/data/GatewayContext'
-import { queryKeys, useAppointmentEvents, useReminderSettings, useSettings } from '@/data/queries'
+import { queryKeys, useAppointmentEvents, useReminderSettings, useSales, useSettings } from '@/data/queries'
 import { clinicParts, clinicTime, durationMinutes } from '@/lib/clinic-time'
-import { formatDateKey, formatDateTime } from '@/lib/format'
+import { clinicDateKey, formatDateKey, formatDateTime } from '@/lib/format'
 import { useNow } from '@/lib/useNow'
 import type { Appointment, AppointmentChannel, AppointmentEvent, AppointmentStatus } from '@/types/domain'
 import { STATUS_LABELS, transitionBlocker } from './availability'
@@ -100,6 +101,17 @@ function DetailBody({
   const [reason, setReason] = useState('')
   const [channel, setChannel] = useState<AppointmentChannel>(a.channel)
   const [notes, setNotes] = useState(a.notes ?? '')
+  const navigate = useNavigate()
+  const today = clinicDateKey()
+  const isToday = clinicParts(a.startsAt).dateKey === today
+  const todaySales = useSales({ from: today, to: today, status: 'confirmada' })
+  const charged = isToday && (todaySales.data ?? []).some((s) => s.appointmentId === a.id)
+  // Se cobra desde la cita del día; la venta queda vinculada a la cita, al paciente y al técnico.
+  const chargeable =
+    isToday &&
+    !charged &&
+    todaySales.isSuccess &&
+    ['confirmada', 'en_atencion', 'finalizada', 'programada'].includes(a.status)
 
   const blocker = (to: AppointmentStatus) => transitionBlocker(a, to, new Date(now))
   const refresh = async () => {
@@ -187,7 +199,11 @@ function DetailBody({
             Sobreturno
           </span>
         )}
-        <span className="text-xs text-ink-500">Versión {a.version}</span>
+        {charged && (
+          <span className="rounded-full bg-leaf-50 px-2 py-0.5 text-xs font-medium text-leaf-800 ring-1 ring-leaf-100">
+            Cobrada
+          </span>
+        )}
       </div>
 
       <dl className="grid gap-3 text-sm sm:grid-cols-2">
@@ -214,13 +230,22 @@ function DetailBody({
         )}
       </dl>
 
-      {(available.length > 0 || open) && pending === null && (
+      {(available.length > 0 || open || chargeable) && pending === null && (
         <div className="flex flex-col gap-2">
           <div className="flex flex-wrap gap-2" role="group" aria-label="Acciones de la cita">
+            {chargeable && (
+              <Button
+                variant={a.status === 'finalizada' || a.status === 'en_atencion' ? 'accent' : 'secondary'}
+                icon={<ShoppingBag className="size-4" />}
+                disabled={busy !== null}
+                onClick={() => navigate(`/ventas?cita=${a.id}`)}
+              >
+                Cobrar
+              </Button>
+            )}
             {available.map((x) => (
               <Button
                 key={x.to}
-                size="sm"
                 variant={
                   x.primary ? 'accent' : x.to === 'cancelada' || x.to === 'no_asistio' ? 'secondary' : 'secondary'
                 }
@@ -234,7 +259,6 @@ function DetailBody({
             ))}
             {open && (
               <Button
-                size="sm"
                 variant="secondary"
                 icon={<CalendarClock className="size-4" />}
                 disabled={busy !== null}
@@ -244,7 +268,7 @@ function DetailBody({
               </Button>
             )}
             {editable && (
-              <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => setPending('editar')}>
+              <Button variant="ghost" disabled={busy !== null} onClick={() => setPending('editar')}>
                 Editar canal y notas
               </Button>
             )}

@@ -22,13 +22,20 @@ import type { Purchase } from '@/types/operations'
 import { parseMoney, round2 } from './money'
 import { useActiveMethods } from './hooks'
 import { MoneyField, PaymentMethodFields, VoidDialog } from './shared'
+import { useSearchParams } from 'react-router'
 
 /** Compras de productos e insumos: entran al almacén con su costo; el saldo no pagado queda por pagar. */
 export function ComprasPage() {
   const module = getModule('compras')
   const [period, setPeriod] = useState<PeriodValue>(() => initialPeriod('mes'))
   const query = usePurchases({ from: period.from, to: period.to })
-  const [creating, setCreating] = useState(false)
+  const [params, setParams] = useSearchParams()
+  // «Nuevo» desde el Inicio o el menú rápido abre el formulario directamente.
+  const [creating, setCreating] = useState(params.get('nuevo') === 'compra')
+  const closeCreate = () => {
+    setCreating(false)
+    if (params.has('nuevo')) setParams({}, { replace: true })
+  }
   const [paying, setPaying] = useState<Purchase | null>(null)
   const [viewing, setViewing] = useState<Purchase | null>(null)
   const [voiding, setVoiding] = useState<Purchase | null>(null)
@@ -40,7 +47,7 @@ export function ComprasPage() {
     <div className="flex flex-col gap-5">
       <PageHeader
         title={module.label}
-        description="Registre lo que compra a proveedores: la mercadería entra al almacén y, si no la paga completa, queda el saldo por pagar."
+        description="La mercadería entra al almacén; lo que no se paga queda como saldo por pagar."
         actions={
           <Button variant="accent" icon={<Plus className="size-4" />} onClick={() => setCreating(true)}>
             Registrar compra
@@ -141,7 +148,7 @@ export function ComprasPage() {
           }}
         </QueryState>
       </Card>
-      <PurchaseDialog open={creating} onClose={() => setCreating(false)} />
+      <PurchaseDialog open={creating} onClose={closeCreate} />
       <PayDialog purchase={paying} onClose={() => setPaying(null)} />
       <DetailDialog purchase={viewing} onClose={() => setViewing(null)} />
       <VoidDialog

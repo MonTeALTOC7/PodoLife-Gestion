@@ -1,5 +1,16 @@
-import { CalendarCheck, Minus, Package, Plus, Scissors, SplitSquareHorizontal, Trash2, X } from 'lucide-react'
+import {
+  CalendarCheck,
+  Minus,
+  RefreshCw,
+  Package,
+  Plus,
+  Scissors,
+  SplitSquareHorizontal,
+  Trash2,
+  X,
+} from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { Link } from 'react-router'
 import { Alert } from '@/components/ui/Alert'
 import { Badge } from '@/components/ui/Badge'
 import { Button, IconButton } from '@/components/ui/Button'
@@ -26,6 +37,8 @@ import { cn } from '@/lib/cn'
 import { clinicInstant, clinicTime } from '@/lib/clinic-time'
 import { addDays, clinicDateKey, formatCurrency, normalizeSearch } from '@/lib/format'
 import type { Appointment, PaymentMethod, SaleInput } from '@/types/domain'
+import { STATUS_LABELS } from '@/features/agenda/availability'
+import { CHARGEABLE_STATUSES, resolveAppointmentCharge, type AppointmentChargeResolution } from './appointmentCharge'
 import {
   buildSaleInput,
   cartProblems,
@@ -62,8 +75,6 @@ const FILTERS = [
   { value: 'producto', label: 'Productos' },
 ] as const
 
-const CHARGEABLE = new Set(['programada', 'confirmada', 'en_atencion', 'finalizada'])
-
 let keySeq = 0
 const nextKey = () => `k${++keySeq}`
 
@@ -77,7 +88,20 @@ function newPayment(method: PaymentMethod | undefined): CartPayment {
 }
 
 /** Punto de venta en una sola pantalla: elegir, identificar, cobrar y emitir el comprobante. */
-export function PosScreen({ onSold }: { onSold: (saleId: string) => void }) {
+export function PosScreen({
+  onSold,
+  appointmentToCharge = null,
+  onAppointmentLoaded,
+  onAppointmentDismiss,
+}: {
+  onSold: (saleId: string) => void
+  /** Cita de hoy que llega desde la agenda o el Inicio (`/ventas?cita=…`). */
+  appointmentToCharge?: string | null
+  /** Se llama solo cuando la cita quedó cargada en el carrito. */
+  onAppointmentLoaded?: () => void
+  /** Se llama cuando el usuario descarta el aviso de una cita que no se pudo cargar. */
+  onAppointmentDismiss?: () => void
+}) {
   const toast = useToast()
   const point = useSalePoint()
   const services = useServices()
@@ -180,7 +204,7 @@ export function PosScreen({ onSold }: { onSold: (saleId: string) => void }) {
   const pendingAppointments = useMemo(() => {
     const charged = new Set((todaySales.data ?? []).map((s) => s.appointmentId).filter(Boolean))
     return (appointments.data ?? [])
-      .filter((a) => CHARGEABLE.has(a.status) && !charged.has(a.id) && a.id !== appointmentId)
+      .filter((a) => CHARGEABLE_STATUSES.has(a.status) && !charged.has(a.id) && a.id !== appointmentId)
       .sort((a, b) => a.startsAt.localeCompare(b.startsAt))
   }, [appointments.data, todaySales.data, appointmentId])
 
@@ -258,6 +282,37 @@ export function PosScreen({ onSold }: { onSold: (saleId: string) => void }) {
     const entry = catalog.find((e) => e.kind === 'servicio' && e.id === a.serviceId)
     if (entry && !lines.some((l) => l.kind === 'servicio' && l.refId === a.serviceId)) add(entry, a.staffId)
   }
+
+  // Cobro desde la cita (`/ventas?cita=…`). Primero se confirma, con datos ya cargados, que la cita
+  // existe, es de hoy, es cobrable, no tiene venta y su servicio sigue activo; luego se carga en el
+  // carrito (en un efecto, no durante el renderizado) y solo cuando el carrito la refleja se avisa
+  // a la página para que quite el parámetro de la dirección.
+  const chargeQueries = [appointments, todaySales, services] as const
+  const chargeQueryFailed = appointmentToCharge !== null && chargeQueries.some((q) => q.isError)
+  const chargeReady = appointmentToCharge !== null && chargeQueries.every((q) => q.isSuccess)
+  const chargeResolution = useMemo<AppointmentChargeResolution | null>(() => {
+    if (!chargeReady || !appointmentToCharge) return null
+    const charged = new Set(
+      (todaySales.data ?? []).map((s) => s.appointmentId).filter((id): id is string => Boolean(id)),
+    )
+    const activeServices = new Set(catalog.filter((e) => e.kind === 'servicio').map((e) => e.id))
+    return resolveAppointmentCharge(appointmentToCharge, appointments.data ?? [], charged, activeServices)
+  }, [chargeReady, appointmentToCharge, appointments.data, todaySales.data, catalog])
+  const attempted = useRef<string | null>(null)
+  useEffect(() => {
+    if (chargeResolution?.kind !== 'lista' || attempted.current === appointmentToCharge) return
+    attempted.current = appointmentToCharge
+    loadAppointment(chargeResolution.appointment)
+    // loadAppointment cambia con cada renderizado; el intento se controla con `attempted`.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chargeResolution, appointmentToCharge])
+  const chargeLoaded =
+    chargeResolution?.kind === 'lista' &&
+    appointmentId === chargeResolution.appointment.id &&
+    lines.some((l) => l.kind === 'servicio' && l.refId === chargeResolution.appointment.serviceId)
+  useEffect(() => {
+    if (chargeLoaded) onAppointmentLoaded?.()
+  }, [chargeLoaded, onAppointmentLoaded])
 
   const updateLine = (key: string, patch: Partial<CartLine>) =>
     setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)))
@@ -356,8 +411,20 @@ export function PosScreen({ onSold }: { onSold: (saleId: string) => void }) {
       </Alert>
     )
 
+  const chargeNotice = appointmentToCharge ? (
+    <AppointmentChargeNotice
+      failed={chargeQueryFailed}
+      error={chargeQueries.find((q) => q.isError)?.error}
+      retrying={chargeQueries.some((q) => q.isError && q.isFetching)}
+      onRetry={() => chargeQueries.forEach((q) => q.isError && q.refetch())}
+      resolution={chargeResolution}
+      onDismiss={onAppointmentDismiss}
+    />
+  ) : null
+
   return (
     <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(22rem,26rem)] lg:items-start">
+      {chargeNotice && <div className="lg:col-span-2">{chargeNotice}</div>}
       {/* Catálogo */}
       <Card className="flex min-h-0 flex-col">
         <div className="flex flex-col gap-3 border-b border-line p-4">
@@ -873,5 +940,88 @@ export function PosScreen({ onSold }: { onSold: (saleId: string) => void }) {
         </div>
       </Card>
     </div>
+  )
+}
+
+/** Aviso cuando la cita pedida desde la agenda o el Inicio no se puede cargar para cobrar. */
+function AppointmentChargeNotice({
+  failed,
+  error,
+  retrying,
+  onRetry,
+  resolution,
+  onDismiss,
+}: {
+  failed: boolean
+  error: unknown
+  retrying: boolean
+  onRetry: () => void
+  resolution: AppointmentChargeResolution | null
+  onDismiss?: () => void
+}) {
+  const dismiss = onDismiss && (
+    <Button variant="ghost" size="sm" onClick={onDismiss}>
+      Cobrar sin la cita
+    </Button>
+  )
+  if (failed)
+    return (
+      <Alert
+        tone="danger"
+        title="No se pudo cargar la cita para cobrarla"
+        actions={
+          <>
+            <Button
+              variant="secondary"
+              size="sm"
+              icon={<RefreshCw className="size-4" />}
+              loading={retrying}
+              onClick={onRetry}
+            >
+              Reintentar
+            </Button>
+            {dismiss}
+          </>
+        }
+      >
+        {toAppError(error).message} Revise la conexión e intente de nuevo.
+      </Alert>
+    )
+  if (!resolution || resolution.kind === 'lista') return null
+  const agenda = (
+    <Link to="/agenda" className="inline-flex h-8 items-center px-2 text-sm font-medium text-teal-700 hover:underline">
+      Ir a la agenda
+    </Link>
+  )
+  const who = 'appointment' in resolution ? `de ${resolution.appointment.patientName}` : ''
+  const messages: Record<Exclude<AppointmentChargeResolution['kind'], 'lista'>, [string, string]> = {
+    'no-encontrada': [
+      'No encontramos esa cita entre las de hoy',
+      'Puede ser de otro día o haber sido eliminada. Búsquela en la agenda o cobre sin cita.',
+    ],
+    cobrada: [`La cita ${who} ya fue cobrada`, 'Puede ver la venta en el historial de ventas.'],
+    'no-cobrable': [
+      `La cita ${who} no se puede cobrar`,
+      'appointment' in resolution ? `Está marcada como «${STATUS_LABELS[resolution.appointment.status]}».` : '',
+    ],
+    'servicio-no-disponible': [
+      `El servicio de la cita ${who} no está disponible`,
+      'El servicio está inactivo en el catálogo. Actívelo en Servicios o agregue otro manualmente.',
+    ],
+  }
+  const [title, body] = messages[resolution.kind]
+  return (
+    <Alert
+      tone="warning"
+      title={title}
+      actions={
+        <>
+          {agenda}
+          {dismiss}
+        </>
+      }
+    >
+      {body}
+    </Alert>
   )
 }

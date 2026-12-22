@@ -5,6 +5,7 @@ import { MODULES } from '@/navigation/modules'
 import { CommandPalette } from './CommandPalette'
 import { MobileDrawer, MobileTabBar } from './MobileNav'
 import { QaBanner } from './QaBanner'
+import { SectionTabs } from './SectionTabs'
 import { ShellContext, type ShellApi } from './ShellContext'
 import { ShortcutsDialog } from './ShortcutsDialog'
 import { Sidebar } from './Sidebar'
@@ -90,6 +91,7 @@ export function AppShell() {
             className="flex-1 px-4 pt-6 pb-28 focus:outline-none md:px-6 md:pb-10 lg:px-8"
           >
             <div className="mx-auto w-full max-w-[90rem]">
+              <SectionTabs />
               <Outlet />
             </div>
           </main>

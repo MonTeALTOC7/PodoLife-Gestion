@@ -24,9 +24,9 @@ test.describe('Acceso', () => {
   test('ingresa, mantiene la sesión al recargar y cierra sesión', async ({ page }) => {
     const errors = trackConsole(page)
     await login(page)
-    await expect(page.getByRole('heading', { name: 'Indicadores' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Citas de hoy' })).toBeVisible()
     await page.reload()
-    await expect(page.getByRole('heading', { name: 'Indicadores' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Citas de hoy' })).toBeVisible()
     await page.goto('/configuracion/cuenta')
     await page.getByRole('main').getByRole('button', { name: 'Cerrar sesión', exact: true }).click()
     await expect(page).toHaveURL(/\/ingresar$/)
@@ -36,6 +36,6 @@ test.describe('Acceso', () => {
   test('bloquea una cuenta autenticada sin autorización', async ({ page }) => {
     await login(page, 'demo', 'sinacceso@qa.podolife.test')
     await expect(page.getByRole('heading', { name: 'Acceso no autorizado' })).toBeVisible()
-    await expect(page.getByRole('navigation', { name: 'Módulos' })).toHaveCount(0)
+    await expect(page.getByRole('navigation', { name: 'Menú principal' })).toHaveCount(0)
   })
 })

@@ -111,7 +111,8 @@ test.describe('Agenda', () => {
   test('vistas día, semana y mes sin desbordes ni errores de accesibilidad', async ({ page }, info) => {
     await login(page)
     await page.goto('/agenda')
-    await expect(page.getByTestId('agenda-day')).toBeVisible()
+    // Teléfono: lista cronológica; tablet y computadora: columnas por técnico.
+    await expect(page.getByTestId(isPhone(info) ? 'agenda-lista' : 'agenda-day')).toBeVisible()
     await expect(page.getByTestId('cita').first()).toBeVisible()
     await expectAccessible(page)
     await expectNoHorizontalOverflow(page)

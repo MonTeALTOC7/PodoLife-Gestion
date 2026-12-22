@@ -21,13 +21,20 @@ import type { Expense } from '@/types/operations'
 import { parseMoney } from './money'
 import { useActiveMethods, useBranchChoice } from './hooks'
 import { BranchSelect, MoneyField, PaymentMethodFields, VoidDialog } from './shared'
+import { useSearchParams } from 'react-router'
 
 /** Gastos que no son inventario (servicios, limpieza, alquiler…). Lo que se compra para vender o usar va en Compras. */
 export function GastosPage() {
   const module = getModule('gastos')
   const [period, setPeriod] = useState<PeriodValue>(() => initialPeriod('mes'))
   const query = useExpenses({ from: period.from, to: period.to })
-  const [creating, setCreating] = useState(false)
+  const [params, setParams] = useSearchParams()
+  // «Nuevo» desde el Inicio o el menú rápido abre el formulario directamente.
+  const [creating, setCreating] = useState(params.get('nuevo') === 'gasto')
+  const closeCreate = () => {
+    setCreating(false)
+    if (params.has('nuevo')) setParams({}, { replace: true })
+  }
   const [voiding, setVoiding] = useState<Expense | null>(null)
   const voidExpense = useCommerceAction((g, v: { id: string; reason: string }) =>
     g.operations.voidExpense(v.id, v.reason),
@@ -37,7 +44,7 @@ export function GastosPage() {
     <div className="flex flex-col gap-5">
       <PageHeader
         title={module.label}
-        description="Pagos que no son mercadería: servicios, limpieza, alquiler, mantenimiento. Las compras de productos e insumos van en Compras."
+        description="Luz, agua, alquiler, limpieza y otros pagos. La mercadería se registra en Compras."
         actions={
           <Button variant="accent" icon={<Plus className="size-4" />} onClick={() => setCreating(true)}>
             Registrar gasto
@@ -129,7 +136,7 @@ export function GastosPage() {
           }}
         </QueryState>
       </Card>
-      <ExpenseDialog open={creating} onClose={() => setCreating(false)} />
+      <ExpenseDialog open={creating} onClose={closeCreate} />
       <VoidDialog
         open={voiding !== null}
         title={`Anular el gasto ${voiding?.number ?? ''}`}

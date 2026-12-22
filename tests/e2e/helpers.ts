@@ -28,19 +28,45 @@ export function trackConsole(page: Page): string[] {
   return errors
 }
 
-/** Navega a un módulo con el menú correspondiente al dispositivo. */
+/** Sección del menú principal de cada pantalla. */
+const SECTION_OF: Record<string, string> = {
+  Inicio: 'Inicio',
+  Agenda: 'Agenda',
+  Pacientes: 'Agenda',
+  Servicios: 'Agenda',
+  Ventas: 'Caja y ventas',
+  Caja: 'Caja y ventas',
+  Gastos: 'Caja y ventas',
+  Inventario: 'Inventario',
+  Compras: 'Inventario',
+  Personal: 'Personal',
+  Planilla: 'Personal',
+  Reportes: 'Reportes',
+  Configuración: 'Configuración',
+}
+
+/**
+ * Navega a una pantalla como lo haría el personal: en el teléfono, con «Más»; en tablet y
+ * computadora, con la sección del menú lateral y, si hace falta, su pestaña.
+ */
 export async function openModule(page: Page, info: TestInfo, label: string) {
   if (isPhone(info)) {
-    await page.getByRole('button', { name: 'Abrir menú' }).click()
+    await page.getByRole('navigation', { name: 'Navegación principal' }).getByRole('button', { name: 'Más' }).click()
     await page
       .getByRole('dialog', { name: 'Menú de módulos' })
       .getByRole('link', { name: new RegExp(`^${label}`) })
       .click()
-  } else {
-    await page
-      .getByRole('navigation', { name: 'Módulos' })
-      .getByRole('link', { name: new RegExp(`^${label}`) })
-      .click()
+    return
+  }
+  const section = SECTION_OF[label] ?? label
+  await page
+    .getByRole('complementary', { name: 'Barra lateral' })
+    .getByRole('link', { name: section, exact: true })
+    .click()
+  const tabs = page.getByRole('navigation', { name: `Pantallas de ${section}` })
+  if (section !== label || (await tabs.count()) > 0) {
+    const tab = tabs.getByRole('link', { name: label, exact: true })
+    if (!(await tab.getAttribute('aria-current'))) await tab.click()
   }
 }
 

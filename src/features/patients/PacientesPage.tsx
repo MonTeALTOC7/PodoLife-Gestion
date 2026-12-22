@@ -78,7 +78,6 @@ export function PacientesPage() {
     <div className="flex flex-col gap-6">
       <PageHeader
         title={module.label}
-        description={module.summary}
         actions={
           <Button icon={<UserPlus className="size-4" />} onClick={() => setEditing('new')}>
             Registrar paciente

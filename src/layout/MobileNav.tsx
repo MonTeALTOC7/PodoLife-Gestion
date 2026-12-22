@@ -5,12 +5,12 @@ import { useAuth } from '@/auth/AuthContext'
 import { BrandLogo } from '@/components/BrandLogo'
 import { IconButton } from '@/components/ui/Button'
 import { cn } from '@/lib/cn'
-import { MODULES } from '@/navigation/modules'
+import { MOBILE_TABS } from '@/navigation/modules'
 import { ModuleNavList } from './Sidebar'
 
-/** Barra inferior del teléfono: módulos principales + «Más». */
+/** Barra inferior del teléfono: Inicio, Agenda, Cobrar, Pacientes y «Más». */
 export function MobileTabBar({ onMore }: { onMore: () => void }) {
-  const primary = MODULES.filter((m) => m.mobilePrimary)
+  const primary = MOBILE_TABS
   return (
     <nav
       aria-label="Navegación principal"
@@ -26,7 +26,7 @@ export function MobileTabBar({ onMore }: { onMore: () => void }) {
                 end={m.path === '/'}
                 className={({ isActive }) =>
                   cn(
-                    'flex h-16 flex-col items-center justify-center gap-1 text-[0.6875rem] font-medium',
+                    'flex h-16 flex-col items-center justify-center gap-1 text-xs font-medium',
                     isActive ? 'text-teal-700' : 'text-ink-500',
                   )
                 }
@@ -41,7 +41,7 @@ export function MobileTabBar({ onMore }: { onMore: () => void }) {
           <button
             type="button"
             onClick={onMore}
-            className="flex h-16 w-full flex-col items-center justify-center gap-1 text-[0.6875rem] font-medium text-ink-500"
+            className="flex h-16 w-full flex-col items-center justify-center gap-1 text-xs font-medium text-ink-500"
           >
             <Menu aria-hidden className="size-5" />
             Más

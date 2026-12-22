@@ -42,7 +42,7 @@ export function PlanillaPage() {
     <div className="flex flex-col gap-5">
       <PageHeader
         title={module.label}
-        description="Calcule el pago del período con salario, comisiones y adelantos; apruébelo, registre el pago e imprima el comprobante de cada persona."
+        description="Salario, comisiones y adelantos del período, con comprobante para cada persona."
         actions={
           <SegmentedControl
             label="Sección"

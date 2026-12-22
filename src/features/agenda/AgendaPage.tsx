@@ -12,11 +12,13 @@ import { useAppointments, useBranches, useSchedules, useStaff, useTimeOff } from
 import { clinicParts, clinicTime, weekdayOfKey } from '@/lib/clinic-time'
 import { cn } from '@/lib/cn'
 import { clinicDateKey, formatDateKey } from '@/lib/format'
+import { PHONE_QUERY, useMediaQuery } from '@/lib/useMediaQuery'
 import { useNow } from '@/lib/useNow'
 import { getModule } from '@/navigation/modules'
 import type { Appointment, ScheduleBlock, StaffMember, TimeOff } from '@/types/domain'
 import { AppointmentDetail } from './AppointmentDetail'
 import { AppointmentDialog, type AppointmentDraft } from './AppointmentDialog'
+import { AppointmentStatusBadge } from './AppointmentStatusBadge'
 import { STATUS_LABELS, workWindows } from './availability'
 import {
   VIEW_OPTIONS,
@@ -47,6 +49,7 @@ export function AgendaPage() {
   const branchFilter = params.get('sucursal') ?? ''
   const staffFilter = params.get('tecnico') ?? ''
   const [showClosed, setShowClosed] = useState(true)
+  const isPhone = useMediaQuery(PHONE_QUERY)
 
   const range = viewRange(view, date)
   const appointments = useAppointments({ from: range.from, to: range.to })
@@ -96,7 +99,6 @@ export function AgendaPage() {
     <div className="flex flex-col gap-6">
       <PageHeader
         title={module.label}
-        description={module.summary}
         actions={
           <Button
             icon={<CalendarPlus className="size-4" />}
@@ -165,7 +167,7 @@ export function AgendaPage() {
                   aria-label="Filtrar por sucursal"
                   value={branchFilter}
                   onChange={(e) => update({ sucursal: e.target.value })}
-                  className="h-9 rounded-lg border border-line-strong bg-surface px-3 text-sm"
+                  className="h-10 rounded-lg border border-line-strong bg-surface px-3 text-sm"
                 >
                   <option value="">Todas las sucursales</option>
                   {activeBranches.map((b) => (
@@ -175,19 +177,21 @@ export function AgendaPage() {
                   ))}
                 </select>
               )}
-              <select
-                aria-label="Filtrar por técnico"
-                value={staffFilter}
-                onChange={(e) => update({ tecnico: e.target.value })}
-                className="h-9 rounded-lg border border-line-strong bg-surface px-3 text-sm"
-              >
-                <option value="">Todos los técnicos</option>
-                {technicians.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.fullName}
-                  </option>
-                ))}
-              </select>
+              {(technicians.length > 1 || staffFilter) && (
+                <select
+                  aria-label="Filtrar por técnico"
+                  value={staffFilter}
+                  onChange={(e) => update({ tecnico: e.target.value })}
+                  className="h-10 rounded-lg border border-line-strong bg-surface px-3 text-sm"
+                >
+                  <option value="">Todos los técnicos</option>
+                  {technicians.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.fullName}
+                    </option>
+                  ))}
+                </select>
+              )}
               <label className="flex items-center gap-2 text-sm text-ink-700">
                 <input
                   type="checkbox"
@@ -227,6 +231,8 @@ export function AgendaPage() {
                 </Link>
               }
             />
+          ) : view === 'dia' && isPhone ? (
+            <DayList date={date} appointments={list} onOpen={(id) => update({ cita: id })} />
           ) : view === 'dia' ? (
             <DayView
               date={date}
@@ -306,6 +312,56 @@ function Legend() {
         <span aria-hidden className="inline-block size-3 rounded bg-hatch" /> Fuera de jornada o descanso
       </span>
     </div>
+  )
+}
+
+// ─────────────────────────────────────────────── Vista diaria en teléfono (lista)
+function DayList({
+  date,
+  appointments,
+  onOpen,
+}: {
+  date: string
+  appointments: Appointment[]
+  onOpen: (id: string) => void
+}) {
+  const items = appointments
+    .filter((a) => clinicParts(a.startsAt).dateKey === date)
+    .sort((a, b) => a.startsAt.localeCompare(b.startsAt))
+  if (items.length === 0) {
+    return <EmptyState compact title="No hay citas este día" description="Use «Nueva cita» para agendar." />
+  }
+  return (
+    <ol className="divide-y divide-line" data-testid="agenda-lista" aria-label="Citas del día en orden">
+      {items.map((a) => (
+        <li key={a.id}>
+          <button
+            type="button"
+            data-testid="cita"
+            onClick={() => onOpen(a.id)}
+            className={cn(
+              'flex w-full items-center gap-3 border-l-4 px-4 py-3 text-left transition-colors hover:bg-ink-50/70',
+              STATUS_BLOCK[a.status],
+            )}
+          >
+            <span className="w-14 shrink-0 text-sm font-semibold text-ink-900 tabular-nums">
+              {clinicTime(a.startsAt)}
+              <span className="block text-xs font-normal text-ink-500">{clinicTime(a.endsAt)}</span>
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block truncate font-medium text-ink-900">{a.patientName}</span>
+              <span className="block truncate text-sm text-ink-600">
+                {a.serviceName} · {a.staffName}
+              </span>
+              <span className="mt-1 block">
+                <AppointmentStatusBadge status={a.status} />
+              </span>
+            </span>
+            <ChevronRight aria-hidden className="size-5 shrink-0 text-ink-400" />
+          </button>
+        </li>
+      ))}
+    </ol>
   )
 }
 

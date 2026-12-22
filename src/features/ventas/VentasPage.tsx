@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { PageHeader } from '@/components/ui/PageHeader'
 import { SegmentedControl } from '@/components/ui/SegmentedControl'
@@ -19,12 +19,24 @@ export function VentasPage() {
   const [params, setParams] = useSearchParams()
   const view: View = params.get('vista') === 'historial' ? 'historial' : 'cobrar'
   const [opened, setOpened] = useState<{ id: string; justCreated: boolean } | null>(null)
+  const appointmentToCharge = params.get('cita')
+  const clearAppointment = useCallback(
+    () =>
+      setParams(
+        (p) => {
+          const next = new URLSearchParams(p)
+          next.delete('cita')
+          return next
+        },
+        { replace: true },
+      ),
+    [setParams],
+  )
 
   return (
     <div className="flex flex-col gap-5">
       <PageHeader
         title={module.label}
-        description="Elija servicios y productos, identifique al paciente y cobre en una sola pantalla."
         actions={
           <SegmentedControl
             label="Vista de ventas"
@@ -35,7 +47,12 @@ export function VentasPage() {
         }
       />
       {view === 'cobrar' ? (
-        <PosScreen onSold={(id) => setOpened({ id, justCreated: true })} />
+        <PosScreen
+          onSold={(id) => setOpened({ id, justCreated: true })}
+          appointmentToCharge={appointmentToCharge}
+          onAppointmentLoaded={clearAppointment}
+          onAppointmentDismiss={clearAppointment}
+        />
       ) : (
         <SalesHistory onOpen={(id) => setOpened({ id, justCreated: false })} />
       )}
