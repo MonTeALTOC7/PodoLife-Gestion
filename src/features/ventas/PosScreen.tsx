@@ -23,6 +23,8 @@ import { TableSkeleton } from '@/components/ui/Skeleton'
 import { useToast } from '@/components/ui/Toast'
 import { toAppError } from '@/data/errors'
 import {
+  useAppointment,
+  useAppointmentSaleId,
   useAppointments,
   useCashSessions,
   useCommerceAction,
@@ -34,8 +36,8 @@ import {
   useStock,
 } from '@/data/queries'
 import { cn } from '@/lib/cn'
-import { clinicInstant, clinicTime } from '@/lib/clinic-time'
-import { addDays, clinicDateKey, formatCurrency, normalizeSearch } from '@/lib/format'
+import { clinicInstant, clinicParts, clinicTime } from '@/lib/clinic-time'
+import { addDays, clinicDateKey, formatCurrency, formatDateKey, normalizeSearch } from '@/lib/format'
 import type { Appointment, PaymentMethod, SaleInput } from '@/types/domain'
 import { STATUS_LABELS } from '@/features/agenda/availability'
 import { CHARGEABLE_STATUSES, resolveAppointmentCharge, type AppointmentChargeResolution } from './appointmentCharge'
@@ -115,6 +117,11 @@ export function PosScreen({
     to: clinicInstant(addDays(today, 1), '00:00'),
   })
   const todaySales = useSales({ from: today, to: today, status: 'confirmada' })
+  // Cita pedida desde la agenda, el Inicio o el comprobante: puede ser de hoy o una atención
+  // finalizada de un día anterior. Se consulta por id, con su venta confirmada (si la tiene).
+  const chargeAppointment = useAppointment(appointmentToCharge)
+  const chargeSale = useAppointmentSaleId(appointmentToCharge)
+  const [loadedAppointment, setLoadedAppointment] = useState<Appointment | null>(null)
 
   const [filter, setFilter] = useState<CatalogFilter>('todo')
   const [search, setSearch] = useState('')
@@ -276,6 +283,7 @@ export function PosScreen({
 
   const loadAppointment = (a: Appointment) => {
     setAppointmentId(a.id)
+    setLoadedAppointment(a)
     setPatient({ id: a.patientId, name: a.patientName, code: a.patientCode })
     setCustomerName('')
     if (!attendant) setAttendant(a.staffId)
@@ -284,20 +292,29 @@ export function PosScreen({
   }
 
   // Cobro desde la cita (`/ventas?cita=…`). Primero se confirma, con datos ya cargados, que la cita
-  // existe, es de hoy, es cobrable, no tiene venta y su servicio sigue activo; luego se carga en el
+  // existe, es cobrable por fecha y estado (hoy, o finalizada de un día anterior), no tiene venta y
+  // su servicio sigue activo; luego se carga en el
   // carrito (en un efecto, no durante el renderizado) y solo cuando el carrito la refleja se avisa
   // a la página para que quite el parámetro de la dirección.
-  const chargeQueries = [appointments, todaySales, services] as const
-  const chargeQueryFailed = appointmentToCharge !== null && chargeQueries.some((q) => q.isError)
-  const chargeReady = appointmentToCharge !== null && chargeQueries.every((q) => q.isSuccess)
+  // Una cita que no existe (o un id mal formado) responde «no encontrada»: no es un fallo de conexión.
+  const missing =
+    chargeAppointment.isError && ['not_found', 'invalid'].includes(toAppError(chargeAppointment.error).kind)
+  const chargeQueries = [chargeAppointment, chargeSale, services] as const
+  const chargeQueryFailed = appointmentToCharge !== null && !missing && chargeQueries.some((q) => q.isError)
+  const chargeReady =
+    appointmentToCharge !== null &&
+    (missing || (chargeAppointment.isSuccess && chargeSale.isSuccess)) &&
+    services.isSuccess
   const chargeResolution = useMemo<AppointmentChargeResolution | null>(() => {
     if (!chargeReady || !appointmentToCharge) return null
-    const charged = new Set(
-      (todaySales.data ?? []).map((s) => s.appointmentId).filter((id): id is string => Boolean(id)),
-    )
     const activeServices = new Set(catalog.filter((e) => e.kind === 'servicio').map((e) => e.id))
-    return resolveAppointmentCharge(appointmentToCharge, appointments.data ?? [], charged, activeServices)
-  }, [chargeReady, appointmentToCharge, appointments.data, todaySales.data, catalog])
+    return resolveAppointmentCharge(
+      missing ? null : (chargeAppointment.data ?? null),
+      today,
+      chargeSale.data != null,
+      activeServices,
+    )
+  }, [chargeReady, appointmentToCharge, missing, chargeAppointment.data, chargeSale.data, today, catalog])
   const attempted = useRef<string | null>(null)
   useEffect(() => {
     if (chargeResolution?.kind !== 'lista' || attempted.current === appointmentToCharge) return
@@ -410,6 +427,12 @@ export function PosScreen({
         Configure al menos una sucursal en Configuración para poder vender.
       </Alert>
     )
+
+  const linkedAppointment =
+    loadedAppointment?.id === appointmentId
+      ? loadedAppointment
+      : (appointments.data ?? []).find((a) => a.id === appointmentId)
+  const linkedDay = linkedAppointment ? clinicParts(linkedAppointment.startsAt).dateKey : null
 
   const chargeNotice = appointmentToCharge ? (
     <AppointmentChargeNotice
@@ -579,7 +602,10 @@ export function PosScreen({
           />
           {appointmentId && (
             <p className="flex items-center gap-1.5 text-xs text-teal-800">
-              <CalendarCheck aria-hidden className="size-3.5" /> Cobro de la cita de hoy
+              <CalendarCheck aria-hidden className="size-3.5" />{' '}
+              {linkedDay && linkedDay !== today
+                ? `Cobro de la atención del ${formatDateKey(linkedDay, { day: 'numeric', month: 'short' })}`
+                : 'Cobro de la cita de hoy'}
               <button type="button" className="ml-auto underline" onClick={() => setAppointmentId(null)}>
                 Desvincular
               </button>
@@ -995,9 +1021,10 @@ function AppointmentChargeNotice({
   )
   const who = 'appointment' in resolution ? `de ${resolution.appointment.patientName}` : ''
   const messages: Record<Exclude<AppointmentChargeResolution['kind'], 'lista'>, [string, string]> = {
-    'no-encontrada': [
-      'No encontramos esa cita entre las de hoy',
-      'Puede ser de otro día o haber sido eliminada. Búsquela en la agenda o cobre sin cita.',
+    'no-encontrada': ['No encontramos esa cita', 'Puede haber sido eliminada. Búsquela en la agenda o cobre sin cita.'],
+    'otro-dia': [
+      `La cita ${who} no se puede cobrar en esta fecha`,
+      'Se cobran las citas de hoy y las atenciones finalizadas de días anteriores. Las citas futuras se cobran el día de la atención.',
     ],
     cobrada: [`La cita ${who} ya fue cobrada`, 'Puede ver la venta en el historial de ventas.'],
     'no-cobrable': [

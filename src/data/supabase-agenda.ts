@@ -269,6 +269,28 @@ export function createSupabaseAgenda(client: SupabaseClient, pageSize = DEFAULT_
         await run<Row>(client.from('appointments').select(APPOINTMENT_SELECT).eq('id', id).single()),
       )
     },
+    async pendingCharges({ from, before, limit }) {
+      // Anti-unión en el servidor: la venta confirmada se busca por el índice único parcial
+      // `sales_appointment_once`; las citas, por `appointments_starts_idx`. Filas y rango acotados.
+      let result
+      try {
+        result = await client
+          .from('appointments')
+          .select(`${APPOINTMENT_SELECT}, sales!left(id)`, { count: 'exact' })
+          .eq('status', 'finalizada')
+          .gte('starts_at', from)
+          .lt('starts_at', before)
+          .eq('sales.status', 'confirmada')
+          .is('sales', null)
+          .order('starts_at', { ascending: false })
+          .order('id')
+          .limit(limit)
+      } catch (error) {
+        throw toAppError(error)
+      }
+      if (result.error) throw toAppError(result.error)
+      return { rows: ((result.data ?? []) as Row[]).map(appointmentFromRow), total: result.count ?? 0 }
+    },
     async events(appointmentId) {
       const rows = await fetchAll(
         () =>

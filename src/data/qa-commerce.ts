@@ -784,6 +784,10 @@ export function createQaCommerce(
         )
         .sort((a, b) => b.soldAt.localeCompare(a.soldAt))
     },
+    async appointmentSaleId(appointmentId) {
+      await io.guard()
+      return c().sales.find((x) => x.appointmentId === appointmentId && x.status === 'confirmada')?.id ?? null
+    },
     async sale(id) {
       await io.guard()
       const h = host()

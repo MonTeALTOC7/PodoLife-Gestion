@@ -2,7 +2,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryKey 
 import { useToast } from '@/components/ui/Toast'
 import type { ClinicSettingsInput, SalesQuery, VersionedTarget } from '@/types/domain'
 import { toAppError } from './errors'
-import type { CrudRepository, InstantRange, PatientSearch } from './gateway'
+import type { CrudRepository, InstantRange, PatientSearch, PendingChargesQuery } from './gateway'
 import { useGateway } from './GatewayContext'
 
 export const queryKeys = {
@@ -28,6 +28,8 @@ export const queryKeys = {
   appointments: (range: InstantRange) => ['agenda', 'appointments', range.from, range.to] as const,
   appointment: (id: string) => ['agenda', 'appointment', id] as const,
   appointmentEvents: (id: string) => ['agenda', 'events', id] as const,
+  /** Depende de citas y ventas: lo refrescan las acciones comerciales y la sincronización de ventas. */
+  pendingCharges: ['agenda', 'pending-charges'] as const,
   schedules: ['agenda', 'schedules'] as const,
   timeOff: ['agenda', 'time-off'] as const,
   reminders: ['agenda', 'reminders'] as const,
@@ -36,6 +38,7 @@ export const queryKeys = {
   stock: ['commerce', 'stock'] as const,
   sales: ['commerce', 'sales'] as const,
   sale: (id: string) => ['commerce', 'sales', 'detail', id] as const,
+  appointmentSale: (id: string) => ['commerce', 'sales', 'by-appointment', id] as const,
   reports: ['commerce', 'reports'] as const,
 }
 
@@ -173,6 +176,23 @@ export const useAppointments = (range: InstantRange) => {
     placeholderData: (previous) => previous,
   })
 }
+export const useAppointment = (id: string | null) => {
+  const g = useGateway()
+  return useQuery({
+    queryKey: queryKeys.appointment(id ?? '—'),
+    queryFn: () => g.agenda.appointment(id!),
+    enabled: id !== null,
+    retry: false,
+  })
+}
+/** Pendientes de cobro de días anteriores (consulta acotada: ver `PENDING_LOOKBACK_DAYS`). */
+export const usePendingCharges = (query: PendingChargesQuery) => {
+  const g = useGateway()
+  return useQuery({
+    queryKey: [...queryKeys.pendingCharges, query.from, query.before, query.limit] as const,
+    queryFn: () => g.agenda.pendingCharges(query),
+  })
+}
 export const useAppointmentEvents = (id: string | null) => {
   const g = useGateway()
   return useQuery({
@@ -264,6 +284,16 @@ export const useSales = (query: SalesQuery) => {
     queryKey: [...queryKeys.sales, 'list', query] as const,
     queryFn: () => g.commerce.sales(query),
     placeholderData: keepPreviousData,
+  })
+}
+
+/** Venta confirmada de la cita (null si no tiene). */
+export const useAppointmentSaleId = (appointmentId: string | null) => {
+  const g = useGateway()
+  return useQuery({
+    queryKey: queryKeys.appointmentSale(appointmentId ?? '—'),
+    queryFn: () => g.commerce.appointmentSaleId(appointmentId!),
+    enabled: appointmentId !== null,
   })
 }
 

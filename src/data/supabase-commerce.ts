@@ -221,6 +221,12 @@ export function createSupabaseCommerce(client: SupabaseClient, pageSize = DEFAUL
       }, pageSize)
       return rows.map(summaryFromRow)
     },
+    async appointmentSaleId(appointmentId) {
+      const row = await rpc<Row | null>(
+        client.from('sales').select('id').eq('appointment_id', appointmentId).eq('status', 'confirmada').maybeSingle(),
+      )
+      return row ? (row.id as string) : null
+    },
     async sale(id) {
       const data = await rpc<Row | null>(
         client

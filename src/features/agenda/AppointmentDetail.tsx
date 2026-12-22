@@ -23,7 +23,8 @@ import { Spinner } from '@/components/ui/Spinner'
 import { useToast } from '@/components/ui/Toast'
 import { toAppError } from '@/data/errors'
 import { useGateway } from '@/data/GatewayContext'
-import { queryKeys, useAppointmentEvents, useReminderSettings, useSales, useSettings } from '@/data/queries'
+import { queryKeys, useAppointmentEvents, useAppointmentSaleId, useReminderSettings, useSettings } from '@/data/queries'
+import { chargeableOn, daysSince } from '@/features/ventas/appointmentCharge'
 import { clinicParts, clinicTime, durationMinutes } from '@/lib/clinic-time'
 import { clinicDateKey, formatDateKey, formatDateTime } from '@/lib/format'
 import { useNow } from '@/lib/useNow'
@@ -117,17 +118,16 @@ function DetailBody({
   const [chargeLater, setChargeLater] = useState(false)
   const navigate = useNavigate()
   const today = clinicDateKey()
-  const isToday = clinicParts(a.startsAt).dateKey === today
-  const todaySales = useSales({ from: today, to: today, status: 'confirmada' })
-  const charged = isToday && (todaySales.data ?? []).some((s) => s.appointmentId === a.id)
-  // Se cobra desde la cita del día; la venta queda vinculada a la cita, al paciente y al técnico.
-  const chargeable =
-    isToday &&
-    !charged &&
-    todaySales.isSuccess &&
-    ['confirmada', 'en_atencion', 'finalizada', 'programada'].includes(a.status)
+  const day = clinicParts(a.startsAt).dateKey
+  // Hoy: cobrable antes o después de atender. Días anteriores: solo la atención finalizada.
+  const canCharge = chargeableOn(a, today)
+  const sale = useAppointmentSaleId(canCharge || a.status === 'finalizada' ? a.id : null)
+  const charged = sale.isSuccess && sale.data !== null
+  // La venta queda vinculada a la cita, al paciente y al técnico; se registra en la fecha del cobro.
+  const chargeable = canCharge && sale.isSuccess && !charged
   // Atención terminada sin venta confirmada: se ve en la cita y en «Cobros pendientes» del Inicio.
-  const chargePending = a.status === 'finalizada' && isToday && todaySales.isSuccess && !charged
+  const chargePending = a.status === 'finalizada' && chargeable
+  const overdue = chargePending && day < today ? daysSince(a.startsAt, today) : 0
   const afterFinish = justFinished && a.status === 'finalizada'
   const offerCharge = afterFinish && chargeable && !chargeLater
 
@@ -228,6 +228,11 @@ function DetailBody({
             Cobro pendiente
           </span>
         )}
+        {overdue > 0 && (
+          <span className="rounded-full bg-rose-50 px-2 py-0.5 text-xs font-medium text-rose-800 ring-1 ring-rose-100">
+            {overdue === 1 ? 'Atrasado 1 día' : `Atrasado ${overdue} días`}
+          </span>
+        )}
       </div>
 
       <dl className="grid gap-3 text-sm sm:grid-cols-2">
@@ -285,7 +290,8 @@ function DetailBody({
           )}
           {chargePending && chargeLater && (
             <p className="text-sm text-ink-700">
-              El cobro queda pendiente: lo verá en esta cita y en «Cobros pendientes» del Inicio. Debe cobrarse hoy.
+              El cobro queda pendiente: lo verá en esta cita y en «Cobros pendientes» del Inicio hasta que se cobre. La
+              venta se registrará en la fecha en que se cobre.
             </p>
           )}
           {!offerCharge && <NextAppointmentOffer patientId={a.patientId} fromAppointmentId={a.id} />}

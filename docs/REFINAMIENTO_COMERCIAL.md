@@ -70,7 +70,56 @@ Las protecciones existentes no cambian:
 - rechaza el cobro de citas canceladas o de no asistencia;
 - cobrar no cambia el estado de la cita.
 
-**Limitación conservada.** La pantalla solo cobra citas del día (regla vigente en `resolveAppointmentCharge`), por eso el texto indica «Debe cobrarse hoy». Ampliarlo a días anteriores es una decisión pendiente (sección 6).
+### Cobro de atenciones de días anteriores
+
+Corrige la observación de auditoría: un cobro dejado «para después» ya no se pierde al cambiar el día.
+
+**Qué se puede cobrar.**
+
+| Cita | Hoy | Día anterior | Día futuro |
+|---|---|---|---|
+| Programada, confirmada, en atención | Sí | No | No: se cobra el día de la atención |
+| Finalizada | Sí | **Sí** | — |
+| Cancelada o no asistió | No | No | No |
+| Con venta confirmada | No | No | No |
+
+La regla vive en `chargeableOn` y `resolveAppointmentCharge` (`src/features/ventas/appointmentCharge.ts`). La base aplica las mismas protecciones en `create_sale`, que no cambió.
+
+**Fechas.**
+
+- La cita conserva su fecha y hora originales; cobrar no la modifica ni cambia su estado.
+- La venta se registra en la fecha efectiva del cobro (`business_date` = hoy en la clínica). Entra en la caja abierta ese día y en el reporte de ventas de ese día.
+- El precio precargado es el vigente en la fecha del cobro, igual que cualquier venta. Puede ajustarse antes de cobrar.
+
+**Dónde aparecen.**
+
+- **Inicio**, tarjeta «Cobros pendientes», apartado «De días anteriores». Muestra la cantidad total y las 5 más recientes, cada una con la fecha de la atención, la hora, el servicio, el técnico y un distintivo: «Ayer» o «Hace N días» en ámbar, y en rojo a partir de 7 días. «Mostrar N más» despliega hasta 30. Si hay más, se indica cuántas y dónde cobrarlas.
+- **Cita** (agenda o expediente). Distintivo «Cobro pendiente» y «Atrasado N días», con el botón «Cobrar».
+- **Punto de venta.** `/ventas?cita=…` carga la atención con la leyenda «Cobro de la atención del {fecha}». Una cita ya cobrada, cancelada, sin asistencia o futura muestra un aviso y no se carga.
+
+**Protecciones conservadas.**
+
+- Estado: solo finalizadas en días anteriores; canceladas y no asistió se rechazan en pantalla y en la base.
+- Duplicados: el punto de venta consulta la venta confirmada de esa cita (no solo las de hoy). La base lo garantiza con `sales_appointment_once` y el error `cita_cobrada`.
+- Idempotencia: el `request_id` de cada cobro no cambió; un reintento devuelve la misma venta.
+- Caja: el efectivo exige caja abierta, igual que hoy.
+- Seguridad: las consultas usan la sesión del administrador y las políticas existentes; no hay funciones ni permisos nuevos.
+
+### Auditoría de la consulta de pendientes (sin migración)
+
+La consulta es una sola petición acotada:
+
+```
+appointments?status=eq.finalizada&starts_at=gte.{hoy−180 días}&starts_at=lt.{hoy 00:00}
+  &select=…,sales!left(id)&sales.status=eq.confirmada&sales=is.null
+  &order=starts_at.desc,id.asc&limit=30          (Prefer: count=exact)
+```
+
+- **Anti-join en el servidor.** Excluye las citas con venta confirmada sin traer ventas al navegador.
+- **Límites.** Ventana de 180 días y 30 filas como máximo; el total exacto viaja en `Content-Range`. Las atenciones más antiguas siguen cobrables desde la cita.
+- **Índices existentes.** `appointments_starts_idx (starts_at)` acota el rango y `sales_appointment_once (appointment_id) where status = 'confirmada'` resuelve el anti-join. Por eso no hace falta migración.
+- **Actualización.** Se invalida con los cambios en tiempo real de `appointments` y `sales`, igual que el resto de la agenda.
+- **Verificación.** Se probó contra PostgREST local (v16.8). Devolvió solo las finalizadas sin cobrar, con el total correcto.
 
 ## 3. Próxima cita
 
@@ -153,6 +202,16 @@ Se revisaron en escritorio (1440 px), tableta (834 px) y teléfono (393 px):
 - `staff-rules.test.ts`: comisiones vigentes de una persona.
 - `tests/e2e/atencion.spec.ts`: cobrar después con cita pendiente y próxima cita; cobrar ahora con producto adicional.
 
+**Pruebas del cobro posterior.**
+
+| Prueba | Cubre |
+|---|---|
+| `appointmentCharge.test.ts` (10) | Qué se cobra hoy, ayer, hace meses y en el futuro; cobrada, cancelada, servicio inactivo; rango acotado de la consulta y días de atraso |
+| `qa-pending-charges.test.ts` (5) | Pendientes anteriores con límite y total; cobro al día siguiente con venta en la fecha del cobro y cita intacta; caja (fondo + cobro); reporte del día del cobro; reintento idempotente; doble cobro rechazado; anulación que vuelve a dejarla pendiente; canceladas y no asistió rechazadas |
+| `cobro-desde-cita.test.tsx` (+6) | El punto de venta carga la atención de ayer con su fecha; rechaza inasistencia, cita futura y cita ya cobrada; el Inicio muestra «De días anteriores» con «Ayer» y el enlace de cobro; error de carga visible |
+| `supabase/tests/test_cobro_posterior.sql` | Contra la función real `create_sale`: atención de ayer y de hace 40 días cobradas hoy (`business_date` = hoy, cita sin cambios, caja de hoy), idempotencia, `cita_cobrada`, cancelada y no asistió rechazadas, arqueo 500 + 580 + 580 cerrado sin diferencia |
+| `tests/e2e/cobro-posterior.spec.ts` (3 proyectos) | Reloj controlado: día 1 «cobrar después»; día 2 el Inicio la lista con fecha y «Ayer» junto a una de hace 2 días; la cita conserva su hora y se marca «Atrasado 1 día»; se cobra; deja de estar pendiente y no admite otro cobro; arqueo del día 2 con 200 + 100 |
+
 **Jornada aislada.** Se usó el bundle de producción de la rama contra Supabase local, con datos ficticios y sin tocar producción:
 
 1. abrir la caja;
@@ -165,14 +224,27 @@ Se revisaron en escritorio (1440 px), tableta (834 px) y teléfono (393 px):
 
 Resultado: 3/3 aprobadas. Las capturas están en `docs/evidencia/refinamiento/flujo-*.jpg`.
 
+**Jornada aislada del cobro posterior.** Se usó el bundle de producción de la rama contra Supabase local, con todas las peticiones redirigidas a la pila local y ninguna fuga. En la base **local** se crearon dos atenciones finalizadas ficticias, una de ayer y otra de hace 10 días.
+
+1. Teléfono: el Inicio muestra «De días anteriores · 2» con «Ayer» y «Hace 10 días», sin desbordes.
+2. Escritorio: se abre la caja y se cobra la de hace 10 días desde el Inicio.
+3. La de ayer se cobra desde la cita, que muestra su fecha original, «Cobro pendiente» y «Atrasado 1 día».
+4. Ya no quedan pendientes. Abrir de nuevo el cobro de una cobrada muestra «ya fue cobrada».
+5. En la base: una venta confirmada por cita, `business_date` = 2026-12-22, ligada a la caja del día; las citas conservan sus fechas (2026-12-12 y 2026-12-21) y su estado «finalizada».
+6. Arqueo: el efectivo esperado de la pantalla coincide con `cash_session_summary`, y la caja se cierra con diferencia 0,00.
+
+Resultado: 2/2 aprobadas, sin errores de consola. Las capturas están en `docs/evidencia/refinamiento/cobro-*.jpg`.
+
 ## 7. Riesgos
 
 - El encabezado corrido y «Página X de Y» usan reglas `@page` de impresión, que Chrome y Edge respetan. Otros navegadores pueden omitir el encabezado corrido; el contenido y los totales no cambian.
-- «Cobrar después» depende de que el cobro se haga el mismo día.
+- Las atenciones finalizadas con más de 180 días sin cobrar no aparecen en el Inicio; siguen cobrables desde la cita. La ventana es una constante (`PENDING_LOOKBACK_DAYS`) y puede cambiarse sin migración.
+- Una atención cobrada días después usa el precio vigente en la fecha del cobro. Si la tarifa cambió entre ambas fechas, la recepción debe revisar el precio antes de cobrar.
+- Las comisiones de un cobro posterior se devengan en la fecha del cobro, igual que la venta. Si se cobra en otro mes, la comisión entra en la planilla de ese mes.
 
 ## 8. Decisiones pendientes
 
-1. Permitir cobrar en la pantalla una cita finalizada de un día anterior. La base ya lo admite; hoy la pantalla solo cobra las del día.
+1. Confirmar si la ventana de 180 días del Inicio y el criterio de comisión en la fecha del cobro son los deseados por la clínica.
 2. Tasas y topes de INSS e IR, si la clínica quiere calcularlos. Hacen falta los valores confirmados y la autorización para migrar.
 3. Deducciones y bonos recurrentes por persona. Requiere migración.
 4. Limpieza de la base de producción, que sigue sin ejecutarse según lo indicado.

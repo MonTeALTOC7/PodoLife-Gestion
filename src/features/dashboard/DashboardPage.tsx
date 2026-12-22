@@ -12,7 +12,7 @@ import {
   Stethoscope,
   Wallet,
 } from 'lucide-react'
-import { useId, useState, type ReactNode } from 'react'
+import { useId, useMemo, useState, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import { Button } from '@/components/ui/Button'
 import { Card, CardHeader } from '@/components/ui/Card'
@@ -26,12 +26,14 @@ import {
   useExpenses,
   useSales,
   useSalesReport,
+  usePendingCharges,
   useSettings,
   useStock,
 } from '@/data/queries'
 import { AppointmentStatusBadge } from '@/features/agenda/AppointmentStatusBadge'
 import { summarizeStock } from '@/features/inventario/stock'
-import { clinicInstant, clinicTime } from '@/lib/clinic-time'
+import { daysSince, pendingChargesRange } from '@/features/ventas/appointmentCharge'
+import { clinicInstant, clinicParts, clinicTime } from '@/lib/clinic-time'
 import { cn } from '@/lib/cn'
 import { addDays, clinicDateKey, formatCurrency, formatDateKey, greetingFor } from '@/lib/format'
 import { getModule, type ModuleId } from '@/navigation/modules'
@@ -185,6 +187,7 @@ export function DashboardPage() {
                 ))}
               </ul>
             )}
+            <PreviousCharges today={today} />
           </Card>
         </div>
 
@@ -559,5 +562,87 @@ function PeriodIndicators({ today }: { today: string }) {
         })}
       </div>
     </div>
+  )
+}
+
+const SHOWN_PREVIOUS = 5
+
+/**
+ * Atenciones finalizadas de días anteriores sin venta confirmada. Consulta acotada en el servidor
+ * (rango de `PENDING_LOOKBACK_DAYS` días y `PENDING_LIMIT` filas, con el total exacto); se muestran
+ * las más recientes y el resto a pedido, para no recargar el Inicio.
+ */
+function PreviousCharges({ today }: { today: string }) {
+  const range = useMemo(() => pendingChargesRange(today), [today])
+  const previous = usePendingCharges(range)
+  const [all, setAll] = useState(false)
+  const id = useId()
+  if (previous.isPending) return null
+  if (previous.isError)
+    return (
+      <div className="border-t border-line">
+        <LoadError what="los cobros de días anteriores" queries={[previous]} />
+      </div>
+    )
+  const { rows, total } = previous.data
+  if (total === 0) return null
+  const shown = all ? rows : rows.slice(0, SHOWN_PREVIOUS)
+  return (
+    <section aria-labelledby={id} className="border-t border-line">
+      <h3 id={id} className="flex items-center gap-2 px-5 pt-4 text-sm font-semibold text-ink-900">
+        <AlertTriangle aria-hidden className="size-4 text-amber-600" />
+        De días anteriores
+        <span className="rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-800 ring-1 ring-amber-100">
+          {total}
+        </span>
+      </h3>
+      <ul className="divide-y divide-line" data-testid="cobros-atrasados">
+        {shown.map((a) => {
+          const days = daysSince(a.startsAt, today)
+          const day = clinicParts(a.startsAt).dateKey
+          return (
+            <li key={a.id} className="flex flex-wrap items-center gap-3 px-5 py-3">
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-medium text-ink-900">{a.patientName}</span>
+                <span className="block truncate text-sm text-ink-500">
+                  {formatDateKey(day, { weekday: 'short', day: 'numeric', month: 'short' })} · {clinicTime(a.startsAt)}{' '}
+                  · {a.serviceName} · {a.staffName}
+                </span>
+              </span>
+              <span
+                className={cn(
+                  'rounded-full px-2 py-0.5 text-xs font-medium ring-1',
+                  days >= 7 ? 'bg-rose-50 text-rose-800 ring-rose-100' : 'bg-amber-50 text-amber-800 ring-amber-100',
+                )}
+              >
+                {days === 1 ? 'Ayer' : `Hace ${days} días`}
+              </span>
+              <Link
+                to={`/ventas?cita=${a.id}`}
+                aria-label={`Cobrar a ${a.patientName}, atención del ${formatDateKey(day, { day: 'numeric', month: 'long' })}`}
+                className="inline-flex h-10 items-center gap-2 rounded-lg border border-teal-700 px-4 text-sm font-medium text-teal-800 hover:bg-teal-50"
+              >
+                <ShoppingBag aria-hidden className="size-4" /> Cobrar
+              </Link>
+            </li>
+          )
+        })}
+      </ul>
+      {(rows.length > SHOWN_PREVIOUS || total > rows.length) && (
+        <div className="flex flex-wrap items-center gap-3 px-5 pb-4 text-sm text-ink-500">
+          {rows.length > SHOWN_PREVIOUS && (
+            <button type="button" className={linkClass} onClick={() => setAll((v) => !v)}>
+              {all ? 'Mostrar menos' : `Mostrar ${rows.length - SHOWN_PREVIOUS} más`}
+            </button>
+          )}
+          {total > rows.length && (
+            <span>
+              Se listan los {rows.length} más recientes de {total}. Los demás se cobran desde la cita en la agenda o en
+              el expediente del paciente.
+            </span>
+          )}
+        </div>
+      )}
+    </section>
   )
 }
