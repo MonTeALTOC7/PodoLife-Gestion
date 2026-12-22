@@ -135,7 +135,13 @@ export function DashboardPage() {
                           {a.serviceName} · {a.staffName}
                         </span>
                       </span>
-                      <AppointmentStatusBadge status={a.status} />
+                      {charged.has(a.id) ? (
+                        <span className="rounded-full bg-leaf-50 px-2 py-0.5 text-xs font-medium text-leaf-800 ring-1 ring-leaf-100">
+                          Cobrada
+                        </span>
+                      ) : (
+                        <AppointmentStatusBadge status={a.status} />
+                      )}
                     </Link>
                   </li>
                 ))}

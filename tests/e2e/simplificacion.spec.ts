@@ -85,6 +85,7 @@ test('cita → atención → cobro → comprobante → caja, sin volver a cargar
   await page.goto('/')
   await expect(page.getByText('Todas las atenciones de hoy están cobradas.')).toBeVisible()
   await expect(page.getByTestId('ventas-hoy')).toContainText('C$100.00')
+  await expect(page.getByTestId('citas-hoy').getByRole('link', { name: /Paciente Demo Uno/ })).toContainText('Cobrada')
   await expect(page.getByTestId('estado-caja')).toContainText('Abierta')
   await page.goto('/agenda?cita=qa-c4')
   const charged = page.getByRole('dialog', { name: 'Paciente Demo Uno' })
