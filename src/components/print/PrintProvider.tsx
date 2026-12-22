@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { PrintContext } from './print-context'
+import { InPrintAreaContext, PrintContext } from './print-context'
 
 /**
  * Impresión sin dependencias: el contenido se monta en un contenedor propio fuera de la aplicación
@@ -33,7 +33,13 @@ export function PrintProvider({ children }: { children: ReactNode }) {
   return (
     <PrintContext value={api}>
       {children}
-      {job && createPortal(<div className="print-area">{job.content}</div>, document.body)}
+      {job &&
+        createPortal(
+          <div className="print-area">
+            <InPrintAreaContext value>{job.content}</InPrintAreaContext>
+          </div>,
+          document.body,
+        )}
     </PrintContext>
   )
 }

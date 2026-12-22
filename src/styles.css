@@ -139,7 +139,52 @@
 }
 @media print {
   @page {
+    margin: 14mm 12mm 16mm;
+  }
+  /* Documentos extensos: encabezado breve en cada página (excepto la primera) y numeración. */
+  @page doc-report {
+    @bottom-left {
+      content: 'Podo Life Gestión';
+      font:
+        7.5pt 'Inter Variable',
+        sans-serif;
+      color: #4d6b82;
+    }
+    @bottom-right {
+      content: 'Página ' counter(page) ' de ' counter(pages);
+      font:
+        7.5pt 'Inter Variable',
+        sans-serif;
+      color: #4d6b82;
+    }
+    @top-left {
+      font:
+        600 7.5pt 'Inter Variable',
+        sans-serif;
+      color: #4d6b82;
+    }
+    @top-right {
+      font:
+        7.5pt 'Inter Variable',
+        sans-serif;
+      color: #4d6b82;
+    }
+  }
+  @page doc-report:first {
+    @top-left {
+      content: none;
+    }
+    @top-right {
+      content: none;
+    }
+  }
+  /* Comprobantes para entregar: una página, sin numeración. */
+  @page doc-single {
     margin: 12mm;
+  }
+  html,
+  body {
+    background: #fff !important;
   }
   body > :not(.print-area) {
     display: none !important;
@@ -147,24 +192,55 @@
   .print-area {
     display: block;
     color: #000;
-    font-size: 11pt;
+    font-size: 10.5pt;
+  }
+  .print-area .doc-report {
+    page: doc-report;
+  }
+  .print-area .doc-receipt,
+  .print-area .doc-slip {
+    page: doc-single;
+  }
+  .print-area .doc-slip {
+    break-after: page;
+  }
+  .print-area .doc-slip:last-child {
+    break-after: auto;
   }
   .print-area table {
     width: 100%;
     border-collapse: collapse;
   }
+  /* Los títulos de columna y los totales se repiten en cada página de una tabla extensa. */
+  .print-area thead {
+    display: table-header-group;
+  }
+  .print-area tfoot {
+    display: table-row-group;
+  }
+  .print-area tr {
+    break-inside: avoid;
+  }
   .print-area th,
   .print-area td {
-    border-bottom: 1px solid #ccc;
-    padding: 3pt 4pt;
+    padding: 2.5pt 4pt;
     text-align: left;
   }
   .print-area .num {
     text-align: right;
     font-variant-numeric: tabular-nums;
   }
-  .print-area section {
+  .print-area h2,
+  .print-area h3 {
+    break-after: avoid;
+  }
+  .print-area .doc > footer {
+    break-before: avoid;
     break-inside: avoid;
-    margin-top: 10pt;
+  }
+  .print-area header,
+  .print-area .doc-kpis,
+  .print-area dl {
+    break-inside: avoid;
   }
 }

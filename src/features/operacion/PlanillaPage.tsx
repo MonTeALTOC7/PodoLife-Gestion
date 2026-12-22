@@ -1,6 +1,6 @@
-import { BrandLogo } from '@/components/BrandLogo'
 import { Ban, Banknote, Calculator, HandCoins, Plus, Printer } from 'lucide-react'
 import { useMemo, useState } from 'react'
+import { PrintDocument } from '@/components/print/PrintDocument'
 import { usePrint } from '@/components/print/print-context'
 import { Alert } from '@/components/ui/Alert'
 import { Badge } from '@/components/ui/Badge'
@@ -26,7 +26,6 @@ import {
 import { clinicDateKey, formatCurrency, formatDateKey } from '@/lib/format'
 import { useRequestId } from '@/lib/request-id'
 import { getModule } from '@/navigation/modules'
-import type { ClinicSettings } from '@/types/domain'
 import type { Advance, PayrollLine, PayrollRun } from '@/types/operations'
 import { parseMoney, payrollNet, payrollPeriods, round2 } from './money'
 import { useActiveMethods, useBranchChoice } from './hooks'
@@ -369,7 +368,7 @@ function NewRunDialog({
 
 function RunDialog({ run, onClose }: { run: PayrollRun | null; onClose: () => void }) {
   const { print } = usePrint()
-  const settings = useSettings()
+  useSettings() // Datos de la clínica listos para el encabezado de los comprobantes.
   const [paying, setPaying] = useState<PayrollLine | null>(null)
   const [voiding, setVoiding] = useState(false)
   const voidRun = useCommerceAction((g, v: { id: string; reason: string }) => g.operations.voidPayroll(v.id, v.reason))
@@ -377,11 +376,9 @@ function RunDialog({ run, onClose }: { run: PayrollRun | null; onClose: () => vo
   const printAll = () =>
     run &&
     print(
-      <div className="flex flex-col">
+      <div className="flex flex-col gap-10 print:gap-0">
         {run.lines.map((l) => (
-          <div key={l.id} className="break-after-page pb-6">
-            <PaySlip line={l} run={run} settings={settings.data} />
-          </div>
+          <PaySlip key={l.id} line={l} run={run} />
         ))}
       </div>,
       `Comprobantes ${run.number}`,
@@ -467,9 +464,7 @@ function RunDialog({ run, onClose }: { run: PayrollRun | null; onClose: () => vo
               <>
                 <IconButton
                   label={`Imprimir ${l.slipNumber}`}
-                  onClick={() =>
-                    print(<PaySlip line={l} run={run} settings={settings.data} />, `Comprobante ${l.slipNumber}`)
-                  }
+                  onClick={() => print(<PaySlip line={l} run={run} />, `Comprobante ${l.slipNumber}`)}
                 >
                   <Printer className="size-4" />
                 </IconButton>
@@ -583,79 +578,67 @@ function PayLineDialog({ line, onClose }: { line: PayrollLine | null; onClose: (
 }
 
 /** Comprobante salarial: lo que se pagó y por qué, con espacio para la firma de recibido. */
-export function PaySlip({
-  line,
-  run,
-  settings,
-}: {
-  line: PayrollLine
-  run: PayrollRun
-  settings: ClinicSettings | undefined
-}) {
+export function PaySlip({ line, run }: { line: PayrollLine; run: PayrollRun }) {
   const row = (label: string, value: string, note?: string | null) => (
-    <tr className="border-b border-ink-100">
+    <tr className="border-b border-ink-200">
       <td className="py-1">
         {label}
         {note && <span className="block text-xs text-ink-500">{note}</span>}
       </td>
-      <td className="py-1 text-right tabular-nums">{formatCurrency(value)}</td>
+      <td className="num py-1 text-right tabular-nums">{formatCurrency(value)}</td>
+    </tr>
+  )
+  const subtotal = (label: string, value: string) => (
+    <tr className="border-t-2 border-ink-900 font-semibold">
+      <td className="py-1">{label}</td>
+      <td className="num py-1 text-right tabular-nums">{formatCurrency(value)}</td>
+    </tr>
+  )
+  const group = (label: string) => (
+    <tr>
+      <th
+        colSpan={2}
+        className="pt-3 pb-1 text-left text-[0.6875rem] font-semibold tracking-wide text-teal-800 uppercase"
+      >
+        {label}
+      </th>
     </tr>
   )
   return (
-    <article className="mx-auto w-full max-w-lg text-sm text-ink-900" aria-label={`Comprobante ${line.slipNumber}`}>
-      <header className="border-b border-ink-300 pb-2">
-        <div className="flex items-start gap-3">
-          <BrandLogo className="h-14 shrink-0" />
-          <div className="min-w-0">
-            <p className="font-display text-lg font-bold">{settings?.tradeName ?? 'Podo Life'}</p>
-            {settings?.legalName && <p className="text-xs">{settings.legalName}</p>}
-            {settings?.taxId && <p className="text-xs">RUC {settings.taxId}</p>}
-            {settings?.address && <p className="text-xs">{settings.address}</p>}
-            {settings?.phone && <p className="text-xs">Tel. {settings.phone}</p>}
-          </div>
-        </div>
-        <p className="mt-2 font-semibold">Comprobante de pago salarial {line.slipNumber}</p>
-        {run.status === 'anulada' && <p className="font-bold text-rose-700">ANULADO — {run.voidReason}</p>}
-      </header>
-      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 py-2 text-xs">
-        <dt className="text-ink-500">Colaborador</dt>
-        <dd className="font-semibold">{line.staffName}</dd>
-        <dt className="text-ink-500">Cargo</dt>
-        <dd>{line.roleTitle || '—'}</dd>
-        <dt className="text-ink-500">Período</dt>
-        <dd>
-          {day(line.periodStart)} – {day(line.periodEnd)} ({Number(line.days)} días)
-        </dd>
-        <dt className="text-ink-500">Salario mensual</dt>
-        <dd>{formatCurrency(line.monthlyBaseSalary)}</dd>
-      </dl>
-      <table className="w-full">
+    <PrintDocument
+      variant="slip"
+      className="mx-auto max-w-2xl"
+      title="Comprobante de pago salarial"
+      number={line.slipNumber}
+      period={`${day(line.periodStart)} – ${day(line.periodEnd)}`}
+      meta={[
+        { label: 'Colaborador', value: line.staffName },
+        { label: 'Cargo', value: line.roleTitle || '—' },
+        { label: 'Días del período', value: Number(line.days) },
+        { label: 'Salario mensual', value: formatCurrency(line.monthlyBaseSalary) },
+        { label: 'Planilla', value: run.number },
+      ]}
+      status={run.status === 'anulada' ? `ANULADO — ${run.voidReason}` : undefined}
+    >
+      <table className="w-full text-sm">
         <tbody>
-          <tr>
-            <td colSpan={2} className="pt-2 text-xs font-semibold uppercase text-ink-500">
-              Ingresos
-            </td>
-          </tr>
+          {group('Ingresos')}
           {row('Salario ordinario', line.ordinaryAmount)}
           {Number(line.commissionsAmount) > 0 && row('Comisiones', line.commissionsAmount)}
           {Number(line.extrasAmount) > 0 && row('Extras', line.extrasAmount, line.extrasNote)}
-          {row('Total devengado', line.grossAmount)}
-          <tr>
-            <td colSpan={2} className="pt-2 text-xs font-semibold uppercase text-ink-500">
-              Deducciones
-            </td>
-          </tr>
+          {subtotal('Total devengado', line.grossAmount)}
+          {group('Deducciones')}
           {Number(line.advancesAmount) > 0 && row('Adelantos', line.advancesAmount)}
           {Number(line.otherDeductions) > 0 && row('Otras deducciones', line.otherDeductions, line.otherDeductionsNote)}
-          {row('Total deducciones', line.deductionsAmount)}
+          {subtotal('Total deducciones', line.deductionsAmount)}
         </tbody>
       </table>
-      <p className="mt-2 flex justify-between border-t-2 border-ink-900 pt-2 text-base font-bold">
+      <p className="flex items-baseline justify-between rounded-md border-2 border-teal-700 px-3 py-2 font-display text-base font-bold">
         <span>Neto a recibir</span>
         <span className="tabular-nums">{formatCurrency(line.netAmount)}</span>
       </p>
       {line.payments.length > 0 && (
-        <ul className="mt-2 text-xs text-ink-600">
+        <ul className="text-xs text-ink-700">
           {line.payments.map((p) => (
             <li key={p.id}>
               Pagado {formatCurrency(p.amount)} · {p.paymentMethodName} · {day(p.paidOn)}
@@ -664,11 +647,11 @@ export function PaySlip({
           ))}
         </ul>
       )}
-      <div className="mt-12 grid grid-cols-2 gap-8 text-center text-xs">
-        <p className="border-t border-ink-400 pt-1">Entregado por</p>
-        <p className="border-t border-ink-400 pt-1">Recibí conforme: {line.staffName}</p>
+      <div className="mt-12 grid grid-cols-2 gap-10 text-center text-xs text-ink-700">
+        <p className="border-t border-ink-500 pt-1">Entregado por</p>
+        <p className="border-t border-ink-500 pt-1">Recibí conforme: {line.staffName}</p>
       </div>
-    </article>
+    </PrintDocument>
   )
 }
 

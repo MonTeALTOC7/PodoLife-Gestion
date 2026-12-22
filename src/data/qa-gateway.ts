@@ -558,7 +558,18 @@ export function createQaGateway(): DataGateway {
   }
 
   const qaAgenda = createQaPatientsAndAgenda(
-    () => ({ staff: state.staff, services: state.services, branches: state.branches, agenda: state.agenda }),
+    () => ({
+      staff: state.staff,
+      services: state.services,
+      branches: state.branches,
+      agenda: state.agenda,
+      chargedAppointmentIds: () =>
+        new Set(
+          state.commerce.sales
+            .filter((s) => s.status === 'confirmada' && s.appointmentId)
+            .map((s) => s.appointmentId as string),
+        ),
+    }),
     { guard, persist: () => persist(state), today: () => clinicDateKey(), clinicName: () => state.settings.tradeName },
   )
 

@@ -135,9 +135,21 @@ export interface PatientsGateway {
   appointments(patientId: string): Promise<Appointment[]>
 }
 
+export interface PendingChargesQuery {
+  /** Instantes ISO: desde (inclusive) y antes de (exclusivo). */
+  from: string
+  before: string
+  limit: number
+}
+
 export interface AgendaGateway {
   appointments(range: InstantRange): Promise<Appointment[]>
   appointment(id: string): Promise<Appointment>
+  /**
+   * Atenciones finalizadas antes de `before` (y desde `from`) sin venta confirmada, las más recientes
+   * primero. Consulta acotada: como máximo `limit` filas, con el total exacto de pendientes del rango.
+   */
+  pendingCharges(query: PendingChargesQuery): Promise<{ rows: Appointment[]; total: number }>
   events(appointmentId: string): Promise<AppointmentEvent[]>
   /** Avisos de disponibilidad calculados por PostgreSQL. */
   check(query: AvailabilityQuery): Promise<AvailabilityIssue[]>
@@ -205,6 +217,8 @@ export interface CommerceGateway {
   voidSale(id: string, reason: string): Promise<void>
   sales(query: SalesQuery): Promise<SaleSummary[]>
   sale(id: string): Promise<Sale>
+  /** Id de la venta confirmada de la cita, o null si no tiene (índice único por cita). */
+  appointmentSaleId(appointmentId: string): Promise<string | null>
   salesReport(query: { from: string; to: string; branchId?: string | null }): Promise<SalesReport>
   rotation(query: { from: string; to: string; branchId?: string | null }): Promise<RotationRow[]>
   commissions(query: { from: string; to: string; staffId?: string | null }): Promise<CommissionEntryRow[]>

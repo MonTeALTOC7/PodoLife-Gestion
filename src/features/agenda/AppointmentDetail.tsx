@@ -2,9 +2,11 @@ import { useQueryClient } from '@tanstack/react-query'
 import {
   AlertTriangle,
   CalendarClock,
+  CalendarPlus,
   CheckCheck,
   CircleCheck,
   CircleSlash,
+  Clock,
   Copy,
   History,
   MessageCircle,
@@ -21,13 +23,16 @@ import { Spinner } from '@/components/ui/Spinner'
 import { useToast } from '@/components/ui/Toast'
 import { toAppError } from '@/data/errors'
 import { useGateway } from '@/data/GatewayContext'
-import { queryKeys, useAppointmentEvents, useReminderSettings, useSales, useSettings } from '@/data/queries'
+import { queryKeys, useAppointmentEvents, useAppointmentSaleId, useReminderSettings, useSettings } from '@/data/queries'
+import { chargeableOn, daysSince } from '@/features/ventas/appointmentCharge'
 import { clinicParts, clinicTime, durationMinutes } from '@/lib/clinic-time'
 import { clinicDateKey, formatDateKey, formatDateTime } from '@/lib/format'
 import { useNow } from '@/lib/useNow'
 import type { Appointment, AppointmentChannel, AppointmentEvent, AppointmentStatus } from '@/types/domain'
 import { STATUS_LABELS, transitionBlocker } from './availability'
 import { AppointmentStatusBadge } from './AppointmentStatusBadge'
+import { followUpHref } from './follow-up'
+import { NextAppointmentOffer } from './NextAppointmentOffer'
 import { CHANNEL_LABELS } from './status-style'
 import { appointmentVars, fillTemplate, whatsappLink } from './whatsapp'
 
@@ -52,6 +57,9 @@ export function AppointmentDetail({
   onClose: () => void
   onReschedule: (a: Appointment) => void
 }) {
+  // Se conserva aquí (no en el cuerpo, que se vuelve a montar con cada versión de la cita) para
+  // mostrar una sola vez los pasos siguientes a «Finalizar».
+  const [finishedId, setFinishedId] = useState<string | null>(null)
   return (
     <Dialog
       open={appointment !== null}
@@ -74,6 +82,8 @@ export function AppointmentDetail({
           a={appointment}
           onReschedule={onReschedule}
           onClose={onClose}
+          justFinished={finishedId === appointment.id}
+          onFinished={() => setFinishedId(appointment.id)}
         />
       )}
     </Dialog>
@@ -86,10 +96,14 @@ function DetailBody({
   a,
   onReschedule,
   onClose,
+  justFinished,
+  onFinished,
 }: {
   a: Appointment
   onReschedule: (a: Appointment) => void
   onClose: () => void
+  justFinished: boolean
+  onFinished: () => void
 }) {
   const g = useGateway()
   const qc = useQueryClient()
@@ -101,17 +115,21 @@ function DetailBody({
   const [reason, setReason] = useState('')
   const [channel, setChannel] = useState<AppointmentChannel>(a.channel)
   const [notes, setNotes] = useState(a.notes ?? '')
+  const [chargeLater, setChargeLater] = useState(false)
   const navigate = useNavigate()
   const today = clinicDateKey()
-  const isToday = clinicParts(a.startsAt).dateKey === today
-  const todaySales = useSales({ from: today, to: today, status: 'confirmada' })
-  const charged = isToday && (todaySales.data ?? []).some((s) => s.appointmentId === a.id)
-  // Se cobra desde la cita del día; la venta queda vinculada a la cita, al paciente y al técnico.
-  const chargeable =
-    isToday &&
-    !charged &&
-    todaySales.isSuccess &&
-    ['confirmada', 'en_atencion', 'finalizada', 'programada'].includes(a.status)
+  const day = clinicParts(a.startsAt).dateKey
+  // Hoy: cobrable antes o después de atender. Días anteriores: solo la atención finalizada.
+  const canCharge = chargeableOn(a, today)
+  const sale = useAppointmentSaleId(canCharge || a.status === 'finalizada' ? a.id : null)
+  const charged = sale.isSuccess && sale.data !== null
+  // La venta queda vinculada a la cita, al paciente y al técnico; se registra en la fecha del cobro.
+  const chargeable = canCharge && sale.isSuccess && !charged
+  // Atención terminada sin venta confirmada: se ve en la cita y en «Cobros pendientes» del Inicio.
+  const chargePending = a.status === 'finalizada' && chargeable
+  const overdue = chargePending && day < today ? daysSince(a.startsAt, today) : 0
+  const afterFinish = justFinished && a.status === 'finalizada'
+  const offerCharge = afterFinish && chargeable && !chargeLater
 
   const blocker = (to: AppointmentStatus) => transitionBlocker(a, to, new Date(now))
   const refresh = async () => {
@@ -119,12 +137,13 @@ function DetailBody({
     await qc.invalidateQueries({ queryKey: queryKeys.patients })
   }
 
-  async function run(label: string, action: () => Promise<unknown>, success: string) {
+  async function run(label: string, action: () => Promise<unknown>, success: string, after?: () => void) {
     setBusy(label)
     try {
       await action()
       toast.success(success)
       setPending(null)
+      after?.()
       await refresh()
     } catch (error) {
       const err = toAppError(error)
@@ -138,8 +157,8 @@ function DetailBody({
     }
   }
 
-  const setStatus = (to: AppointmentStatus, why: string | null, success: string) =>
-    run(to, () => g.agenda.setStatus(a.id, a.version, to, why), success)
+  const setStatus = (to: AppointmentStatus, why: string | null, success: string, after?: () => void) =>
+    run(to, () => g.agenda.setStatus(a.id, a.version, to, why), success, after)
 
   const actions: {
     to: AppointmentStatus
@@ -166,7 +185,7 @@ function DetailBody({
       to: 'finalizada',
       label: 'Finalizar',
       icon: <CircleCheck className="size-4" />,
-      onClick: () => setStatus('finalizada', null, 'Atención finalizada'),
+      onClick: () => setStatus('finalizada', null, 'Atención finalizada', onFinished),
       primary: true,
     },
     {
@@ -204,6 +223,16 @@ function DetailBody({
             Cobrada
           </span>
         )}
+        {chargePending && (
+          <span className="rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-800 ring-1 ring-amber-100">
+            Cobro pendiente
+          </span>
+        )}
+        {overdue > 0 && (
+          <span className="rounded-full bg-rose-50 px-2 py-0.5 text-xs font-medium text-rose-800 ring-1 ring-rose-100">
+            {overdue === 1 ? 'Atrasado 1 día' : `Atrasado ${overdue} días`}
+          </span>
+        )}
       </div>
 
       <dl className="grid gap-3 text-sm sm:grid-cols-2">
@@ -230,10 +259,49 @@ function DetailBody({
         )}
       </dl>
 
-      {(available.length > 0 || open || chargeable) && pending === null && (
+      {afterFinish && pending === null && (
+        <section
+          aria-label="Siguiente paso"
+          className="flex flex-col gap-3 rounded-xl border border-leaf-100 bg-leaf-50/50 p-4"
+        >
+          <p className="flex items-center gap-1.5 text-sm font-semibold text-ink-900">
+            <CircleCheck className="size-4 text-leaf-700" aria-hidden /> Atención finalizada
+          </p>
+          {offerCharge && (
+            <div className="flex flex-col gap-2">
+              <p className="text-sm text-ink-700">¿Cobra ahora o deja el cobro pendiente?</p>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  variant="accent"
+                  icon={<ShoppingBag className="size-4" />}
+                  onClick={() => navigate(`/ventas?cita=${a.id}`)}
+                >
+                  Cobrar ahora
+                </Button>
+                <Button variant="secondary" icon={<Clock className="size-4" />} onClick={() => setChargeLater(true)}>
+                  Cobrar después
+                </Button>
+              </div>
+              <p className="text-xs text-ink-500">
+                Al cobrar se abren el paciente, el servicio, el técnico y el precio; puede agregar más servicios o
+                productos.
+              </p>
+            </div>
+          )}
+          {chargePending && chargeLater && (
+            <p className="text-sm text-ink-700">
+              El cobro queda pendiente: lo verá en esta cita y en «Cobros pendientes» del Inicio hasta que se cobre. La
+              venta se registrará en la fecha en que se cobre.
+            </p>
+          )}
+          {!offerCharge && <NextAppointmentOffer patientId={a.patientId} fromAppointmentId={a.id} />}
+        </section>
+      )}
+
+      {(available.length > 0 || open || chargeable || a.status === 'finalizada') && pending === null && (
         <div className="flex flex-col gap-2">
           <div className="flex flex-wrap gap-2" role="group" aria-label="Acciones de la cita">
-            {chargeable && (
+            {chargeable && !offerCharge && (
               <Button
                 variant={a.status === 'finalizada' || a.status === 'en_atencion' ? 'accent' : 'secondary'}
                 icon={<ShoppingBag className="size-4" />}
@@ -265,6 +333,16 @@ function DetailBody({
                 onClick={() => onReschedule(a)}
               >
                 Reprogramar
+              </Button>
+            )}
+            {a.status === 'finalizada' && !afterFinish && (
+              <Button
+                variant="secondary"
+                icon={<CalendarPlus className="size-4" />}
+                disabled={busy !== null}
+                onClick={() => navigate(followUpHref(a))}
+              >
+                Cita de seguimiento
               </Button>
             )}
             {editable && (

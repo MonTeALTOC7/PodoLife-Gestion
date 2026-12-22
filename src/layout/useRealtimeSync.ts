@@ -32,7 +32,7 @@ export const TABLE_QUERY_KEYS: Record<string, QueryKey[]> = {
   stock_lots: [queryKeys.stock],
   inventory_documents: [queryKeys.reports],
   inventory_movements: [queryKeys.stock, queryKeys.reports],
-  sales: [queryKeys.sales, queryKeys.reports, ['commerce', 'ops']],
+  sales: [queryKeys.sales, queryKeys.reports, ['commerce', 'ops'], queryKeys.pendingCharges],
   sale_lines: [queryKeys.sales, queryKeys.reports],
   sale_payments: [queryKeys.sales, queryKeys.reports],
   commission_entries: [queryKeys.reports, ['commerce', 'ops']],

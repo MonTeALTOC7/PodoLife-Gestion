@@ -30,10 +30,13 @@ import { CHANNEL_LABELS } from './status-style'
 
 export interface AppointmentDraft {
   patientId?: string | null
+  serviceId?: string | null
   staffId?: string | null
   branchId?: string | null
   dateKey?: string
   time?: string
+  /** Cita de seguimiento de una atención: los datos precargados se pueden cambiar. */
+  followUp?: boolean
 }
 
 function newRequestId(): string {
@@ -70,11 +73,13 @@ export function AppointmentDialog({
       open={open}
       onClose={onClose}
       size="lg"
-      title={appointment ? 'Reprogramar cita' : 'Nueva cita'}
+      title={appointment ? 'Reprogramar cita' : draft?.followUp ? 'Próxima cita de seguimiento' : 'Nueva cita'}
       description={
         appointment
-          ? `${appointment.patientName} · ${appointment.serviceName}. La cita vuelve a «Programada» y se recalculan sus recordatorios.`
-          : 'Al guardar se comprueba que el técnico esté libre, también frente a otros equipos conectados.'
+          ? `${appointment.patientName} · ${appointment.serviceName}. Se mueve esta misma cita: vuelve a «Programada» y se recalculan sus recordatorios.`
+          : draft?.followUp
+            ? 'Es una cita nueva; la atención anterior queda en el historial. Paciente, servicio y técnico vienen precargados y puede cambiarlos.'
+            : 'Al guardar se comprueba que el técnico esté libre, también frente a otros equipos conectados.'
       }
       footer={
         <>
@@ -131,7 +136,7 @@ function AppointmentForm({
   const start = appointment ? clinicParts(appointment.startsAt) : null
   const [v, setV] = useState({
     patientId: appointment?.patientId ?? draft?.patientId ?? '',
-    serviceId: appointment?.serviceId ?? '',
+    serviceId: appointment?.serviceId ?? draft?.serviceId ?? '',
     staffId: appointment?.staffId ?? draft?.staffId ?? '',
     branchId: appointment?.branchId ?? draft?.branchId ?? '',
     dateKey: start?.dateKey ?? draft?.dateKey ?? clinicDateKey(),

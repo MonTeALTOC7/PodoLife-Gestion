@@ -1,9 +1,11 @@
 import { useMemo } from 'react'
+import { DocumentKpis } from '@/components/print/PrintDocument'
 import { QueryState } from '@/components/ui/QueryState'
 import { useCommissionEntries } from '@/data/queries'
 import { sheet } from '@/lib/export-excel'
-import { formatDateKey, formatPercent } from '@/lib/format'
+import { formatCurrency, formatDateKey, formatPercent } from '@/lib/format'
 import type { CommissionEntryRow } from '@/types/domain'
+import { commissionConcept } from './commission-concept'
 import { ReportActions } from './ReportActions'
 import { periodLabel, toExcelColumns, type ReportColumn } from './report-format'
 import { ReportTable } from './ReportTable'
@@ -35,7 +37,7 @@ const detailCols: ReportColumn<CommissionEntryRow>[] = [
   },
   { header: 'Empleado', value: (r) => r.staffName, width: 24 },
   { header: 'Venta', value: (r) => r.saleNumber },
-  { header: 'Concepto', value: (r) => r.description, width: 28 },
+  { header: 'Concepto', value: commissionConcept, width: 32 },
   { header: 'Regla', value: (r) => r.ruleName, width: 22 },
   { header: 'Tasa', value: (r) => formatPercent(r.rate) },
   { header: 'Base', value: (r) => r.baseAmount, type: 'money' },
@@ -90,7 +92,7 @@ export function CommissionsReportView({ from, to }: { from: string; to: string }
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="max-w-2xl text-sm text-ink-600">
               Calculadas con la regla vigente el día de cada venta. Las ventas anuladas restan su comisión. Se liquidan
-              al aprobar la planilla del período.
+              al aprobar la planilla del período. Si se cobró una atención de otro día, el concepto indica su fecha.
             </p>
             <ReportActions
               title="Comisiones por empleado"
@@ -98,6 +100,14 @@ export function CommissionsReportView({ from, to }: { from: string; to: string }
               to={to}
               printContent={() => (
                 <>
+                  <DocumentKpis
+                    items={[
+                      { label: 'Base', value: formatCurrency(grand[2]) },
+                      { label: 'Devengado', value: formatCurrency(grand[3]) },
+                      { label: 'Reversado (anulaciones)', value: formatCurrency(grand[4]) },
+                      { label: 'Comisión neta', value: formatCurrency(grand[5]), strong: true },
+                    ]}
+                  />
                   <ReportTable
                     caption="Resumen por empleado"
                     columns={totalCols}

@@ -95,6 +95,8 @@ interface Host {
   services: ServiceRow[]
   branches: Branch[]
   agenda: QaAgendaState
+  /** Citas con venta confirmada (réplica de `sales_appointment_once`). */
+  chargedAppointmentIds?: () => ReadonlySet<string>
 }
 
 const ACTIVE_FOR_REMINDERS: AppointmentStatus[] = ['programada', 'confirmada']
@@ -393,6 +395,16 @@ export function createQaPatientsAndAgenda(
       const appt = ag().appointments.find((x) => x.id === id)
       if (!appt) throw new AppError('not_found', 'No se encontró la cita.')
       return hydrate(appt)
+    },
+    async pendingCharges({ from, before, limit }) {
+      await io.guard()
+      const charged = host().chargedAppointmentIds?.() ?? new Set<string>()
+      const all = ag()
+        .appointments.filter(
+          (x) => x.status === 'finalizada' && x.startsAt >= from && x.startsAt < before && !charged.has(x.id),
+        )
+        .sort((x, y) => y.startsAt.localeCompare(x.startsAt) || x.id.localeCompare(y.id))
+      return { rows: all.slice(0, limit).map(hydrate), total: all.length }
     },
     async events(appointmentId) {
       await io.guard()

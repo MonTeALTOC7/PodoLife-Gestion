@@ -9,6 +9,8 @@ import { TableSkeleton } from '@/components/ui/Skeleton'
 import { useToast } from '@/components/ui/Toast'
 import { toAppError } from '@/data/errors'
 import { useCommerceAction, useSale, useSettings } from '@/data/queries'
+import type { SaleLine } from '@/types/domain'
+import { NextAppointmentOffer } from '../agenda/NextAppointmentOffer'
 import { Receipt } from './Receipt'
 
 /** Comprobante de una venta con impresión/PDF y anulación justificada. */
@@ -114,8 +116,25 @@ export function SaleDialog({
           />
         </div>
       ) : (
-        <Receipt sale={data} settings={settings.data} />
+        <div className="flex flex-col gap-4">
+          {justCreated && data.patientId && data.status === 'confirmada' && (
+            <div className="rounded-xl border border-teal-100 bg-teal-50/40 p-3">
+              <NextAppointmentOffer
+                patientId={data.patientId}
+                fromAppointmentId={data.appointmentId}
+                fallback={followUpFromLines(data.lines, data.branchId)}
+              />
+            </div>
+          )}
+          <Receipt sale={data} settings={settings.data} />
+        </div>
       )}
     </Dialog>
   )
+}
+
+/** Sin cita de origen, el seguimiento parte del primer servicio cobrado y su técnico. */
+function followUpFromLines(lines: readonly SaleLine[], branchId: string) {
+  const service = lines.find((l) => l.kind === 'servicio' && l.serviceId)
+  return { serviceId: service?.serviceId ?? null, staffId: service?.staffId ?? null, branchId }
 }

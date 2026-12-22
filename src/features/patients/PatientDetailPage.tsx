@@ -1,4 +1,4 @@
-import { ArrowLeft, CalendarPlus, History, MessageCircle, Pencil, Phone, Receipt } from 'lucide-react'
+import { ArrowLeft, CalendarPlus, History, MessageCircle, Pencil, Phone, Receipt, Wallet } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useParams } from 'react-router'
 import { Badge } from '@/components/ui/Badge'
@@ -12,7 +12,9 @@ import { clinicDateKey, formatCurrency, formatDateKey } from '@/lib/format'
 import { useNow } from '@/lib/useNow'
 import type { Appointment, Patient, SaleSummary } from '@/types/domain'
 import { AppointmentStatusBadge } from '../agenda/AppointmentStatusBadge'
+import { followUpHref } from '../agenda/follow-up'
 import { ActiveBadge } from '../catalogs/StatusBadge'
+import { daysSince, uncharged } from '../ventas/appointmentCharge'
 import { SaleDialog } from '../ventas/SaleDialog'
 import { PatientEditor } from './PatientEditor'
 
@@ -36,6 +38,12 @@ function PatientDetail({ patient: p }: { patient: Patient }) {
   const [editing, setEditing] = useState(false)
   const history = usePatientAppointments(p.id)
   const list = history.data ?? []
+  // Misma consulta que el historial de ventas (TanStack la comparte): todas las ventas del paciente.
+  const sales = usePatientSales(p.id)
+  // Atenciones finalizadas sin venta confirmada, de cualquier antigüedad (el Inicio solo muestra
+  // las de los últimos 180 días). Solo se calcula con ambas consultas completas.
+  const pending = history.isSuccess && sales.isSuccess ? uncharged(list, sales.data) : []
+  const pendingIds = new Set(pending.map((a) => a.id))
   const counts = Object.fromEntries(
     (['finalizada', 'cancelada', 'no_asistio'] as const).map((s) => [s, list.filter((a) => a.status === s).length]),
   )
@@ -43,6 +51,10 @@ function PatientDetail({ patient: p }: { patient: Patient }) {
   const upcoming = list
     .filter((a) => (a.status === 'programada' || a.status === 'confirmada') && new Date(a.endsAt).getTime() >= now)
     .sort((a, b) => a.startsAt.localeCompare(b.startsAt))[0]
+  // Última atención finalizada: base de la cita de seguimiento (servicio y técnico precargados).
+  const lastAttended = list
+    .filter((a) => a.status === 'finalizada')
+    .toSorted((a, b) => b.startsAt.localeCompare(a.startsAt))[0]
 
   return (
     <>
@@ -63,6 +75,14 @@ function PatientDetail({ patient: p }: { patient: Patient }) {
           <Button variant="secondary" icon={<Pencil className="size-4" />} onClick={() => setEditing(true)}>
             Editar
           </Button>
+          {p.isActive && lastAttended && (
+            <Link
+              to={followUpHref(lastAttended)}
+              className="inline-flex h-10 items-center gap-2 rounded-lg border border-line-strong bg-surface px-4 text-sm font-medium text-ink-800 shadow-card hover:bg-ink-50"
+            >
+              <CalendarPlus className="size-4" /> Nueva cita de seguimiento
+            </Link>
+          )}
           {p.isActive && (
             <Link
               to={`/agenda?nuevo=cita&paciente=${p.id}`}
@@ -106,6 +126,7 @@ function PatientDetail({ patient: p }: { patient: Patient }) {
             <Mini label="Cancelaciones" value={counts.cancelada ?? 0} />
             <Mini label="Inasistencias" value={counts.no_asistio ?? 0} />
           </div>
+          {pending.length > 0 && <PendingCharges rows={pending} />}
           {upcoming && (
             <Card className="border-teal-200 bg-teal-50/40 px-5 py-4">
               <p className="text-xs font-semibold tracking-wide text-teal-800 uppercase">Próxima cita</p>
@@ -137,7 +158,7 @@ function PatientDetail({ patient: p }: { patient: Patient }) {
                 ) : (
                   <ol className="divide-y divide-line">
                     {rows.map((a) => (
-                      <HistoryRow key={a.id} a={a} />
+                      <HistoryRow key={a.id} a={a} pendingCharge={pendingIds.has(a.id)} />
                     ))}
                   </ol>
                 )
@@ -153,8 +174,56 @@ function PatientDetail({ patient: p }: { patient: Patient }) {
 }
 
 /** Ventas del paciente (todas las fechas); cada una abre su comprobante. */
+const usePatientSales = (patientId: string) =>
+  useSales({ from: '2000-01-01', to: clinicDateKey(), patientId, status: 'todas' })
+
+/** Atenciones finalizadas que siguen sin cobrar; cada una abre el punto de venta con la cita cargada. */
+function PendingCharges({ rows }: { rows: Appointment[] }) {
+  const today = clinicDateKey()
+  return (
+    <Card role="region" aria-label="Cobros pendientes" className="border-amber-200 bg-amber-50/40">
+      <CardHeader
+        icon={<Wallet className="size-4" />}
+        title="Cobros pendientes"
+        description={`${rows.length} atención(es) finalizada(s) sin cobrar. Se cobran a la tarifa de la fecha de la atención.`}
+      />
+      <ol className="divide-y divide-amber-100">
+        {rows.map((a) => {
+          const { dateKey } = clinicParts(a.startsAt)
+          const days = daysSince(a.startsAt, today)
+          const label = formatDateKey(dateKey, { day: 'numeric', month: 'long', year: 'numeric' })
+          const short = formatDateKey(dateKey, { day: 'numeric', month: 'short', year: 'numeric' })
+          return (
+            <li key={a.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-5 py-3">
+              <span className="w-36 shrink-0 text-sm font-medium text-ink-900 tabular-nums">{short}</span>
+              <span className="min-w-0 flex-1 text-sm">
+                <span className="font-medium text-ink-900">{a.serviceName}</span>
+                <span className="text-ink-500"> · {a.staffName}</span>
+              </span>
+              {days > 0 ? (
+                <Badge tone="warning">
+                  Atrasado {days} {days === 1 ? 'día' : 'días'}
+                </Badge>
+              ) : (
+                <Badge>Hoy</Badge>
+              )}
+              <Link
+                to={`/ventas?cita=${a.id}`}
+                aria-label={`Cobrar la atención del ${label}`}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-ink-900 px-3 text-sm font-medium text-white hover:bg-ink-800"
+              >
+                <Wallet className="size-4" aria-hidden /> Cobrar
+              </Link>
+            </li>
+          )
+        })}
+      </ol>
+    </Card>
+  )
+}
+
 function PatientSales({ patientId }: { patientId: string }) {
-  const sales = useSales({ from: '2000-01-01', to: clinicDateKey(), patientId, status: 'todas' })
+  const sales = usePatientSales(patientId)
   const [open, setOpen] = useState<string | null>(null)
   const paid = (sales.data ?? []).filter((s) => s.status === 'confirmada')
   const total = paid.reduce((a, s) => a + Number(s.total), 0)
@@ -213,7 +282,7 @@ function SaleRow({ s, onOpen }: { s: SaleSummary; onOpen: () => void }) {
   )
 }
 
-function HistoryRow({ a }: { a: Appointment }) {
+function HistoryRow({ a, pendingCharge }: { a: Appointment; pendingCharge: boolean }) {
   const { dateKey } = clinicParts(a.startsAt)
   return (
     <li>
@@ -235,7 +304,10 @@ function HistoryRow({ a }: { a: Appointment }) {
           </span>
           {a.statusReason && <span className="block text-xs text-ink-500">Motivo: {a.statusReason}</span>}
         </span>
-        <AppointmentStatusBadge status={a.status} />
+        <span className="flex flex-wrap gap-1.5">
+          <AppointmentStatusBadge status={a.status} />
+          {pendingCharge && <Badge tone="warning">Cobro pendiente</Badge>}
+        </span>
       </Link>
     </li>
   )
