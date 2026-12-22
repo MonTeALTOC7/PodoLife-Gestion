@@ -21,7 +21,7 @@ export function Receipt({ sale, settings }: { sale: Sale; settings: ClinicSettin
         { label: 'Cliente', value: client },
         { label: 'Sucursal', value: sale.branchName },
       ]}
-      status={sale.status === 'anulada' ? `Anulada — ${sale.voidReason}` : undefined}
+      status={sale.status === 'anulada' ? `ANULADA — ${sale.voidReason}` : undefined}
       footer={settings?.receiptFooter ? <p className="font-medium text-ink-700">{settings.receiptFooter}</p> : <span />}
     >
       <table className="w-full text-xs">

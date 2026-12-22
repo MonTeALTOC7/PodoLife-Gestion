@@ -117,7 +117,11 @@ export function PrintDocument({
         </dl>
       )}
 
-      {status && <p className="mt-3 border-2 border-ink-900 px-3 py-1.5 text-center text-sm font-bold">{status}</p>}
+      {status && (
+        <p className="mt-3 border-2 border-rose-700 px-3 py-1.5 text-center text-sm font-bold text-rose-800 print:border-ink-900 print:text-ink-900">
+          {status}
+        </p>
+      )}
 
       <div className={cn('flex flex-col', compact ? 'gap-2 pt-2' : 'gap-4 pt-4')}>{children}</div>
 

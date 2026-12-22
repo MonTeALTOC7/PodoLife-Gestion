@@ -16,6 +16,7 @@ import { fieldErrors } from '../settings/schemas'
 import { FlagHint } from './review'
 import { useOpenFlags } from './review-flags'
 import { itemSchema, serviceSchema, staffSchema } from './schemas'
+import { StaffPayInfo } from './StaffPayInfo'
 import { VersionHistory } from './VersionHistory'
 
 type Target<T> = T | 'new' | null
@@ -690,8 +691,9 @@ function StaffForm({
         />
       </div>
       {row && (
-        <div className="sm:col-span-2">
+        <div className="flex flex-col gap-4 sm:col-span-2">
           <VersionHistory target="salary" id={row.id} label="Salarios" />
+          <StaffPayInfo staffId={row.id} />
         </div>
       )}
     </form>

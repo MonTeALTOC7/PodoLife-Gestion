@@ -618,7 +618,7 @@ export function PaySlip({ line, run }: { line: PayrollLine; run: PayrollRun }) {
         { label: 'Salario mensual', value: formatCurrency(line.monthlyBaseSalary) },
         { label: 'Planilla', value: run.number },
       ]}
-      status={run.status === 'anulada' ? `Anulado — ${run.voidReason}` : undefined}
+      status={run.status === 'anulada' ? `ANULADO — ${run.voidReason}` : undefined}
     >
       <table className="w-full text-sm">
         <tbody>

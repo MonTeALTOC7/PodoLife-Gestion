@@ -1,5 +1,6 @@
-import { CalendarClock, Pencil, Plus, UserRoundCog } from 'lucide-react'
+import { CalendarClock, Pencil, Percent, Plus, UserRoundCog, Wallet } from 'lucide-react'
 import { useMemo, useState } from 'react'
+import { Link } from 'react-router'
 import { Alert } from '@/components/ui/Alert'
 import { Badge } from '@/components/ui/Badge'
 import { Button, IconButton } from '@/components/ui/Button'
@@ -95,14 +96,29 @@ export function PersonalPage() {
       <PageHeader
         title={module.label}
         actions={
-          <Button icon={<Plus className="size-4" />} onClick={() => editor.open('new')}>
-            Agregar persona
-          </Button>
+          <>
+            <Link
+              to="/configuracion/comisiones"
+              className="inline-flex h-10 items-center gap-2 rounded-lg border border-line-strong bg-surface px-4 text-sm font-medium text-ink-800 shadow-card hover:bg-ink-50"
+            >
+              <Percent className="size-4" aria-hidden /> Comisiones
+            </Link>
+            <Link
+              to="/planilla"
+              className="inline-flex h-10 items-center gap-2 rounded-lg border border-line-strong bg-surface px-4 text-sm font-medium text-ink-800 shadow-card hover:bg-ink-50"
+            >
+              <Wallet className="size-4" aria-hidden /> Planilla
+            </Link>
+            <Button icon={<Plus className="size-4" />} onClick={() => editor.open('new')}>
+              Agregar persona
+            </Button>
+          </>
         }
       />
       <Alert tone="info" title="Datos sensibles">
-        Los montos salariales no se muestran en listados: se consultan y editan en la ficha de cada persona. Las
-        jornadas, descansos y ausencias de cada técnico definen la disponibilidad real de la agenda.
+        Los montos salariales no se muestran en listados: el salario, su divisor diario, sus vigencias y las comisiones
+        de cada persona se consultan en su ficha (lápiz). Las jornadas, descansos y ausencias de cada técnico definen la
+        disponibilidad real de la agenda.
       </Alert>
 
       {query.data && query.data.length > 0 && (
