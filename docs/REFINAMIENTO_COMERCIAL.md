@@ -89,7 +89,7 @@ La regla vive en `chargeableOn` y `resolveAppointmentCharge` (`src/features/vent
 
 - La cita conserva su fecha y hora originales; cobrar no la modifica ni cambia su estado.
 - La venta se registra en la fecha efectiva del cobro (`business_date` = hoy en la clínica). Entra en la caja abierta ese día y en el reporte de ventas de ese día.
-- El precio precargado es el vigente en la fecha del cobro, igual que cualquier venta. Puede ajustarse antes de cobrar.
+- El precio sugerido es la tarifa vigente en la **fecha de la atención** (ver «Precio de atenciones atrasadas»). Puede ajustarse antes de cobrar.
 
 **Dónde aparecen.**
 
@@ -104,6 +104,36 @@ La regla vive en `chargeableOn` y `resolveAppointmentCharge` (`src/features/vent
 - Idempotencia: el `request_id` de cada cobro no cambió; un reintento devuelve la misma venta.
 - Caja: el efectivo exige caja abierta, igual que hoy.
 - Seguridad: las consultas usan la sesión del administrador y las políticas existentes; no hay funciones ni permisos nuevos.
+
+### Precio de atenciones atrasadas
+
+**Fuente.** Las tarifas tienen historial de vigencias (`service_price_versions`) y la base lo protege con el disparador `guard_effective_history`. Una vigencia pasada no se puede modificar ni eliminar, y toda vigencia nueva empieza hoy o en una fecha futura. Por eso el historial es una referencia confiable de la tarifa de cualquier día. La única excepción es la carga inicial autorizada (`app.importing`).
+
+**Cómo se usa.**
+
+- Al cobrar una atención de un día anterior, el punto de venta consulta el historial del servicio y sugiere la tarifa vigente en la fecha de la atención (`tariffOn` en `appointmentCharge.ts`). No se carga el cobro hasta tener esa respuesta.
+- La línea muestra «Tarifa del {fecha}: C$X · vigente hoy C$Y». Si se edita el precio, agrega «precio ajustado».
+- El precio sigue siendo editable, igual que en cualquier venta. La venta guarda el precio cobrado y, como referencia, la tarifa vigente el día del cobro (`catalog_price`).
+- **Sin tarifa confiable.** Si no hay vigencia registrada para ese día, se sugiere la tarifa de hoy y aparece un aviso ámbar: «Sin tarifa registrada para la fecha de la atención». El cobro queda bloqueado hasta marcar «Revisé el precio de esta atención».
+- Las atenciones de hoy no cambian: usan la tarifa de hoy.
+
+### Cobros pendientes en el expediente
+
+- El Inicio conserva la ventana de 180 días.
+- El expediente del paciente tiene una sección «Cobros pendientes» con **todas** sus atenciones finalizadas sin venta confirmada, sin límite de antigüedad. Cada fila muestra fecha, servicio, técnico, «Atrasado N días» o «Hoy», y el botón «Cobrar».
+- El historial de citas del expediente marca esas atenciones con «Cobro pendiente».
+- Una venta anulada vuelve a dejar la atención pendiente.
+- Para calcularlo se usan las citas y ventas del paciente, que el expediente ya cargaba. No hay consultas ni permisos nuevos.
+
+### Comisiones de un cobro posterior
+
+- La comisión se reconoce en la **fecha efectiva del cobro** (`business_date` de la venta), con la regla vigente ese día y sobre el precio cobrado. Entra en la planilla del período del cobro.
+- El vínculo con la atención original ya existía: comisión → venta → `sales.appointment_id` → cita.
+- El reporte de comisiones (pantalla, PDF y Excel) agrega al concepto «· atención del {fecha}» cuando la atención es de otro día. Las columnas no cambian.
+
+### Sin migración
+
+Las tres mejoras usan tablas, funciones y políticas existentes: el historial de tarifas, el vínculo venta–cita y el cálculo de comisiones de `confirm_sale`. Las vigencias, comisiones y ventas no cambiaron de estructura ni de reglas.
 
 ### Auditoría de la consulta de pendientes (sin migración)
 
@@ -212,6 +242,27 @@ Se revisaron en escritorio (1440 px), tableta (834 px) y teléfono (393 px):
 | `supabase/tests/test_cobro_posterior.sql` | Contra la función real `create_sale`: atención de ayer y de hace 40 días cobradas hoy (`business_date` = hoy, cita sin cambios, caja de hoy), idempotencia, `cita_cobrada`, cancelada y no asistió rechazadas, arqueo 500 + 580 + 580 cerrado sin diferencia |
 | `tests/e2e/cobro-posterior.spec.ts` (3 proyectos) | Reloj controlado: día 1 «cobrar después»; día 2 el Inicio la lista con fecha y «Ayer» junto a una de hace 2 días; la cita conserva su hora y se marca «Atrasado 1 día»; se cobra; deja de estar pendiente y no admite otro cobro; arqueo del día 2 con 200 + 100 |
 
+**Pruebas del precio histórico, el expediente y las comisiones.**
+
+| Prueba | Cubre |
+|---|---|
+| `appointmentCharge.test.ts` (+6) | `tariffOn`: límites de vigencia, orden, día sin tarifa, tarifa sin valor; `uncharged`: la venta anulada deja pendiente y una atención de más de 180 días sigue listada |
+| `qa-tarifa-historica.test.ts` (5) | **La tarifa cambia de C$100 a C$150 entre la atención y el cobro:** se sugiere 100; venta con precio 100 y tarifa de referencia 150; comisión en la fecha del cobro con base 100 y la fecha de la atención; ajuste a 120 con comisión sobre 120; venta sin cita sin fecha de atención; atención de hace 400 días fuera del Inicio, listada en el expediente, sin tarifa histórica y cobrable |
+| `cobro-desde-cita.test.tsx` (+4) | Punto de venta con tarifa 100 frente a 150 de hoy y ajuste a 120; aviso y bloqueo sin tarifa hasta la revisión; expediente con pendientes de cualquier antigüedad y su enlace de cobro |
+| `commission-concept.test.ts` (2) | Concepto con la fecha de la atención solo cuando difiere del cobro |
+| `supabase/tests/test_tarifa_historica.sql` | Contra la base real: tarifa de hace 400 días = 500 y de hoy = 650; la vigencia pasada no se puede modificar; cobro a 500 (referencia 650) con comisión hoy sobre 500, ligada a la cita y visible en `report_commissions`; atención sin tarifa cobrada a 450; caja esperada 950 |
+| `tests/e2e/cobro-posterior.spec.ts` (3 proyectos) | El día 2 la tarifa sube a C$150 en Servicios; el cobro de la atención del día 1 sugiere C$100 con la nota de tarifa; el expediente lista la pendiente con «Atrasado 2 días» sin desbordes |
+
+**Jornada aislada del precio histórico.** Se usó el bundle de producción de la rama contra Supabase local, con datos ficticios. En la base **local** la tarifa del servicio pasó de C$500 a C$580 desde el 22 de diciembre.
+
+1. El expediente lista las atenciones pendientes con su fecha y atraso.
+2. La atención del 21 de diciembre se cobra a C$500, con la nota «vigente hoy C$580».
+3. La del 18 de diciembre, sin tarifa registrada, muestra el aviso y no se cobra hasta marcar la revisión; se cobra a C$450.
+4. En la base: precio cobrado 500 y 450, referencia 580; comisiones del 22 de diciembre sobre 500 y 450.
+5. El reporte de comisiones muestra «atención del 21 dic 2026» y «atención del 18 dic 2026».
+
+Resultado: 2/2 aprobadas, sin errores de consola ni peticiones a producción. Las capturas están en `docs/evidencia/refinamiento/tarifa-*.jpg`.
+
 **Jornada aislada.** Se usó el bundle de producción de la rama contra Supabase local, con datos ficticios y sin tocar producción:
 
 1. abrir la caja;
@@ -239,12 +290,14 @@ Resultado: 2/2 aprobadas, sin errores de consola. Las capturas están en `docs/e
 
 - El encabezado corrido y «Página X de Y» usan reglas `@page` de impresión, que Chrome y Edge respetan. Otros navegadores pueden omitir el encabezado corrido; el contenido y los totales no cambian.
 - Las atenciones finalizadas con más de 180 días sin cobrar no aparecen en el Inicio; siguen cobrables desde la cita. La ventana es una constante (`PENDING_LOOKBACK_DAYS`) y puede cambiarse sin migración.
-- Una atención cobrada días después usa el precio vigente en la fecha del cobro. Si la tarifa cambió entre ambas fechas, la recepción debe revisar el precio antes de cobrar.
-- Las comisiones de un cobro posterior se devengan en la fecha del cobro, igual que la venta. Si se cobra en otro mes, la comisión entra en la planilla de ese mes.
+- El precio de una atención atrasada se sugiere con el historial de tarifas. La carga inicial autorizada (`app.importing`) puede escribir vigencias pasadas; fuera de ella, el historial no se puede alterar.
+- Si no hay tarifa registrada para la fecha de la atención, se sugiere la de hoy con aviso y revisión obligatoria. El precio final depende de esa revisión.
+- La venta guarda como referencia (`catalog_price`) la tarifa del día del cobro, no la de la atención. Los reportes de descuento frente a tarifa comparan contra la tarifa de ese día.
+- Las comisiones de un cobro posterior se devengan en la fecha del cobro, con la regla vigente ese día, igual que la venta. Si se cobra en otro mes, la comisión entra en la planilla de ese mes.
 
 ## 8. Decisiones pendientes
 
-1. Confirmar si la ventana de 180 días del Inicio y el criterio de comisión en la fecha del cobro son los deseados por la clínica.
+1. Confirmar con la clínica qué hacer cuando una atención no tiene tarifa registrada para su fecha: hoy se sugiere la tarifa vigente y se exige revisión.
 2. Tasas y topes de INSS e IR, si la clínica quiere calcularlos. Hacen falta los valores confirmados y la autorización para migrar.
 3. Deducciones y bonos recurrentes por persona. Requiere migración.
 4. Limpieza de la base de producción, que sigue sin ejecutarse según lo indicado.

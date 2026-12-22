@@ -5,6 +5,7 @@ import { expectNoHorizontalOverflow, login, openCash, QA_EMAIL, QA_PASSWORD, tra
  * Cobro posterior con datos ficticios del escenario QA «demo» y reloj controlado: una atención
  * finalizada y dejada «para cobrar después» se cobra AL DÍA SIGUIENTE desde la cita, con la fecha
  * original intacta, la venta en el día del cobro, la caja de ese día cuadrada y sin cobros dobles.
+ * Entre la atención y el cobro la tarifa sube: se sugiere y cobra la tarifa del día de la atención.
  */
 
 const key = (d: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Managua' }).format(d)
@@ -53,6 +54,15 @@ test('cobrar después y cobrar al día siguiente desde la cita', async ({ page }
   await expect(page.getByTestId('cobros-pendientes')).toHaveCount(0)
   await expectNoHorizontalOverflow(page)
 
+  // Día 2: la tarifa del servicio sube a 150 desde hoy. La atención del día 1 se cobra a SU tarifa.
+  await page.goto('/servicios')
+  await page.getByRole('button', { name: 'Editar Servicio demo con tarifa' }).filter({ visible: true }).first().click()
+  const editor = page.getByRole('dialog', { name: 'Editar Servicio demo con tarifa' })
+  await editor.getByLabel('Tarifa (C$)').fill('150')
+  await expect(editor.getByLabel('Vigente desde')).toHaveValue(DAY2)
+  await editor.getByRole('button', { name: 'Guardar' }).click()
+  await expect(editor).toHaveCount(0)
+
   // La cita conserva su fecha y se marca atrasada; se cobra desde ella.
   await openCash(page, '200')
   await page.goto(`/agenda?fecha=${DAY1}&cita=qa-c4`)
@@ -66,6 +76,11 @@ test('cobrar después y cobrar al día siguiente desde la cita', async ({ page }
     page.getByText(`Cobro de la atención del ${fmt(DAY1, { day: 'numeric', month: 'short' })}`),
   ).toBeVisible()
   await expect(page.getByTestId('pos-total')).toHaveText('C$100.00')
+  const day1Short = fmt(DAY1, { day: 'numeric', month: 'short' })
+  await expect(page.getByTestId('tarifa-atencion')).toHaveText(
+    `Tarifa del ${day1Short}: C$100.00 · vigente hoy C$150.00`,
+  )
+  await expect(page.getByTestId('tarifa-sin-historial')).toHaveCount(0)
   await page.getByLabel('Efectivo recibido').fill('100')
   await page.getByRole('button', { name: /^Cobrar C\$100\.00/ }).click()
   const receipt = page.getByRole('dialog', { name: 'Venta registrada' })
@@ -82,6 +97,14 @@ test('cobrar después y cobrar al día siguiente desde la cita', async ({ page }
   await expect(done.getByRole('button', { name: /^Cobrar/ })).toHaveCount(0)
   await page.goto('/ventas?cita=qa-c4')
   await expect(page.getByText(/ya fue cobrada/)).toBeVisible()
+
+  // Expediente: la atención ya cobrada deja de figurar; la de la semilla sigue pendiente y se cobra desde ahí.
+  await page.goto('/pacientes/qa-pt1')
+  const pendingRegion = page.getByRole('region', { name: 'Cobros pendientes' })
+  await expect(pendingRegion.getByRole('link', { name: /^Cobrar la atención del / })).toHaveCount(1)
+  await expect(pendingRegion.locator('a[href="/ventas?cita=qa-c1"]')).toBeVisible()
+  await expect(pendingRegion.getByText('Atrasado 2 días')).toBeVisible()
+  await expectNoHorizontalOverflow(page)
 
   // La venta es del día del cobro (historial de hoy) y la caja de hoy cuadra: 200 + 100.
   await page.goto('/ventas?vista=historial')

@@ -31,6 +31,7 @@ import type {
   StockRow,
   Warehouse,
 } from '@/types/domain'
+import { clinicParts } from '@/lib/clinic-time'
 import { AppError } from './errors'
 import type { CommerceGateway } from './gateway'
 
@@ -139,6 +140,8 @@ export interface QaCommerceState {
   commissions: QaCommission[]
 }
 
+const attentionDateOf = (startsAt: string | undefined) => (startsAt ? clinicParts(startsAt).dateKey : null)
+
 export function emptyCommerce(): QaCommerceState {
   return { counters: {}, balances: [], documents: [], movements: [], movementSeq: 0, sales: [], commissions: [] }
 }
@@ -152,7 +155,7 @@ export interface CommerceHost {
   paymentMethods: PaymentMethod[]
   commissionRules: CommissionRule[]
   patients: Patient[]
-  appointments: Pick<Appointment, 'id' | 'patientId' | 'status'>[]
+  appointments: Pick<Appointment, 'id' | 'patientId' | 'status' | 'startsAt'>[]
   itemPrice: (itemId: string) => string | null
   servicePrice: (serviceId: string) => string | null
   commerce: QaCommerceState
@@ -991,6 +994,7 @@ export function createQaCommerce(
             saleNumber: s.number,
             saleStatus: s.status,
             description: s.lines.find((l) => l.lineNo === e.lineNo)?.description ?? '—',
+            attentionDate: attentionDateOf(h.appointments.find((x) => x.id === s.appointmentId)?.startsAt),
             entryType: e.entryType,
             ruleName: e.ruleName,
             ruleValidFrom: e.ruleValidFrom,

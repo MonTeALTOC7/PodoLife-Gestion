@@ -41,6 +41,23 @@ async function start(path: string, gateway = createQaGateway()) {
   return user
 }
 
+/**
+ * Demo con una atención finalizada extra (`qa-old`) de hace 400 días: fuera de los 180 días del
+ * Inicio y anterior al primer precio registrado del servicio (no hay tarifa histórica confiable).
+ */
+function withOldAttention() {
+  window.history.replaceState(null, '', '/?qa=demo')
+  createQaGateway()
+  const key = Object.keys(sessionStorage).find((k) => k.startsWith('podolife-qa-state'))!
+  const state = JSON.parse(sessionStorage.getItem(key)!)
+  const base = state.agenda.appointments.find((a: { id: string }) => a.id === 'qa-c1')
+  const shift = (iso: string) => new Date(Date.parse(iso) - 399 * 86_400_000).toISOString()
+  state.agenda.appointments.push({ ...base, id: 'qa-old', startsAt: shift(base.startsAt), endsAt: shift(base.endsAt) })
+  sessionStorage.setItem(key, JSON.stringify(state))
+  window.history.replaceState(null, '', '/')
+  return createQaGateway()
+}
+
 const search = () => new URLSearchParams(window.location.search)
 
 beforeEach(() => {
@@ -122,6 +139,92 @@ describe('Ventas: cobro posterior de una atención de un día anterior', () => {
     await start('/ventas?qa=demo&cita=qa-c1', g)
     expect(await screen.findByText(/ya fue cobrada/)).toBeInTheDocument()
     expect(screen.queryByText(/^Cobro de la/)).toBeNull()
+  })
+})
+
+describe('Ventas: precio de una atención atrasada', () => {
+  const today = clinicDateKey()
+  const yesterday = formatDateKey(addDays(today, -1), { day: 'numeric', month: 'short' })
+
+  it('si el precio cambió, sugiere la tarifa del día de la atención y muestra ambas', async () => {
+    const g = createQaGateway()
+    await g.catalog.setServicePrice('qa-sv1', 150, today)
+    const user = await start('/ventas?qa=demo&cita=qa-c1', g)
+    expect(await screen.findByText(`Cobro de la atención del ${yesterday}`)).toBeInTheDocument()
+    const price = await screen.findByLabelText(/^Precio de /)
+    expect(price).toHaveValue('100.00')
+    expect(screen.getByTestId('tarifa-atencion')).toHaveTextContent(
+      `Tarifa del ${yesterday}: C$100.00 · vigente hoy C$150.00`,
+    )
+    expect(screen.queryByTestId('tarifa-sin-historial')).toBeNull()
+    expect(screen.getByRole('button', { name: /^Cobrar C\$100\.00/ })).toBeInTheDocument()
+
+    // Ajuste autorizado: el precio sigue siendo editable y se señala.
+    await user.clear(price)
+    await user.type(price, '120')
+    await user.tab()
+    expect(screen.getByTestId('tarifa-atencion')).toHaveTextContent('precio ajustado')
+    expect(screen.getByRole('button', { name: /^Cobrar C\$120\.00/ })).toBeInTheDocument()
+  })
+
+  it('sin tarifa registrada para esa fecha advierte y exige revisar el precio antes de cobrar', async () => {
+    const g = withOldAttention()
+    await g.operations.openCash({ branchId: 'qa-b1', openingCash: 0 })
+
+    const user = await start('/ventas?cita=qa-old', g)
+    expect(await screen.findByText(/^Cobro de la atención del /)).toBeInTheDocument()
+    expect(await screen.findByTestId('tarifa-sin-historial')).toHaveTextContent('Se sugiere la tarifa de hoy')
+    expect(screen.getByTestId('tarifa-atencion')).toHaveTextContent(/^Sin tarifa registrada para el /)
+
+    await user.click(screen.getByRole('button', { name: /^Cobrar C\$/ }))
+    expect(await screen.findByText(/^Revise el precio de la atención del /)).toBeInTheDocument()
+    expect(await g.commerce.appointmentSaleId('qa-old')).toBeNull()
+
+    await user.click(screen.getByRole('checkbox', { name: 'Revisé el precio de esta atención' }))
+    expect(screen.queryByText(/^Revise el precio de la atención del /)).toBeNull()
+  })
+})
+
+describe('Expediente: cobros pendientes de cualquier antigüedad', () => {
+  it('lista la atención de hace más de 180 días, la marca en el historial y la abre en el punto de venta', async () => {
+    const g = withOldAttention()
+    const user = await start('/pacientes/qa-pt1', g)
+    const region = await screen.findByRole('region', { name: 'Cobros pendientes' }, { timeout: 5000 })
+    const links = within(region).getAllByRole('link', { name: /^Cobrar la atención del / })
+    // Más antigua primero: la de hace 400 días y la de ayer.
+    expect(links.map((l) => l.getAttribute('href'))).toEqual(['/ventas?cita=qa-old', '/ventas?cita=qa-c1'])
+    expect(within(region).getByText('Atrasado 400 días')).toBeInTheDocument()
+    expect(within(region).getByText('Atrasado 1 día')).toBeInTheDocument()
+    expect(screen.getAllByText('Cobro pendiente')).toHaveLength(2)
+
+    // En el Inicio no aparece (más de 180 días), pero desde el expediente se carga para cobrar.
+    await user.click(links[0]!)
+    expect(await screen.findByText(/^Cobro de la atención del /)).toBeInTheDocument()
+    expect(await screen.findByTestId('tarifa-sin-historial')).toBeInTheDocument()
+  })
+
+  it('sin atenciones por cobrar no muestra la sección', async () => {
+    const g = createQaGateway()
+    await g.operations.openCash({ branchId: 'qa-b1', openingCash: 0 })
+    await g.commerce.confirmSale({
+      requestId: crypto.randomUUID(),
+      branchId: 'qa-b1',
+      warehouseId: null,
+      patientId: null,
+      appointmentId: 'qa-c1',
+      customerName: null,
+      notes: null,
+      discountReason: null,
+      lines: [{ kind: 'servicio', serviceId: 'qa-sv1', staffId: 'qa-s1', quantity: 1, unitPrice: 100, discount: 0 }],
+      payments: [{ paymentMethodId: 'qa-p1', amount: 100, tendered: 100 }],
+    })
+    await start('/pacientes/qa-pt1', g)
+    const sales = await screen.findByRole('region', { name: 'Historial de ventas' })
+    await waitFor(() => expect(sales).toHaveTextContent('1 venta(s)'))
+    // Historial de citas cargado (la atención de ayer figura, ya cobrada).
+    await waitFor(() => expect(document.querySelector('a[href*="cita=qa-c1"]')).not.toBeNull())
+    expect(screen.queryByRole('region', { name: 'Cobros pendientes' })).toBeNull()
+    expect(screen.queryByText('Cobro pendiente')).toBeNull()
   })
 })
 

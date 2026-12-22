@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import { clinicInstant } from '@/lib/clinic-time'
 import type { Appointment } from '@/types/domain'
-import { chargeableOn, daysSince, pendingChargesRange, resolveAppointmentCharge } from './appointmentCharge'
+import {
+  chargeableOn,
+  daysSince,
+  pendingChargesRange,
+  resolveAppointmentCharge,
+  tariffOn,
+  uncharged,
+} from './appointmentCharge'
 
 const TODAY = '2026-12-22'
 const at = (day: string) => clinicInstant(day, '10:00')
@@ -76,5 +83,61 @@ describe('pendientes de días anteriores', () => {
     expect(chargeableOn({ startsAt: at('2026-12-21'), status: 'finalizada' }, TODAY)).toBe(true)
     expect(chargeableOn({ startsAt: at('2026-12-21'), status: 'confirmada' }, TODAY)).toBe(false)
     expect(chargeableOn({ startsAt: at(TODAY), status: 'confirmada' }, TODAY)).toBe(true)
+  })
+})
+
+describe('tariffOn: tarifa vigente en la fecha de la atención', () => {
+  // Historial como lo entrega `catalog.versions` (más reciente primero).
+  const versions = [
+    { validFrom: '2026-12-22', value: '150.00', notes: null },
+    { validFrom: '2026-09-01', value: '120.00', notes: null },
+    { validFrom: '2026-06-15', value: '100.00', notes: null },
+  ]
+
+  it('elige la última vigencia que empezó en o antes de la fecha', () => {
+    expect(tariffOn(versions, '2026-12-21')).toEqual({
+      kind: 'historica',
+      date: '2026-12-21',
+      validFrom: '2026-09-01',
+      price: '120.00',
+    })
+    expect(tariffOn(versions, '2026-09-01')).toMatchObject({ validFrom: '2026-09-01', price: '120.00' })
+    expect(tariffOn(versions, '2026-08-31')).toMatchObject({ validFrom: '2026-06-15', price: '100.00' })
+    expect(tariffOn(versions, TODAY)).toMatchObject({ price: '150.00' })
+  })
+
+  it('no depende del orden recibido', () => {
+    expect(tariffOn(versions.toReversed(), '2026-12-21')).toMatchObject({ price: '120.00' })
+  })
+
+  it('sin vigencia que cubra la fecha, o con tarifa sin definir, no hay referencia confiable', () => {
+    expect(tariffOn(versions, '2026-06-14')).toEqual({ kind: 'sin-historial', date: '2026-06-14' })
+    expect(tariffOn([], '2026-12-21')).toEqual({ kind: 'sin-historial', date: '2026-12-21' })
+    const undefinedPrice = [{ validFrom: '2026-06-15', value: null, notes: 'Pendiente de definir' }]
+    expect(tariffOn(undefinedPrice, '2026-12-21')).toEqual({ kind: 'sin-historial', date: '2026-12-21' })
+  })
+})
+
+describe('uncharged: cobros pendientes del expediente', () => {
+  const old = appt({ id: 'old', startsAt: at('2025-11-17') })
+  const recent = appt({ id: 'recent', startsAt: at('2026-12-20') })
+  const paid = appt({ id: 'paid', startsAt: at('2026-12-19') })
+  const voided = appt({ id: 'voided', startsAt: at('2026-12-18') })
+  const missed = appt({ id: 'missed', status: 'no_asistio', startsAt: at('2026-12-17') })
+  const upcoming = appt({ id: 'next', status: 'programada', startsAt: at('2026-12-28') })
+
+  it('lista las atenciones finalizadas sin venta confirmada, de cualquier antigüedad, más antiguas primero', () => {
+    const sales = [
+      { status: 'confirmada', appointmentId: 'paid' },
+      { status: 'anulada', appointmentId: 'voided' },
+      { status: 'confirmada', appointmentId: null },
+    ]
+    expect(uncharged([recent, paid, voided, missed, upcoming, old], sales).map((a) => a.id)).toEqual([
+      'old',
+      'voided',
+      'recent',
+    ])
+    expect(daysSince(old.startsAt, TODAY)).toBeGreaterThan(180)
+    expect(chargeableOn(old, TODAY)).toBe(true)
   })
 })

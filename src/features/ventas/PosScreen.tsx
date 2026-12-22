@@ -34,13 +34,20 @@ import {
   useServices,
   useStaff,
   useStock,
+  useVersions,
 } from '@/data/queries'
 import { cn } from '@/lib/cn'
 import { clinicInstant, clinicParts, clinicTime } from '@/lib/clinic-time'
 import { addDays, clinicDateKey, formatCurrency, formatDateKey, normalizeSearch } from '@/lib/format'
 import type { Appointment, PaymentMethod, SaleInput } from '@/types/domain'
 import { STATUS_LABELS } from '@/features/agenda/availability'
-import { CHARGEABLE_STATUSES, resolveAppointmentCharge, type AppointmentChargeResolution } from './appointmentCharge'
+import {
+  CHARGEABLE_STATUSES,
+  resolveAppointmentCharge,
+  tariffOn,
+  type AppointmentChargeResolution,
+  type AttentionTariff,
+} from './appointmentCharge'
 import {
   buildSaleInput,
   cartProblems,
@@ -122,6 +129,17 @@ export function PosScreen({
   const chargeAppointment = useAppointment(appointmentToCharge)
   const chargeSale = useAppointmentSaleId(appointmentToCharge)
   const [loadedAppointment, setLoadedAppointment] = useState<Appointment | null>(null)
+  // Atención de un día anterior: el importe sugerido es la tarifa vigente en la fecha de la atención,
+  // tomada del historial de vigencias del servicio (las pasadas son inmutables en la base de datos).
+  const chargeDay = chargeAppointment.data ? clinicParts(chargeAppointment.data.startsAt).dateKey : null
+  const pastServiceId = chargeDay && chargeDay < today ? (chargeAppointment.data?.serviceId ?? null) : null
+  const tariffVersions = useVersions('service', pastServiceId)
+  const [attentionTariff, setAttentionTariff] = useState<{
+    appointmentId: string
+    serviceId: string
+    tariff: AttentionTariff
+  } | null>(null)
+  const [priceReviewed, setPriceReviewed] = useState(false)
 
   const [filter, setFilter] = useState<CatalogFilter>('todo')
   const [search, setSearch] = useState('')
@@ -230,12 +248,25 @@ export function PosScreen({
     requiresReference: (id: string) => methodById.get(id)?.requiresReference ?? false,
     isCash: (id: string) => methodById.get(id)?.kind === 'efectivo',
   }
+  // Tarifa de la atención ligada (solo mientras la venta sigue ligada a esa atención).
+  const tariffInfo = attentionTariff && attentionTariff.appointmentId === appointmentId ? attentionTariff : null
+  const unverifiedTariff =
+    tariffInfo?.tariff.kind === 'sin-historial' &&
+    !priceReviewed &&
+    lines.some((l) => l.kind === 'servicio' && l.refId === tariffInfo.serviceId)
+      ? tariffInfo.tariff
+      : null
   const problems = [
     ...(discountInvalid ? ['El descuento no es válido.'] : []),
     ...(lines.some((l) => l.kind === 'producto') && !point.warehouse
       ? ['No hay un almacén de venta activo en la sucursal.']
       : []),
     ...cartProblems(ctx),
+    ...(unverifiedTariff
+      ? [
+          `Revise el precio de la atención del ${formatDateKey(unverifiedTariff.date, { day: 'numeric', month: 'short' })}: no hay tarifa registrada para ese día.`,
+        ]
+      : []),
     ...(cashClosed && payments.some((p) => ctx.isCash(p.methodId))
       ? ['La caja está cerrada: ábrala en Caja para cobrar en efectivo, o use otro medio de pago.']
       : []),
@@ -250,7 +281,7 @@ export function PosScreen({
     return entry.staffIds.length === 0 || entry.staffIds.includes(attendant) ? attendant : null
   }
 
-  const add = (entry: CatalogEntry, staffId?: string | null) => {
+  const add = (entry: CatalogEntry, staffId?: string | null, priceCents?: number | null) => {
     if (entry.kind === 'producto') {
       const inCart = lines.filter((l) => l.refId === entry.id).reduce((a, l) => a + l.quantity, 0)
       if (entry.available === null || entry.available - inCart < 1) {
@@ -274,21 +305,26 @@ export function PosScreen({
         refId: entry.id,
         name: entry.name,
         quantity: 1,
-        unitPriceCents: entry.priceCents,
+        unitPriceCents: priceCents !== undefined ? priceCents : entry.priceCents,
         catalogPriceCents: entry.priceCents,
         staffId: staffId !== undefined ? staffId : defaultStaffFor(entry),
       },
     ])
   }
 
-  const loadAppointment = (a: Appointment) => {
+  const loadAppointment = (a: Appointment, tariff?: AttentionTariff) => {
     setAppointmentId(a.id)
     setLoadedAppointment(a)
     setPatient({ id: a.patientId, name: a.patientName, code: a.patientCode })
     setCustomerName('')
     if (!attendant) setAttendant(a.staffId)
     const entry = catalog.find((e) => e.kind === 'servicio' && e.id === a.serviceId)
-    if (entry && !lines.some((l) => l.kind === 'servicio' && l.refId === a.serviceId)) add(entry, a.staffId)
+    // Tarifa histórica disponible: es el importe sugerido (editable). Sin ella, se sugiere la de hoy
+    // y se pide revisar el precio antes de cobrar.
+    const suggested = tariff?.kind === 'historica' ? toCents(tariff.price) : undefined
+    if (entry && !lines.some((l) => l.kind === 'servicio' && l.refId === a.serviceId)) add(entry, a.staffId, suggested)
+    setAttentionTariff(tariff ? { appointmentId: a.id, serviceId: a.serviceId, tariff } : null)
+    setPriceReviewed(false)
   }
 
   // Cobro desde la cita (`/ventas?cita=…`). Primero se confirma, con datos ya cargados, que la cita
@@ -299,12 +335,13 @@ export function PosScreen({
   // Una cita que no existe (o un id mal formado) responde «no encontrada»: no es un fallo de conexión.
   const missing =
     chargeAppointment.isError && ['not_found', 'invalid'].includes(toAppError(chargeAppointment.error).kind)
-  const chargeQueries = [chargeAppointment, chargeSale, services] as const
+  const chargeQueries = [chargeAppointment, chargeSale, services, ...(pastServiceId ? [tariffVersions] : [])]
   const chargeQueryFailed = appointmentToCharge !== null && !missing && chargeQueries.some((q) => q.isError)
   const chargeReady =
     appointmentToCharge !== null &&
     (missing || (chargeAppointment.isSuccess && chargeSale.isSuccess)) &&
-    services.isSuccess
+    services.isSuccess &&
+    (!pastServiceId || tariffVersions.isSuccess)
   const chargeResolution = useMemo<AppointmentChargeResolution | null>(() => {
     if (!chargeReady || !appointmentToCharge) return null
     const activeServices = new Set(catalog.filter((e) => e.kind === 'servicio').map((e) => e.id))
@@ -319,7 +356,10 @@ export function PosScreen({
   useEffect(() => {
     if (chargeResolution?.kind !== 'lista' || attempted.current === appointmentToCharge) return
     attempted.current = appointmentToCharge
-    loadAppointment(chargeResolution.appointment)
+    loadAppointment(
+      chargeResolution.appointment,
+      pastServiceId && chargeDay && tariffVersions.data ? tariffOn(tariffVersions.data, chargeDay) : undefined,
+    )
     // loadAppointment cambia con cada renderizado; el intento se controla con `attempted`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chargeResolution, appointmentToCharge])
@@ -353,6 +393,8 @@ export function PosScreen({
     setPatient(null)
     setCustomerName('')
     setAppointmentId(null)
+    setAttentionTariff(null)
+    setPriceReviewed(false)
     setDiscountValue('')
     setDiscountReason('')
     setPaymentState([])
@@ -730,12 +772,20 @@ export function PosScreen({
                       </option>
                     ))}
                   </select>
-                  {l.kind === 'servicio' &&
+                  {l.kind === 'servicio' && tariffInfo && l.refId === tariffInfo.serviceId ? (
+                    <AttentionTariffNote
+                      tariff={tariffInfo.tariff}
+                      todayCents={l.catalogPriceCents}
+                      unitCents={l.unitPriceCents}
+                    />
+                  ) : (
+                    l.kind === 'servicio' &&
                     l.catalogPriceCents !== null &&
                     l.unitPriceCents !== null &&
                     l.unitPriceCents !== l.catalogPriceCents && (
                       <p className="text-xs text-amber-800">Tarifa vigente {money(l.catalogPriceCents)}</p>
-                    )}
+                    )
+                  )}
                 </li>
               )
             })}
@@ -744,6 +794,25 @@ export function PosScreen({
 
         {/* Totales y pago */}
         <div className="flex flex-col gap-3 px-4 py-3">
+          {tariffInfo?.tariff.kind === 'sin-historial' &&
+            lines.some((l) => l.kind === 'servicio' && l.refId === tariffInfo.serviceId) && (
+              <Alert tone="warning" title="Sin tarifa registrada para la fecha de la atención">
+                <span data-testid="tarifa-sin-historial">
+                  No hay una tarifa del servicio vigente el{' '}
+                  {formatDateKey(tariffInfo.tariff.date, { day: 'numeric', month: 'long', year: 'numeric' })}. Se
+                  sugiere la tarifa de hoy: confirme el precio con la clínica antes de cobrar.
+                </span>
+                <label className="mt-2 flex items-center gap-2 font-medium">
+                  <input
+                    type="checkbox"
+                    className="size-4 accent-teal-700"
+                    checked={priceReviewed}
+                    onChange={(e) => setPriceReviewed(e.target.checked)}
+                  />
+                  Revisé el precio de esta atención
+                </label>
+              </Alert>
+            )}
           {lines.length > 0 && (
             <div className="flex flex-col gap-2">
               <div className="flex items-center gap-2">
@@ -1050,5 +1119,34 @@ function AppointmentChargeNotice({
     >
       {body}
     </Alert>
+  )
+}
+
+/** Referencia de tarifa de una atención de un día anterior, bajo su línea de servicio. */
+function AttentionTariffNote({
+  tariff,
+  todayCents,
+  unitCents,
+}: {
+  tariff: AttentionTariff
+  todayCents: number | null
+  unitCents: number | null
+}) {
+  const day = formatDateKey(tariff.date, { day: 'numeric', month: 'short' })
+  const today = todayCents === null ? 'sin tarifa vigente hoy' : `vigente hoy ${money(todayCents)}`
+  if (tariff.kind === 'sin-historial')
+    return (
+      <p className="text-xs text-amber-800" data-testid="tarifa-atencion">
+        Sin tarifa registrada para el {day} · {today}
+      </p>
+    )
+  const historic = toCents(tariff.price)
+  const adjusted = unitCents !== null && unitCents !== historic
+  return (
+    <p className={cn('text-xs', adjusted ? 'text-amber-800' : 'text-ink-600')} data-testid="tarifa-atencion">
+      Tarifa del {day}: {money(historic ?? 0)}
+      {todayCents !== historic && <> · {today}</>}
+      {adjusted && <> · precio ajustado</>}
+    </p>
   )
 }

@@ -104,7 +104,7 @@ begin
     assert v_hint like '%cancelada o el paciente no asistió%', 'inasistencia: ' || v_hint;
   end;
 
-  -- Atención antigua (40 días): también se cobra hoy, al precio vigente hoy.
+  -- Atención antigua (40 días): también se cobra hoy (la tarifa no cambió en ese período).
   v_sale := public.confirm_sale('8a000000-0000-4000-8000-000000000005',
     v_payload || jsonb_build_object('appointment_id', (select id from appt where k = 'antigua')));
   assert (select business_date from public.sales where id = v_sale) = public.clinic_today(), 'antigua: fecha del cobro';

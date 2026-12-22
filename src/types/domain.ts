@@ -648,6 +648,11 @@ export interface CommissionEntryRow {
   saleNumber: string
   saleStatus: SaleStatus
   description: string
+  /**
+   * Fecha (clínica) de la atención cobrada, si la venta nació de una cita. La comisión se reconoce
+   * en `businessDate` (fecha efectiva del cobro); esta fecha solo conserva el vínculo con la atención.
+   */
+  attentionDate: string | null
   entryType: 'devengo' | 'reversa'
   ruleName: string
   ruleValidFrom: string

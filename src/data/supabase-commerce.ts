@@ -12,6 +12,7 @@ import type {
   SaleSummary,
   StockRow,
 } from '@/types/domain'
+import { clinicParts } from '@/lib/clinic-time'
 import { AppError, toAppError } from './errors'
 import type { CommerceGateway } from './gateway'
 import { DEFAULT_PAGE_SIZE, fetchAll } from './supabase-agenda'
@@ -76,6 +77,29 @@ const movementFromRow = (r: Row): MovementRow => ({
 const SALE_SUMMARY_SELECT =
   'id, number, status, branch_id, patient_id, customer_name, appointment_id, total, business_date, sold_at, ' +
   'branches(name), patients(full_name)'
+
+/**
+ * Fecha clínica de la atención de cada venta (solo ventas ligadas a una cita), en lotes acotados.
+ * El reporte de comisiones la usa para conservar el vínculo con la atención original.
+ */
+async function attentionDates(client: SupabaseClient, saleIds: string[]): Promise<Map<string, string>> {
+  const ids = [...new Set(saleIds)]
+  const map = new Map<string, string>()
+  for (let i = 0; i < ids.length; i += 100) {
+    const rows = await rpc<Row[]>(
+      client
+        .from('sales')
+        .select('id, appointments(starts_at)')
+        .in('id', ids.slice(i, i + 100))
+        .not('appointment_id', 'is', null),
+    )
+    for (const r of rows ?? []) {
+      const appt = r.appointments as { starts_at: string } | null
+      if (appt?.starts_at) map.set(r.id as string, clinicParts(appt.starts_at).dateKey)
+    }
+  }
+  return map
+}
 
 const summaryFromRow = (r: Row): SaleSummary => ({
   id: r.id as string,
@@ -376,6 +400,10 @@ export function createSupabaseCommerce(client: SupabaseClient, pageSize = DEFAUL
             .order('entry_id'),
         pageSize,
       )
+      const attention = await attentionDates(
+        client,
+        rows.map((r) => r.sale_id as string),
+      )
       return rows
         .map(
           (r): CommissionEntryRow => ({
@@ -387,6 +415,7 @@ export function createSupabaseCommerce(client: SupabaseClient, pageSize = DEFAUL
             saleNumber: r.sale_number as string,
             saleStatus: r.sale_status as CommissionEntryRow['saleStatus'],
             description: r.description as string,
+            attentionDate: attention.get(r.sale_id as string) ?? null,
             entryType: r.entry_type as CommissionEntryRow['entryType'],
             ruleName: r.rule_name as string,
             ruleValidFrom: r.rule_valid_from as string,
