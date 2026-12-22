@@ -2,6 +2,7 @@ import { Printer } from 'lucide-react'
 import { useState } from 'react'
 import { PeriodPicker } from '@/components/PeriodPicker'
 import { initialPeriod, type PeriodValue } from '@/lib/period'
+import { PrintDocument } from '@/components/print/PrintDocument'
 import { usePrint } from '@/components/print/print-context'
 import { Button } from '@/components/ui/Button'
 import { Dialog } from '@/components/ui/Dialog'
@@ -19,7 +20,7 @@ function KardexTable({ data }: { data: Kardex }) {
   return (
     <table className="w-full text-sm">
       <thead>
-        <tr className="border-b border-line text-left text-xs text-ink-500 uppercase">
+        <tr className="border-b-2 border-line text-left text-xs text-ink-500 uppercase print:border-ink-900 print:text-ink-700">
           <th className="py-2 pr-2 font-semibold">Fecha</th>
           <th className="py-2 pr-2 font-semibold">Movimiento</th>
           <th className="num py-2 pr-2 text-right font-semibold">Entra</th>
@@ -61,7 +62,7 @@ function KardexTable({ data }: { data: Kardex }) {
         })}
       </tbody>
       <tfoot>
-        <tr className="font-semibold">
+        <tr className="border-t-2 border-ink-300 font-semibold print:border-ink-900">
           <td className="py-2 pr-2" colSpan={2}>
             Totales del período
           </td>
@@ -98,11 +99,16 @@ export function KardexDialog({ item, onClose }: { item: ItemStock | null; onClos
             query.data &&
             item &&
             print(
-              <div>
-                <h1 style={{ fontSize: '14pt', fontWeight: 700 }}>Kárdex · {item.name}</h1>
-                <p>{range}</p>
+              <PrintDocument
+                title="Kárdex de inventario"
+                period={range}
+                meta={[
+                  { label: 'Artículo', value: item.name },
+                  { label: 'Saldo final', value: qty(query.data.closing) },
+                ]}
+              >
                 <KardexTable data={query.data} />
-              </div>,
+              </PrintDocument>,
               `Kárdex ${item.name}`,
             )
           }

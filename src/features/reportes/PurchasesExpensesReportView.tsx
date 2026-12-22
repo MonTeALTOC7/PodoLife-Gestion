@@ -127,7 +127,7 @@ export function PurchasesExpensesReportView({
           sum(activeExpenses, (e) => e.amount),
         ]
         const summary = (
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <div className="doc-kpis grid grid-cols-2 gap-3 lg:grid-cols-4 print:grid-cols-4 print:gap-2">
             <StatTile
               label="Compras"
               value={formatCurrency(data.purchasesTotal)}

@@ -1,8 +1,9 @@
 import { useMemo } from 'react'
+import { DocumentKpis } from '@/components/print/PrintDocument'
 import { QueryState } from '@/components/ui/QueryState'
 import { useCommissionEntries } from '@/data/queries'
 import { sheet } from '@/lib/export-excel'
-import { formatDateKey, formatPercent } from '@/lib/format'
+import { formatCurrency, formatDateKey, formatPercent } from '@/lib/format'
 import type { CommissionEntryRow } from '@/types/domain'
 import { ReportActions } from './ReportActions'
 import { periodLabel, toExcelColumns, type ReportColumn } from './report-format'
@@ -98,6 +99,14 @@ export function CommissionsReportView({ from, to }: { from: string; to: string }
               to={to}
               printContent={() => (
                 <>
+                  <DocumentKpis
+                    items={[
+                      { label: 'Base', value: formatCurrency(grand[2]) },
+                      { label: 'Devengado', value: formatCurrency(grand[3]) },
+                      { label: 'Reversado (anulaciones)', value: formatCurrency(grand[4]) },
+                      { label: 'Comisión neta', value: formatCurrency(grand[5]), strong: true },
+                    ]}
+                  />
                   <ReportTable
                     caption="Resumen por empleado"
                     columns={totalCols}

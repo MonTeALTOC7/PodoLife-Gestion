@@ -1,5 +1,5 @@
 import { CalendarPlus, ChevronLeft, ChevronRight, UserRoundCog } from 'lucide-react'
-import { useState, type MouseEvent } from 'react'
+import { useMemo, useState, type MouseEvent } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { Button, IconButton } from '@/components/ui/Button'
 import { Card } from '@/components/ui/Card'
@@ -58,9 +58,22 @@ export function AgendaPage() {
   const schedules = useSchedules()
   const timeOff = useTimeOff()
 
-  const [draft, setDraft] = useState<AppointmentDraft | null>(
-    params.get('nuevo') === 'cita' ? { patientId: params.get('paciente') } : null,
+  // Alta pedida por enlace (`?nuevo=cita&paciente=…`), p. ej. la próxima cita tras una atención.
+  const urlDraft = useMemo<AppointmentDraft | null>(
+    () =>
+      params.get('nuevo') === 'cita'
+        ? {
+            patientId: params.get('paciente'),
+            serviceId: params.get('servicio'),
+            staffId: params.get('tecnico_cita'),
+            branchId: params.get('sucursal_cita'),
+            followUp: params.get('seguimiento') === '1',
+          }
+        : null,
+    [params],
   )
+  const [localDraft, setDraft] = useState<AppointmentDraft | null>(null)
+  const draft = localDraft ?? urlDraft
   const [rescheduling, setRescheduling] = useState<Appointment | null>(null)
   const selectedId = params.get('cita')
 
@@ -74,7 +87,15 @@ export function AgendaPage() {
   }
   const closeNew = () => {
     setDraft(null)
-    if (params.get('nuevo')) update({ nuevo: null, paciente: null })
+    if (params.get('nuevo'))
+      update({
+        nuevo: null,
+        paciente: null,
+        servicio: null,
+        seguimiento: null,
+        tecnico_cita: null,
+        sucursal_cita: null,
+      })
   }
 
   const technicians = (staff.data ?? []).filter((s) => s.isActive && s.isTechnician)
@@ -275,7 +296,17 @@ export function AgendaPage() {
           closeNew()
           setRescheduling(null)
         }}
-        onSaved={(id) => update({ cita: id, nuevo: null, paciente: null })}
+        onSaved={(id) =>
+          update({
+            cita: id,
+            nuevo: null,
+            paciente: null,
+            servicio: null,
+            seguimiento: null,
+            tecnico_cita: null,
+            sucursal_cita: null,
+          })
+        }
       />
       <AppointmentDetail
         appointment={rescheduling ? null : selected}

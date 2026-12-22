@@ -12,6 +12,7 @@ import { clinicDateKey, formatCurrency, formatDateKey } from '@/lib/format'
 import { useNow } from '@/lib/useNow'
 import type { Appointment, Patient, SaleSummary } from '@/types/domain'
 import { AppointmentStatusBadge } from '../agenda/AppointmentStatusBadge'
+import { followUpHref } from '../agenda/follow-up'
 import { ActiveBadge } from '../catalogs/StatusBadge'
 import { SaleDialog } from '../ventas/SaleDialog'
 import { PatientEditor } from './PatientEditor'
@@ -43,6 +44,10 @@ function PatientDetail({ patient: p }: { patient: Patient }) {
   const upcoming = list
     .filter((a) => (a.status === 'programada' || a.status === 'confirmada') && new Date(a.endsAt).getTime() >= now)
     .sort((a, b) => a.startsAt.localeCompare(b.startsAt))[0]
+  // Última atención finalizada: base de la cita de seguimiento (servicio y técnico precargados).
+  const lastAttended = list
+    .filter((a) => a.status === 'finalizada')
+    .toSorted((a, b) => b.startsAt.localeCompare(a.startsAt))[0]
 
   return (
     <>
@@ -63,6 +68,14 @@ function PatientDetail({ patient: p }: { patient: Patient }) {
           <Button variant="secondary" icon={<Pencil className="size-4" />} onClick={() => setEditing(true)}>
             Editar
           </Button>
+          {p.isActive && lastAttended && (
+            <Link
+              to={followUpHref(lastAttended)}
+              className="inline-flex h-10 items-center gap-2 rounded-lg border border-line-strong bg-surface px-4 text-sm font-medium text-ink-800 shadow-card hover:bg-ink-50"
+            >
+              <CalendarPlus className="size-4" /> Nueva cita de seguimiento
+            </Link>
+          )}
           {p.isActive && (
             <Link
               to={`/agenda?nuevo=cita&paciente=${p.id}`}

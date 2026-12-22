@@ -1,5 +1,6 @@
 import { ArrowDownLeft, Eye, ArrowUpRight, Lock, Printer, Unlock, Wallet } from 'lucide-react'
 import { useState } from 'react'
+import { DocumentKpis, PrintDocument } from '@/components/print/PrintDocument'
 import { usePrint } from '@/components/print/print-context'
 import { Badge } from '@/components/ui/Badge'
 import { Button, IconButton } from '@/components/ui/Button'
@@ -17,7 +18,6 @@ import { formatCurrency, formatDateTime } from '@/lib/format'
 import { useRequestId } from '@/lib/request-id'
 import { getModule } from '@/navigation/modules'
 import type { CashFlowSource, CashSession, CashSummary } from '@/types/operations'
-import type { ClinicSettings } from '@/types/domain'
 import { parseMoney, round2 } from './money'
 import { useBranchChoice } from './hooks'
 import { BranchSelect, MoneyField } from './shared'
@@ -171,7 +171,7 @@ function OpenSession({ session }: { session: CashSession }) {
 }
 
 /** `printed`: en papel las dos tablas van una debajo de la otra; lado a lado no caben sus columnas. */
-function SummaryView({ summary, printed = false }: { summary: CashSummary; printed?: boolean }) {
+function SummaryView({ summary }: { summary: CashSummary }) {
   const tiles = [
     { label: 'Fondo inicial', value: summary.openingCash },
     { label: 'Entradas de efectivo', value: summary.cashIn },
@@ -191,28 +191,36 @@ function SummaryView({ summary, printed = false }: { summary: CashSummary; print
           </div>
         ))}
       </div>
-      <div className={printed ? 'flex flex-col gap-4' : 'grid gap-4 md:grid-cols-2'}>
-        <SimpleTable
-          title="Por medio de pago"
-          rows={summary.byMethod.map((m) => [
-            m.method,
-            formatCurrency(m.in),
-            formatCurrency(m.out),
-            formatCurrency(m.net),
-          ])}
-          headers={['Medio', 'Entra', 'Sale', 'Neto']}
-        />
-        <SimpleTable
-          title="Por origen"
-          rows={summary.bySource.map((s) => [
-            SOURCE_LABEL[s.source] ?? s.source,
-            String(s.count),
-            formatCurrency(s.amount),
-          ])}
-          headers={['Origen', 'Cant.', 'Monto']}
-        />
+      <div className="grid gap-4 md:grid-cols-2">
+        <SummaryTables summary={summary} />
       </div>
     </div>
+  )
+}
+
+function SummaryTables({ summary }: { summary: CashSummary }) {
+  return (
+    <>
+      <SimpleTable
+        title="Por medio de pago"
+        rows={summary.byMethod.map((m) => [
+          m.method,
+          formatCurrency(m.in),
+          formatCurrency(m.out),
+          formatCurrency(m.net),
+        ])}
+        headers={['Medio', 'Entra', 'Sale', 'Neto']}
+      />
+      <SimpleTable
+        title="Por origen"
+        rows={summary.bySource.map((s) => [
+          SOURCE_LABEL[s.source] ?? s.source,
+          String(s.count),
+          formatCurrency(s.amount),
+        ])}
+        headers={['Origen', 'Cant.', 'Monto']}
+      />
+    </>
   )
 }
 
@@ -225,9 +233,9 @@ function SimpleTable({ title, headers, rows }: { title: string; headers: string[
       ) : (
         <table className="w-full text-sm">
           <thead>
-            <tr className="border-b border-line text-left text-xs text-ink-500">
+            <tr className="border-b-2 border-ink-300 text-left text-xs tracking-wide text-ink-600 uppercase print:border-ink-900">
               {headers.map((h, i) => (
-                <th key={h} className={`py-1 font-medium ${i > 0 ? 'text-right' : ''}`}>
+                <th key={h} className={`py-1 font-semibold ${i > 0 ? 'num text-right' : ''}`}>
                   {h}
                 </th>
               ))}
@@ -237,7 +245,7 @@ function SimpleTable({ title, headers, rows }: { title: string; headers: string[
             {rows.map((r) => (
               <tr key={r[0]} className="border-b border-ink-100">
                 {r.map((c, i) => (
-                  <td key={i} className={`py-1 ${i > 0 ? 'text-right tabular-nums' : ''}`}>
+                  <td key={i} className={`py-1 ${i > 0 ? 'num text-right tabular-nums' : ''}`}>
                     {c}
                   </td>
                 ))}
@@ -471,7 +479,7 @@ function CloseDialog({
 
 function ClosedDialog({ session, onClose }: { session: CashSession | null; onClose: () => void }) {
   const { print } = usePrint()
-  const settings = useSettings()
+  useSettings() // Datos de la clínica listos para el encabezado del documento.
   return (
     <Dialog
       open={session !== null}
@@ -481,43 +489,68 @@ function ClosedDialog({ session, onClose }: { session: CashSession | null; onClo
         session && (
           <Button
             icon={<Printer className="size-4" />}
-            onClick={() => print(<CashReport session={session} settings={settings.data} />, `Arqueo ${session.number}`)}
+            onClick={() => print(<CashReport session={session} />, `Arqueo ${session.number}`)}
           >
             Imprimir arqueo
           </Button>
         )
       }
     >
-      {session && <CashReport session={session} settings={settings.data} />}
+      {session && <CashReport session={session} />}
     </Dialog>
   )
 }
 
-function CashReport({ session, settings }: { session: CashSession; settings: ClinicSettings | undefined }) {
+function CashReport({ session }: { session: CashSession }) {
+  const summary = session.summary
+  const difference = Number(session.difference ?? 0)
   return (
-    <article className="flex flex-col gap-3 text-sm text-ink-900">
-      <header>
-        <p className="font-display text-lg font-bold">{settings?.tradeName ?? 'Podo Life'} — Arqueo de caja</p>
-        <p className="text-xs text-ink-600">
-          {session.number} · {session.branchName} · {formatDateTime(session.openedAt)} a{' '}
-          {formatDateTime(session.closedAt)}
-        </p>
-      </header>
-      {session.summary && <SummaryView summary={session.summary} printed />}
-      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
-        <dt className="text-ink-500">Efectivo esperado</dt>
-        <dd className="tabular-nums">{formatCurrency(session.expectedCash)}</dd>
-        <dt className="text-ink-500">Efectivo contado</dt>
-        <dd className="tabular-nums">{formatCurrency(session.countedCash)}</dd>
-        <dt className="text-ink-500">Diferencia</dt>
-        <dd className="font-semibold tabular-nums">{formatCurrency(session.difference)}</dd>
-        {session.notes && (
-          <>
-            <dt className="text-ink-500">Observaciones</dt>
-            <dd>{session.notes}</dd>
-          </>
-        )}
-      </dl>
-    </article>
+    <PrintDocument
+      title="Arqueo de caja"
+      number={session.number}
+      period={`${formatDateTime(session.openedAt)} a ${formatDateTime(session.closedAt)}`}
+      meta={[
+        { label: 'Sucursal', value: session.branchName },
+        { label: 'Estado', value: session.status === 'cerrada' ? 'Cerrada' : 'Abierta' },
+      ]}
+    >
+      {summary && (
+        <>
+          <DocumentKpis
+            items={[
+              { label: 'Fondo inicial', value: formatCurrency(summary.openingCash) },
+              { label: 'Entradas de efectivo', value: formatCurrency(summary.cashIn) },
+              { label: 'Salidas de efectivo', value: formatCurrency(summary.cashOut) },
+              { label: 'Efectivo esperado', value: formatCurrency(summary.expectedCash), strong: true },
+            ]}
+          />
+          <SummaryTables summary={summary} />
+        </>
+      )}
+      <section className="break-inside-avoid">
+        <h3 className="mb-1 text-sm font-semibold text-ink-900">Cierre</h3>
+        <table className="w-full max-w-md text-sm">
+          <tbody>
+            <tr className="border-b border-ink-200">
+              <td className="py-1 text-ink-600">Efectivo esperado</td>
+              <td className="num py-1 text-right tabular-nums">{formatCurrency(session.expectedCash)}</td>
+            </tr>
+            <tr className="border-b border-ink-200">
+              <td className="py-1 text-ink-600">Efectivo contado</td>
+              <td className="num py-1 text-right tabular-nums">{formatCurrency(session.countedCash)}</td>
+            </tr>
+            <tr className="border-t-2 border-ink-900 font-bold">
+              <td className="py-1">Diferencia {difference > 0 ? '(sobrante)' : difference < 0 ? '(faltante)' : ''}</td>
+              <td className="num py-1 text-right tabular-nums">{formatCurrency(session.difference)}</td>
+            </tr>
+          </tbody>
+        </table>
+        {session.notes && <p className="mt-2 text-xs text-ink-700">Observaciones: {session.notes}</p>}
+      </section>
+      <div className="mt-10 grid grid-cols-2 gap-10 text-center text-xs text-ink-700 break-inside-avoid">
+        <p className="border-t border-ink-500 pt-1">Entregó</p>
+        <p className="border-t border-ink-500 pt-1">Revisó</p>
+      </div>
+    </PrintDocument>
   )
 }

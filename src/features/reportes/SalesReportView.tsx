@@ -122,7 +122,7 @@ function Summary({ data }: { data: SalesReport }) {
   const margin =
     s.productLinesWithoutCost > 0 ? null : Math.round((Number(s.productsNet) - Number(s.productCost ?? 0)) * 100) / 100
   return (
-    <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+    <div className="doc-kpis grid grid-cols-2 gap-3 lg:grid-cols-4 print:grid-cols-4 print:gap-2">
       <StatTile
         label="Ventas netas"
         value={formatCurrency(s.net)}

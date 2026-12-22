@@ -113,6 +113,33 @@ export function InventoryReportView({ from, to, branchId }: { from: string; to: 
   const rows = rotation.data ?? []
   const noSales = rows.filter((r) => Number(r.unitsSold) === 0 && Number(r.currentStock) > 0)
 
+  const stockTiles = (
+    <div className="doc-kpis grid grid-cols-2 gap-3 lg:grid-cols-4 print:grid-cols-4 print:gap-2">
+      <StatTile label="Artículos" value={items.length} />
+      <StatTile
+        label="Valor al costo"
+        value={formatCurrency(valued.reduce((a, i) => a + (i.value ?? 0), 0))}
+        hint={pending.length ? `${pending.length} con costo pendiente (no incluidos)` : undefined}
+      />
+      <StatTile label="Por reponer o agotados" value={alerts.length} />
+      <StatTile label="Sin conteo inicial" value={items.filter((i) => i.state === 'sin_conteo').length} />
+    </div>
+  )
+  const moveTiles = (
+    <div className="doc-kpis grid grid-cols-2 gap-3 lg:grid-cols-3 print:grid-cols-3 print:gap-2">
+      <StatTile label="Movimientos" value={moves.length} />
+      <StatTile label="Unidades que entraron" value={totalIn.toLocaleString('es-NI')} />
+      <StatTile label="Unidades que salieron" value={totalOut.toLocaleString('es-NI')} />
+    </div>
+  )
+  const moveTotals = ['Total', null, null, null, null, totalIn, totalOut, null, null]
+  const rotationTiles = (
+    <div className="doc-kpis grid grid-cols-2 gap-3 lg:grid-cols-3 print:grid-cols-3 print:gap-2">
+      <StatTile label="Más vendido" value={rows[0] && Number(rows[0].unitsSold) > 0 ? rows[0].itemName : '—'} />
+      <StatTile label="Productos sin ventas (con existencia)" value={noSales.length} />
+    </div>
+  )
+
   return (
     <div className="flex flex-col gap-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -124,7 +151,16 @@ export function InventoryReportView({ from, to, branchId }: { from: string; to: 
             to={to}
             disabled={!stock.data}
             printContent={() => (
-              <ReportTable caption="Existencias" columns={stockCols} rows={items} getKey={(r) => r.itemId} />
+              <>
+                {stockTiles}
+                <p className="text-xs text-ink-600">Las existencias son las actuales; el período no las modifica.</p>
+                <ReportTable
+                  caption="Existencias por artículo"
+                  columns={stockCols}
+                  rows={items}
+                  getKey={(r) => r.itemId}
+                />
+              </>
             )}
             sheets={() => [
               sheet({
@@ -143,7 +179,16 @@ export function InventoryReportView({ from, to, branchId }: { from: string; to: 
             to={to}
             disabled={!movements.data}
             printContent={() => (
-              <ReportTable caption="Movimientos" columns={movementCols} rows={moves} getKey={(r) => String(r.id)} />
+              <>
+                {moveTiles}
+                <ReportTable
+                  caption="Entradas, salidas, ventas y transferencias"
+                  columns={movementCols}
+                  rows={moves}
+                  getKey={(r) => String(r.id)}
+                  totals={moveTotals}
+                />
+              </>
             )}
             sheets={() => [
               sheet({
@@ -162,7 +207,15 @@ export function InventoryReportView({ from, to, branchId }: { from: string; to: 
             to={to}
             disabled={!rotation.data}
             printContent={() => (
-              <ReportTable caption="Rotación" columns={rotationCols} rows={rows} getKey={(r) => r.itemId} />
+              <>
+                {rotationTiles}
+                <ReportTable
+                  caption="Productos por unidades vendidas (alta a baja rotación)"
+                  columns={rotationCols}
+                  rows={rows}
+                  getKey={(r) => r.itemId}
+                />
+              </>
             )}
             sheets={() => [
               sheet({
@@ -180,16 +233,7 @@ export function InventoryReportView({ from, to, branchId }: { from: string; to: 
         <QueryState query={stock}>
           {() => (
             <>
-              <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-                <StatTile label="Artículos" value={items.length} />
-                <StatTile
-                  label="Valor al costo"
-                  value={formatCurrency(valued.reduce((a, i) => a + (i.value ?? 0), 0))}
-                  hint={pending.length ? `${pending.length} con costo pendiente (no incluidos)` : undefined}
-                />
-                <StatTile label="Por reponer o agotados" value={alerts.length} />
-                <StatTile label="Sin conteo inicial" value={items.filter((i) => i.state === 'sin_conteo').length} />
-              </div>
+              {stockTiles}
               <p className="-mt-2 text-xs text-ink-500">
                 Las existencias son las actuales; el período no las modifica.
               </p>
@@ -208,17 +252,13 @@ export function InventoryReportView({ from, to, branchId }: { from: string; to: 
         <QueryState query={movements}>
           {() => (
             <>
-              <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
-                <StatTile label="Movimientos" value={moves.length} />
-                <StatTile label="Unidades que entraron" value={totalIn.toLocaleString('es-NI')} />
-                <StatTile label="Unidades que salieron" value={totalOut.toLocaleString('es-NI')} />
-              </div>
+              {moveTiles}
               <ReportTable
                 caption="Entradas, salidas, ventas y transferencias"
                 columns={movementCols}
                 rows={moves}
                 getKey={(r) => String(r.id)}
-                totals={['Total', null, null, null, null, totalIn, totalOut, null, null]}
+                totals={moveTotals}
               />
             </>
           )}
@@ -229,13 +269,7 @@ export function InventoryReportView({ from, to, branchId }: { from: string; to: 
         <QueryState query={rotation}>
           {() => (
             <>
-              <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
-                <StatTile
-                  label="Más vendido"
-                  value={rows[0] && Number(rows[0].unitsSold) > 0 ? rows[0].itemName : '—'}
-                />
-                <StatTile label="Productos sin ventas (con existencia)" value={noSales.length} />
-              </div>
+              {rotationTiles}
               <ReportTable
                 caption="Productos por unidades vendidas (alta a baja rotación)"
                 columns={rotationCols}
