@@ -86,7 +86,6 @@ export function ServiciosPage() {
     <div className="flex flex-col gap-6">
       <PageHeader
         title={module.label}
-        description={module.summary}
         actions={
           <Button icon={<Plus className="size-4" />} onClick={() => editor.open('new')}>
             Agregar servicio

@@ -77,7 +77,16 @@ function newPayment(method: PaymentMethod | undefined): CartPayment {
 }
 
 /** Punto de venta en una sola pantalla: elegir, identificar, cobrar y emitir el comprobante. */
-export function PosScreen({ onSold }: { onSold: (saleId: string) => void }) {
+export function PosScreen({
+  onSold,
+  appointmentToCharge = null,
+  onAppointmentLoaded,
+}: {
+  onSold: (saleId: string) => void
+  /** Cita de hoy que llega desde la agenda o el Inicio (`/ventas?cita=…`). */
+  appointmentToCharge?: string | null
+  onAppointmentLoaded?: () => void
+}) {
   const toast = useToast()
   const point = useSalePoint()
   const services = useServices()
@@ -258,6 +267,23 @@ export function PosScreen({ onSold }: { onSold: (saleId: string) => void }) {
     const entry = catalog.find((e) => e.kind === 'servicio' && e.id === a.serviceId)
     if (entry && !lines.some((l) => l.kind === 'servicio' && l.refId === a.serviceId)) add(entry, a.staffId)
   }
+
+  // Cobro desde la cita: se carga una sola vez, cuando el catálogo y las citas del día están listos.
+  const [loadedFrom, setLoadedFrom] = useState<string | null>(null)
+  if (
+    appointmentToCharge &&
+    loadedFrom !== appointmentToCharge &&
+    appointments.isSuccess &&
+    todaySales.isSuccess &&
+    services.isSuccess
+  ) {
+    setLoadedFrom(appointmentToCharge)
+    const target = pendingAppointments.find((a) => a.id === appointmentToCharge)
+    if (target) loadAppointment(target)
+  }
+  useEffect(() => {
+    if (loadedFrom) onAppointmentLoaded?.()
+  }, [loadedFrom, onAppointmentLoaded])
 
   const updateLine = (key: string, patch: Partial<CartLine>) =>
     setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)))

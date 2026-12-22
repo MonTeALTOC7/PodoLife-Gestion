@@ -148,6 +148,8 @@ function AppointmentForm({
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [patientSearch, setPatientSearch] = useState('')
   const [creatingPatient, setCreatingPatient] = useState(false)
+  /** Duración, canal y notas: opciones que rara vez cambian, a la vista solo cuando se piden. */
+  const [moreOptions, setMoreOptions] = useState(false)
 
   const activeBranches = (branches.data ?? []).filter((b) => b.isActive)
   const technicians = (staff.data ?? []).filter((s) => s.isActive && s.isTechnician)
@@ -172,6 +174,9 @@ function AppointmentForm({
     (activeBranches.length === 1 ? activeBranches[0]!.id : workBranches.size === 1 ? [...workBranches][0]! : '')
   const durationText = v.duration ?? (service?.durationMinutes ? String(service.durationMinutes) : '')
   const duration = /^\d+$/.test(durationText) ? Number(durationText) : null
+  // La duración sale del servicio; solo se pregunta si falta, si hay un error o si se pide.
+  const showMore = moreOptions || appointment !== null || Boolean(v.notes) || v.channel !== 'presencial'
+  const showDuration = showMore || Boolean(errors.duration) || (service !== undefined && !service.durationMinutes)
   const startsAt = /^\d{2}:\d{2}$/.test(v.time) && v.dateKey ? clinicInstant(v.dateKey, v.time) : null
   const endsAt = startsAt && duration ? addMinutes(startsAt, duration) : null
   const ready = Boolean(v.patientId && v.serviceId && staffId && branchId && startsAt && endsAt)
@@ -429,7 +434,7 @@ function AppointmentForm({
           value={v.dateKey}
           onChange={(e) => set({ dateKey: e.target.value })}
         />
-        <div className="grid grid-cols-2 gap-3">
+        <div className={cn('grid gap-3', showDuration && 'grid-cols-2')}>
           <InputField
             label="Hora"
             type="time"
@@ -439,15 +444,17 @@ function AppointmentForm({
             onChange={(e) => set({ time: e.target.value })}
             error={errors.time}
           />
-          <InputField
-            label="Duración (min)"
-            inputMode="numeric"
-            required
-            value={durationText}
-            onChange={(e) => set({ duration: e.target.value.replace(/\D/g, '') })}
-            error={errors.duration}
-            hint={service && !service.durationMinutes ? 'El servicio no tiene duración.' : undefined}
-          />
+          {showDuration && (
+            <InputField
+              label="Duración (min)"
+              inputMode="numeric"
+              required
+              value={durationText}
+              onChange={(e) => set({ duration: e.target.value.replace(/\D/g, '') })}
+              error={errors.duration}
+              hint={service && !service.durationMinutes ? 'El servicio no tiene duración.' : undefined}
+            />
+          )}
         </div>
 
         {staffId && branchId && duration ? (
@@ -470,7 +477,7 @@ function AppointmentForm({
                       onClick={() => set({ time: t })}
                       aria-pressed={v.time === t}
                       className={cn(
-                        'rounded-md border px-2 py-1 text-xs tabular-nums transition-colors',
+                        'h-9 rounded-lg border px-3 text-sm tabular-nums transition-colors',
                         v.time === t
                           ? 'border-teal-700 bg-teal-700 text-white'
                           : 'border-line-strong bg-surface text-ink-800 hover:border-teal-400',
@@ -485,7 +492,16 @@ function AppointmentForm({
           </div>
         ) : null}
 
-        {!appointment && (
+        {!showMore && (
+          <button
+            type="button"
+            onClick={() => setMoreOptions(true)}
+            className="justify-self-start text-sm font-medium text-teal-700 hover:underline sm:col-span-2"
+          >
+            Más opciones (duración, canal y notas)
+          </button>
+        )}
+        {showMore && !appointment && (
           <SelectField
             label="Canal"
             value={v.channel}
@@ -507,12 +523,14 @@ function AppointmentForm({
             hint="Queda en el historial de la cita."
           />
         ) : (
-          <TextareaField
-            label="Notas"
-            value={v.notes}
-            onChange={(e) => set({ notes: e.target.value })}
-            maxLength={1000}
-          />
+          showMore && (
+            <TextareaField
+              label="Notas"
+              value={v.notes}
+              onChange={(e) => set({ notes: e.target.value })}
+              maxLength={1000}
+            />
+          )
         )}
 
         <div className="sm:col-span-2" aria-live="polite">

@@ -175,7 +175,6 @@ export function InventarioPage() {
     <div className="flex flex-col gap-5">
       <PageHeader
         title={module.label}
-        description="Existencias, entradas, salidas y ajustes de productos e insumos."
         actions={
           <>
             <Button

@@ -1,10 +1,10 @@
 import { expect, test } from '@playwright/test'
-import { login } from './helpers'
+import { isPhone, login } from './helpers'
 
 test.describe('Acciones rápidas y estados', () => {
-  test('«Nuevo» abre el registro de la cita y avisa en los módulos de fases siguientes', async ({ page }) => {
+  test('«Nuevo» abre el registro de la cita', async ({ page }) => {
     await login(page)
-    await expect(page.getByRole('heading', { name: 'Indicadores' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Citas de hoy' })).toBeVisible()
     await page.getByRole('button', { name: 'Nuevo' }).click()
     await page.getByRole('menuitem', { name: /Nueva cita/ }).click()
     await expect(page).toHaveURL(/\/agenda\?nuevo=cita$/)
@@ -15,12 +15,16 @@ test.describe('Acciones rápidas y estados', () => {
     await expect(page).toHaveURL(/\/agenda$/)
   })
 
-  test('la agenda navega entre fechas y vistas con columnas por técnico', async ({ page }) => {
+  test('la agenda navega entre fechas y vistas (columnas por técnico; lista en el teléfono)', async ({
+    page,
+  }, info) => {
     await login(page)
     await page.goto('/agenda?fecha=2026-12-20')
     const range = page.getByTestId('agenda-range')
     await expect(range).toHaveText('domingo, 20 de diciembre de 2026')
-    await expect(page.getByTestId('agenda-day')).toContainText('Técnico Demo A')
+    if (isPhone(info))
+      await expect(page.getByTestId('agenda-lista').or(page.getByText('No hay citas este día'))).toBeVisible()
+    else await expect(page.getByTestId('agenda-day')).toContainText('Técnico Demo A')
     await page.getByRole('button', { name: 'Siguiente' }).click()
     await expect(range).toHaveText('lunes, 21 de diciembre de 2026')
     await page.getByRole('radio', { name: 'Semana' }).click()
@@ -33,8 +37,11 @@ test.describe('Acciones rápidas y estados', () => {
     await expect(page.getByRole('button', { name: 'Nueva cita', exact: true })).toBeEnabled()
   })
 
-  test('el inicio cambia el período y muestra cifras reales (sin ventas: C$ 0)', async ({ page }) => {
+  test('el inicio muestra el día y, a pedido, el resumen por período (sin ventas: C$ 0)', async ({ page }) => {
     await login(page)
+    await expect(page.getByTestId('citas-hoy').getByRole('link')).toHaveCount(3)
+    await expect(page.getByTestId('estado-caja')).toContainText('Cerrada')
+    await page.getByRole('button', { name: 'Resumen de la semana y el mes' }).click()
     await expect(page.getByTestId('period-range')).toBeVisible()
     const today = await page.getByTestId('period-range').textContent()
     await page.getByRole('radio', { name: 'Mes' }).click()

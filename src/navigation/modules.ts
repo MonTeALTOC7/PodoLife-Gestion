@@ -33,14 +33,15 @@ export type ModuleId =
 /** Fase del plan maestro entregada en esta versión. */
 export const CURRENT_PHASE = 5
 
-export type ModuleGroup = 'general' | 'atencion' | 'comercial' | 'operacion' | 'equipo' | 'sistema'
+export type SectionId = 'inicio' | 'agenda' | 'caja' | 'inventario' | 'personal' | 'reportes' | 'configuracion'
 
 export interface AppModule {
   id: ModuleId
   path: string
   label: string
   icon: LucideIcon
-  group: ModuleGroup
+  /** Sección del menú principal a la que pertenece. */
+  section: SectionId
   /** Fase del plan maestro en que el módulo queda operativo. */
   phase: number
   summary: string
@@ -48,17 +49,6 @@ export interface AppModule {
   features: string[]
   /** Tecla para el atajo «g + tecla». */
   hotkey: string
-  /** Visible en la barra inferior del teléfono. */
-  mobilePrimary?: boolean
-}
-
-export const MODULE_GROUP_LABELS: Record<ModuleGroup, string> = {
-  general: 'General',
-  atencion: 'Atención',
-  comercial: 'Comercial',
-  operacion: 'Inventario y compras',
-  equipo: 'Equipo',
-  sistema: 'Sistema',
 }
 
 export const MODULES: readonly AppModule[] = [
@@ -67,10 +57,9 @@ export const MODULES: readonly AppModule[] = [
     path: '/',
     label: 'Inicio',
     icon: LayoutDashboard,
-    group: 'general',
+    section: 'inicio',
     phase: 1,
     hotkey: 'i',
-    mobilePrimary: true,
     summary: 'Indicadores reales del día y estado de la configuración.',
     features: [
       'Agenda y atenciones del día',
@@ -86,10 +75,9 @@ export const MODULES: readonly AppModule[] = [
     path: '/agenda',
     label: 'Agenda',
     icon: CalendarDays,
-    group: 'atencion',
+    section: 'agenda',
     phase: 2,
     hotkey: 'a',
-    mobilePrimary: true,
     summary: 'Citas por técnico con disponibilidad, estados y conflictos de horario.',
     features: [
       'Calendario diario, semanal y mensual',
@@ -105,10 +93,9 @@ export const MODULES: readonly AppModule[] = [
     path: '/pacientes',
     label: 'Pacientes',
     icon: Users,
-    group: 'atencion',
+    section: 'agenda',
     phase: 2,
     hotkey: 'p',
-    mobilePrimary: true,
     summary: 'Registro único de pacientes con historial de citas, servicios y ventas.',
     features: [
       'Registro único y búsqueda',
@@ -123,7 +110,7 @@ export const MODULES: readonly AppModule[] = [
     path: '/servicios',
     label: 'Servicios',
     icon: Sparkles,
-    group: 'atencion',
+    section: 'agenda',
     phase: 2,
     hotkey: 's',
     summary: 'Catálogo de servicios, duración y tarifas versionadas.',
@@ -141,10 +128,9 @@ export const MODULES: readonly AppModule[] = [
     path: '/ventas',
     label: 'Ventas',
     icon: ShoppingBag,
-    group: 'comercial',
+    section: 'caja',
     phase: 3,
     hotkey: 'v',
-    mobilePrimary: true,
     summary: 'Cobro de servicios y productos en una sola pantalla, con pagos combinados.',
     features: [
       'Venta directa o desde la cita del día',
@@ -159,7 +145,7 @@ export const MODULES: readonly AppModule[] = [
     path: '/caja',
     label: 'Caja',
     icon: Wallet,
-    group: 'comercial',
+    section: 'caja',
     phase: 4,
     hotkey: 'c',
     summary: 'Apertura, cierre y arqueo por medio de pago.',
@@ -175,7 +161,7 @@ export const MODULES: readonly AppModule[] = [
     path: '/inventario',
     label: 'Inventario',
     icon: Boxes,
-    group: 'operacion',
+    section: 'inventario',
     phase: 3,
     hotkey: 'n',
     summary: 'Productos comerciales e insumos clínicos: existencias, entradas, salidas y kárdex.',
@@ -192,7 +178,7 @@ export const MODULES: readonly AppModule[] = [
     path: '/compras',
     label: 'Compras',
     icon: ClipboardList,
-    group: 'operacion',
+    section: 'inventario',
     phase: 4,
     hotkey: 'o',
     summary: 'Proveedores, compras al almacén y cuentas por pagar.',
@@ -209,7 +195,7 @@ export const MODULES: readonly AppModule[] = [
     path: '/gastos',
     label: 'Gastos',
     icon: Receipt,
-    group: 'operacion',
+    section: 'caja',
     phase: 4,
     hotkey: 'e',
     summary: 'Gastos por categoría y concepto.',
@@ -220,7 +206,7 @@ export const MODULES: readonly AppModule[] = [
     path: '/personal',
     label: 'Personal',
     icon: UserRoundCog,
-    group: 'equipo',
+    section: 'personal',
     phase: 5,
     hotkey: 't',
     summary: 'Empleados y técnicos, salarios, horarios y servicios que atiende cada uno.',
@@ -237,7 +223,7 @@ export const MODULES: readonly AppModule[] = [
     path: '/planilla',
     label: 'Planilla',
     icon: HandCoins,
-    group: 'equipo',
+    section: 'personal',
     phase: 5,
     hotkey: 'l',
     summary: 'Planilla mensual o quincenal con comisiones, adelantos y comprobantes.',
@@ -254,10 +240,10 @@ export const MODULES: readonly AppModule[] = [
     path: '/reportes',
     label: 'Reportes',
     icon: BarChart3,
-    group: 'sistema',
+    section: 'reportes',
     phase: 3,
     hotkey: 'r',
-    summary: 'Ventas, inventario y comisiones por período; caja, gastos y planilla en fases posteriores.',
+    summary: 'Ventas, compras, gastos, inventario y comisiones por período.',
     features: [
       'Ventas por día, técnico, servicio, producto y medio de pago',
       'Existencias, movimientos y rotación',
@@ -270,7 +256,7 @@ export const MODULES: readonly AppModule[] = [
     path: '/configuracion',
     label: 'Configuración',
     icon: Settings,
-    group: 'sistema',
+    section: 'configuracion',
     phase: 1,
     hotkey: 'x',
     summary: 'Datos de la clínica, sucursal, almacén, medios de pago y datos iniciales.',
@@ -291,14 +277,60 @@ export function getModule(id: ModuleId): AppModule {
   return found
 }
 
-export function groupedModules(): { group: ModuleGroup; label: string; modules: AppModule[] }[] {
-  const order: ModuleGroup[] = ['general', 'atencion', 'comercial', 'operacion', 'equipo', 'sistema']
-  return order.map((group) => ({
-    group,
-    label: MODULE_GROUP_LABELS[group],
-    modules: MODULES.filter((m) => m.group === group),
-  }))
+export interface AppSection {
+  id: SectionId
+  label: string
+  icon: LucideIcon
+  /** Módulos de la sección; el primero es la pantalla de entrada. */
+  modules: ModuleId[]
 }
+
+/**
+ * Menú principal: seis secciones de trabajo y Configuración como acceso secundario.
+ * Los módulos conservan sus rutas; la sección solo los agrupa.
+ */
+export const SECTIONS: readonly AppSection[] = [
+  { id: 'inicio', label: 'Inicio', icon: LayoutDashboard, modules: ['inicio'] },
+  { id: 'agenda', label: 'Agenda', icon: CalendarDays, modules: ['agenda', 'pacientes', 'servicios'] },
+  { id: 'caja', label: 'Caja y ventas', icon: Wallet, modules: ['ventas', 'caja', 'gastos'] },
+  { id: 'inventario', label: 'Inventario', icon: Boxes, modules: ['inventario', 'compras'] },
+  { id: 'personal', label: 'Personal', icon: UserRoundCog, modules: ['personal', 'planilla'] },
+  { id: 'reportes', label: 'Reportes', icon: BarChart3, modules: ['reportes'] },
+  { id: 'configuracion', label: 'Configuración', icon: Settings, modules: ['configuracion'] },
+]
+
+/** Secciones del menú principal (sin Configuración, que va aparte). */
+export const MAIN_SECTIONS = SECTIONS.filter((s) => s.id !== 'configuracion')
+
+export function getSection(id: SectionId): AppSection {
+  const found = SECTIONS.find((s) => s.id === id)
+  if (!found) throw new Error(`Sección desconocida: ${id}`)
+  return found
+}
+
+/** Ruta de entrada de una sección (su primer módulo). */
+export function sectionPath(section: AppSection): string {
+  return getModule(section.modules[0]!).path
+}
+
+/** Secciones con sus módulos, en orden de menú. */
+export function groupedModules(): { section: AppSection; modules: AppModule[] }[] {
+  return SECTIONS.map((section) => ({ section, modules: section.modules.map(getModule) }))
+}
+
+/** Sección activa para una ruta. */
+export function sectionForPath(pathname: string): AppSection | undefined {
+  const m = moduleForPath(pathname)
+  return m ? getSection(m.section) : undefined
+}
+
+/** Barra inferior del teléfono: cuatro accesos directos más «Más». */
+export const MOBILE_TABS: readonly { id: string; label: string; path: string; icon: LucideIcon }[] = [
+  { id: 'inicio', label: 'Inicio', path: '/', icon: LayoutDashboard },
+  { id: 'agenda', label: 'Agenda', path: '/agenda', icon: CalendarDays },
+  { id: 'cobrar', label: 'Cobrar', path: '/ventas', icon: ShoppingBag },
+  { id: 'pacientes', label: 'Pacientes', path: '/pacientes', icon: Users },
+]
 
 /** Módulo activo para una ruta (coincidencia por prefijo, Inicio solo exacto). */
 export function moduleForPath(pathname: string): AppModule | undefined {
@@ -316,9 +348,9 @@ export interface QuickAction {
 
 export const QUICK_ACTIONS: readonly QuickAction[] = [
   { id: 'nueva-cita', label: 'Nueva cita', module: 'agenda', intent: 'cita' },
-  { id: 'nuevo-cobro', label: 'Nuevo cobro', module: 'ventas', intent: 'cobro' },
+  { id: 'nuevo-cobro', label: 'Cobrar', module: 'ventas', intent: 'cobro' },
   { id: 'nueva-compra', label: 'Nueva compra', module: 'compras', intent: 'compra' },
-  { id: 'nuevo-gasto', label: 'Nuevo gasto', module: 'gastos', intent: 'gasto' },
+  { id: 'nuevo-gasto', label: 'Registrar gasto', module: 'gastos', intent: 'gasto' },
   { id: 'entrada-inventario', label: 'Entrada de inventario', module: 'inventario', intent: 'entrada' },
 ]
 

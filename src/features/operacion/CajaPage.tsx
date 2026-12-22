@@ -49,7 +49,7 @@ export function CajaPage() {
     <div className="flex flex-col gap-5">
       <PageHeader
         title={module.label}
-        description="Abra la caja al iniciar el día con el fondo en efectivo y ciérrela contando el dinero. Ventas, gastos y pagos en efectivo se suman solos."
+        description="Abra la caja con el fondo inicial y ciérrela contando el dinero. El efectivo se suma solo."
         actions={<BranchSelect value={branch} />}
       />
       {open ? (

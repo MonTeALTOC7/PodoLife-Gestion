@@ -1,10 +1,11 @@
-import { Keyboard, Menu, Search } from 'lucide-react'
+import { Keyboard, Search } from 'lucide-react'
 import { useLocation } from 'react-router'
 import { IconButton } from '@/components/ui/Button'
 import { Kbd } from '@/components/ui/Kbd'
 import { moduleForPath } from '@/navigation/modules'
 import { ConnectionStatus } from './ConnectionStatus'
 import { QuickActionsMenu } from './QuickActionsMenu'
+import { BackButton } from './SectionTabs'
 import { useShell } from './ShellContext'
 
 export function Topbar({
@@ -21,9 +22,7 @@ export function Topbar({
   return (
     <header className="sticky top-0 z-30 border-b border-line bg-canvas/90 backdrop-blur supports-[backdrop-filter]:bg-canvas/75">
       <div className="flex h-16 items-center gap-3 px-4 md:px-6 lg:px-8">
-        <IconButton label="Abrir menú" onClick={shell.openDrawer} className="md:hidden">
-          <Menu className="size-5" />
-        </IconButton>
+        <BackButton className="-ml-2 shrink-0" />
         <p className="min-w-0 truncate font-display text-base font-semibold text-ink-900 md:hidden">
           {current?.label ?? 'Podo Life'}
         </p>

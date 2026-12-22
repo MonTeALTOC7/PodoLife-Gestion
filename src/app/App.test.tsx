@@ -36,17 +36,66 @@ describe('App', () => {
     expect(screen.getByText('Ingrese su contraseña.')).toBeInTheDocument()
   })
 
-  it('ingresa y muestra el inicio con estado de configuración real', async () => {
-    await login()
-    expect(await screen.findByRole('heading', { name: 'Indicadores' })).toBeInTheDocument()
+  it('ingresa y muestra el inicio operativo con datos reales', async () => {
+    const user = await login()
+    expect(await screen.findByRole('heading', { name: 'Citas de hoy' })).toBeInTheDocument()
+    // Accesos inmediatos del día.
+    const main = screen.getByRole('navigation', { name: 'Acciones principales' })
+    expect(
+      within(main)
+        .getAllByRole('link')
+        .map((l) => l.textContent),
+    ).toEqual(['Nueva cita', 'Cobrar', 'Registrar gasto'])
+    // Demo: tres citas activas hoy, sin ventas, caja cerrada y nada por reponer.
+    await waitFor(() => expect(within(screen.getByTestId('citas-hoy')).getAllByRole('link')).toHaveLength(3))
+    await waitFor(() => expect(screen.getByTestId('ventas-hoy')).toHaveTextContent(/C\$0\.00.*0 ventas/))
+    await waitFor(() => expect(screen.getByTestId('estado-caja')).toHaveTextContent('Cerrada'))
+    await waitFor(() => expect(screen.getByTestId('por-reponer')).toHaveTextContent('Todo está sobre el mínimo'))
     await waitFor(() => expect(screen.getByTestId('setup-progress')).toHaveTextContent('9/10'))
-    // Los gastos se calculan con los registros reales (en QA, ninguno).
+    // El resumen por período queda a la vista solo cuando se pide.
+    expect(screen.queryByTestId('indicador-gastos')).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Resumen de la semana y el mes' }))
     expect(await within(screen.getByTestId('indicador-gastos')).findByText('C$0.00')).toBeInTheDocument()
-    // Ventas, comisiones y stock (fase 3) se calculan con operaciones reales: sin ventas, C$ 0.
     await waitFor(() => expect(screen.getByTestId('indicador-ventas')).toHaveTextContent(/0 venta\(s\)/))
     await waitFor(() => expect(screen.getByTestId('indicador-stock')).toHaveTextContent(/Stock bajo.*0/))
-    // La agenda (fase 2) se calcula con las citas registradas (demo: 3 citas activas hoy).
-    await waitFor(() => expect(screen.getByTestId('indicador-citas')).toHaveTextContent(/Citas agendadas.*3/))
+  })
+
+  it('agrupa el menú en seis secciones con Configuración aparte', async () => {
+    await login()
+    await screen.findByRole('heading', { name: 'Citas de hoy' })
+    const menu = screen.getByRole('navigation', { name: 'Menú principal' })
+    expect(
+      within(menu)
+        .getAllByRole('link')
+        .map((l) => l.textContent),
+    ).toEqual(['Inicio', 'Agenda', 'Caja y ventas', 'Inventario', 'Personal', 'Reportes'])
+    expect(within(menu).getByRole('link', { name: 'Inicio' })).toHaveAttribute('aria-current', 'page')
+    const bottom = screen.getByRole('navigation', { name: 'Navegación principal' })
+    expect(
+      within(bottom)
+        .getAllByRole('link')
+        .map((l) => l.textContent),
+    ).toEqual(['Inicio', 'Agenda', 'Cobrar', 'Pacientes'])
+    expect(within(bottom).getByRole('button', { name: 'Más' })).toBeInTheDocument()
+  })
+
+  it('muestra las pestañas de la sección y permite volver', async () => {
+    const user = await login()
+    await screen.findByRole('heading', { name: 'Citas de hoy' })
+    expect(screen.queryByRole('button', { name: 'Volver' })).toBeNull()
+    const menu = screen.getByRole('navigation', { name: 'Menú principal' })
+    await user.click(within(menu).getByRole('link', { name: 'Caja y ventas' }))
+    const tabs = await screen.findByRole('navigation', { name: 'Pantallas de Caja y ventas' })
+    expect(
+      within(tabs)
+        .getAllByRole('link')
+        .map((l) => l.textContent),
+    ).toEqual(['Ventas', 'Caja', 'Gastos'])
+    await user.click(within(tabs).getByRole('link', { name: 'Caja' }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Caja' })).toBeInTheDocument()
+    expect(within(menu).getByRole('link', { name: 'Caja y ventas' })).toHaveAttribute('aria-current', 'page')
+    await user.click(screen.getByRole('button', { name: 'Volver' }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Ventas' })).toBeInTheDocument()
   })
 
   it('bloquea cuentas autenticadas sin autorización', async () => {

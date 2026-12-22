@@ -32,10 +32,7 @@ export function ReportesPage() {
 
   return (
     <div className="flex flex-col gap-5">
-      <PageHeader
-        title={module.label}
-        description="Ventas, inventario, compras, gastos y comisiones. Imprima, guarde en PDF o exporte a Excel."
-      />
+      <PageHeader title={module.label} description="Imprima, guarde en PDF o exporte a Excel." />
       <Card className="flex flex-col gap-3 p-4 lg:flex-row lg:items-center lg:justify-between">
         <SegmentedControl
           label="Tipo de reporte"
