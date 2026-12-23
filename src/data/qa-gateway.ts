@@ -448,7 +448,11 @@ function periodsOverlap(aFrom: string, aTo: string | null, bFrom: string, bTo: s
   return (aTo === null || bFrom <= aTo) && (bTo === null || aFrom <= bTo)
 }
 
-export function createQaGateway(): DataGateway {
+/**
+ * `assumeAdmin`: solo para pruebas automáticas que llaman a la pasarela sin iniciar sesión; sin
+ * sesión actúa con los permisos del administrador. La aplicación nunca lo usa.
+ */
+export function createQaGateway(options: { assumeAdmin?: boolean } = {}): DataGateway {
   const state = loadState()
   const listeners = new Set<(u: SessionUser | null) => void>()
   /** Réplica de una transacción de PostgreSQL: si algo falla, el estado vuelve atrás por completo. */
@@ -567,10 +571,15 @@ export function createQaGateway(): DataGateway {
 
   /** Perfil del usuario en sesión (réplica de my_access): el administrador original o un usuario activo. */
   function qaAccess(): Access | null {
-    const user = readSession()
+    const user = readSession() ?? (options.assumeAdmin ? { id: 'qa-admin', email: QA_CREDENTIALS.email } : null)
     if (!user) return null
     if (user.id === 'qa-admin') {
-      return { userId: user.id, role: 'administrador', displayName: 'Administrador', permissions: ROLE_PERMISSIONS.administrador }
+      return {
+        userId: user.id,
+        role: 'administrador',
+        displayName: 'Administrador',
+        permissions: ROLE_PERMISSIONS.administrador,
+      }
     }
     const profile = (state.users ?? []).find((u) => u.userId === user.id && u.isActive)
     if (!profile) return null
@@ -831,7 +840,8 @@ export function createQaGateway(): DataGateway {
             'No existe una cuenta con ese correo. Créela primero en Supabase Auth (el registro público está desactivado).',
           )
         }
-        if (id === 'qa-admin') throw new AppError('invalid', 'La cuenta administradora no se modifica desde la aplicación.')
+        if (id === 'qa-admin')
+          throw new AppError('invalid', 'La cuenta administradora no se modifica desde la aplicación.')
         const users = (state.users ??= [])
         const row: AppUser = {
           userId: id,
@@ -850,7 +860,8 @@ export function createQaGateway(): DataGateway {
       async setActive(userId, active) {
         await guard()
         if (!can('users.manage')) throw new AppError('forbidden', 'Su usuario no tiene permiso para esta operación.')
-        if (userId === 'qa-admin') throw new AppError('invalid', 'La cuenta administradora no se modifica desde la aplicación.')
+        if (userId === 'qa-admin')
+          throw new AppError('invalid', 'La cuenta administradora no se modifica desde la aplicación.')
         const u = (state.users ?? []).find((x) => x.userId === userId)
         if (!u) throw new AppError('not_found', 'No se encontró el usuario.')
         u.isActive = active

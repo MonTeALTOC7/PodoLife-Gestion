@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import type { CSSProperties, ReactNode } from 'react'
 import { BrandLogo } from '@/components/BrandLogo'
 import { cn } from '@/lib/cn'
 import { useSettings } from '@/data/queries'
@@ -139,21 +139,49 @@ export function PrintDocument({
   )
 }
 
+/**
+ * Tamaño de un monto que siempre cabe en su tarjeta: se calcula con el ancho real del contenedor
+ * (unidades `cqw`) y el número de caracteres, así C$ 1,234,567.89 y C$ -0.50 usan la misma regla
+ * en pantalla, en teléfono y en el PDF. Nunca pasa de 1.125 rem ni baja de 0.7 rem.
+ */
+export function fitAmountStyle(value: ReactNode): CSSProperties | undefined {
+  if (typeof value !== 'string' && typeof value !== 'number') return undefined
+  const chars = Math.max(String(value).length, 6)
+  // ≈0.62 em por carácter en cifras tabulares con la tipografía de títulos.
+  return { fontSize: `clamp(0.7rem, calc(100cqw / ${(chars * 0.62).toFixed(2)}), 1.125rem)` }
+}
+
 /** Indicadores destacados de un documento (totales del período). */
 export function DocumentKpis({
   items,
+  columns = 4,
 }: {
   items: { label: string; value: ReactNode; hint?: ReactNode; strong?: boolean }[]
+  /** Columnas en pantalla ancha y en papel (3 para seis cifras, 4 por defecto). */
+  columns?: 3 | 4
 }) {
   return (
-    <div className="doc-kpis grid grid-cols-2 gap-2 sm:grid-cols-4 print:grid-cols-4">
+    <div
+      className={cn(
+        'doc-kpis grid grid-cols-2 gap-2',
+        columns === 3 ? 'sm:grid-cols-3 print:grid-cols-3' : 'sm:grid-cols-4 print:grid-cols-4',
+      )}
+    >
       {items.map((k) => (
         <div
           key={k.label}
-          className={cn('rounded-md border px-3 py-2', k.strong ? 'border-2 border-teal-700' : 'border-ink-300')}
+          className={cn(
+            'min-w-0 rounded-md border px-3 py-2 [container-type:inline-size]',
+            k.strong ? 'border-2 border-teal-700' : 'border-ink-300',
+          )}
         >
-          <p className="text-[0.6875rem] font-semibold tracking-wide text-ink-600 uppercase">{k.label}</p>
-          <p className="font-display text-lg leading-tight font-bold tabular-nums">{k.value}</p>
+          <p className="text-[0.6875rem] leading-tight font-semibold tracking-wide text-ink-600 uppercase">{k.label}</p>
+          <p
+            className="doc-kpi-value mt-0.5 font-display leading-tight font-bold whitespace-nowrap tabular-nums"
+            style={fitAmountStyle(k.value)}
+          >
+            {k.value}
+          </p>
           {k.hint && <p className="text-[0.6875rem] text-ink-500">{k.hint}</p>}
         </div>
       ))}

@@ -32,7 +32,7 @@ const qtyOf = async (g: ReturnType<typeof createQaGateway>, itemId: string, ware
 
 describe('ventas e inventario en modo QA (réplica de las reglas SQL)', () => {
   it('una venta descuenta inventario, congela precios, devenga comisión y se anula con contramovimientos', async () => {
-    const g = createQaGateway()
+    const g = createQaGateway({ assumeAdmin: true })
     await g.operations.openCash({ branchId: 'qa-b1', openingCash: 0 })
     expect(await qtyOf(g, 'qa-i1', 'qa-w1')).toBe('12')
     const input = sale()
@@ -65,7 +65,7 @@ describe('ventas e inventario en modo QA (réplica de las reglas SQL)', () => {
   })
 
   it('rechaza existencia insuficiente sin dejar cambios parciales', async () => {
-    const g = createQaGateway()
+    const g = createQaGateway({ assumeAdmin: true })
     await g.operations.openCash({ branchId: 'qa-b1', openingCash: 0 })
     const bad = sale({
       lines: [
@@ -83,7 +83,7 @@ describe('ventas e inventario en modo QA (réplica de las reglas SQL)', () => {
   })
 
   it('exige precio vigente, pagos completos y referencia de tarjeta', async () => {
-    const g = createQaGateway()
+    const g = createQaGateway({ assumeAdmin: true })
     await g.operations.openCash({ branchId: 'qa-b1', openingCash: 0 })
     const wrongPrice = sale({
       lines: [{ kind: 'producto', itemId: 'qa-i1', staffId: null, quantity: 1, unitPrice: 70, discount: 0 }],
@@ -110,7 +110,7 @@ describe('ventas e inventario en modo QA (réplica de las reglas SQL)', () => {
   })
 
   it('entradas con costo promedio, salidas, ajustes por conteo y transferencias', async () => {
-    const g = createQaGateway()
+    const g = createQaGateway({ assumeAdmin: true })
     await g.operations.openCash({ branchId: 'qa-b1', openingCash: 0 })
     const post = (input: Parameters<typeof g.commerce.postInventory>[0]) => g.commerce.postInventory(input)
     await post({

@@ -405,7 +405,8 @@ export function createQaPatientsAndAgenda(
         throw new AppError('forbidden', 'Su usuario no tiene permiso para esta operación.')
       }
       const body = input.body.trim()
-      if (body.length < 3 || body.length > 4000) throw new AppError('invalid', 'Escriba la nota (de 3 a 4000 caracteres).')
+      if (body.length < 3 || body.length > 4000)
+        throw new AppError('invalid', 'Escriba la nota (de 3 a 4000 caracteres).')
       const list = (ag().notes ??= [])
       if (input.correctsId && !list.some((n) => n.id === input.correctsId && n.patientId === input.patientId)) {
         throw new AppError('invalid', 'La nota que se corrige no pertenece a este paciente.')

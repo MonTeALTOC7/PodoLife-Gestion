@@ -1,5 +1,17 @@
-import { ArrowDownLeft, Eye, ArrowUpRight, Lock, Printer, Unlock, Wallet } from 'lucide-react'
+import {
+  ArrowDownLeft,
+  Eye,
+  ArrowUpRight,
+  Calculator,
+  Lock,
+  Printer,
+  ShieldCheck,
+  Unlock,
+  Wallet,
+} from 'lucide-react'
 import { useState } from 'react'
+import { useAuth } from '@/auth/AuthContext'
+import { Alert } from '@/components/ui/Alert'
 import { DocumentKpis, PrintDocument } from '@/components/print/PrintDocument'
 import { usePrint } from '@/components/print/print-context'
 import { Badge } from '@/components/ui/Badge'
@@ -13,11 +25,26 @@ import { PageHeader } from '@/components/ui/PageHeader'
 import { QueryState } from '@/components/ui/QueryState'
 import { useToast } from '@/components/ui/Toast'
 import { toAppError } from '@/data/errors'
-import { useCashSessions, useCashSummary, useCommerceAction, useSettings } from '@/data/queries'
+import {
+  useCashAlerts,
+  useCashDetail,
+  useCashSessions,
+  useCashSummary,
+  useCommerceAction,
+  useSettings,
+} from '@/data/queries'
 import { formatCurrency, formatDateTime } from '@/lib/format'
 import { useRequestId } from '@/lib/request-id'
 import { getModule } from '@/navigation/modules'
-import type { CashFlowSource, CashSession, CashSummary } from '@/types/operations'
+import type {
+  CashCountAttempt,
+  CashCountResult,
+  CashFlowSource,
+  CashSession,
+  CashSessionDetail,
+  CashSummary,
+  Denomination,
+} from '@/types/operations'
 import { parseMoney, round2 } from './money'
 import { useBranchChoice } from './hooks'
 import { BranchSelect, MoneyField } from './shared'
@@ -36,6 +63,12 @@ const SOURCE_LABEL: Record<CashFlowSource, string> = {
   pago_planilla: 'Pagos de planilla',
 }
 
+const KIND_LABEL: Record<string, string> = {
+  efectivo: 'Efectivo',
+  tarjeta: 'Tarjeta',
+  transferencia: 'Transferencia',
+}
+
 /** Caja por sucursal: apertura con fondo, movimientos y cierre con arqueo del efectivo. */
 export function CajaPage() {
   const module = getModule('caja')
@@ -43,28 +76,35 @@ export function CajaPage() {
   const branch = useBranchChoice()
   const [opening, setOpening] = useState(false)
   const [detail, setDetail] = useState<CashSession | null>(null)
+  const { can } = useAuth()
+  const [reviewId, setReviewId] = useState<string | null>(null)
   const open = (sessions.data ?? []).find((s) => s.status === 'abierta' && s.branchId === branch.branch?.id) ?? null
 
   return (
     <div className="flex flex-col gap-5">
       <PageHeader
         title={module.label}
-        description="Abra la caja con el fondo inicial y ciérrela contando el dinero. El efectivo se suma solo."
+        description="Abra la caja con el fondo inicial y ciérrela contando el dinero. El efectivo esperado se calcula solo."
         actions={<BranchSelect value={branch} />}
       />
+      {can('cash.authorize') && <CashAlertsBanner onReview={setReviewId} />}
       {open ? (
-        <OpenSession session={open} />
+        <OpenSession session={open} reviewRequest={reviewId} onReviewHandled={() => setReviewId(null)} />
       ) : (
         <Card className="p-6">
           <EmptyState
             compact
             icon={<Wallet className="size-5" />}
             title="La caja está cerrada"
-            description="Las ventas se pueden cobrar igual, pero solo las hechas con la caja abierta entran en el arqueo."
+            description="Los movimientos de efectivo (cobros en efectivo, gastos, pagos a proveedores, ingresos y retiros) requieren una caja abierta. Abra la caja con el fondo inicial para registrarlos."
             actions={
-              <Button variant="accent" icon={<Unlock className="size-4" />} onClick={() => setOpening(true)}>
-                Abrir caja
-              </Button>
+              can('cash.operate') ? (
+                <Button variant="accent" icon={<Unlock className="size-4" />} onClick={() => setOpening(true)}>
+                  Abrir caja
+                </Button>
+              ) : (
+                <p className="text-sm text-ink-500">Su perfil no puede abrir la caja.</p>
+              )
             }
           />
         </Card>
@@ -110,7 +150,7 @@ export function CajaPage() {
                     key: 'd',
                     header: 'Diferencia',
                     className: 'text-right',
-                    cell: (r) => <DifferenceBadge value={r.difference} />,
+                    cell: (r) => <DifferenceBadge value={r.difference} exceptional={r.closeKind === 'excepcional'} />,
                   },
                 ]}
               />
@@ -124,16 +164,69 @@ export function CajaPage() {
   )
 }
 
-function DifferenceBadge({ value }: { value: string | null }) {
+function DifferenceBadge({ value, exceptional }: { value: string | null; exceptional?: boolean }) {
   const n = Number(value ?? 0)
   if (n === 0) return <Badge tone="success">Cuadra</Badge>
-  return <Badge tone={n < 0 ? 'danger' : 'warning'}>{(n > 0 ? '+' : '') + formatCurrency(n)}</Badge>
+  return (
+    <span className="inline-flex flex-wrap items-center justify-end gap-1">
+      <Badge tone={n < 0 ? 'danger' : 'warning'}>
+        {n < 0 ? 'Faltante ' : 'Sobrante '}
+        {formatCurrency(Math.abs(n))}
+      </Badge>
+      {exceptional && <Badge tone="brand">Cierre excepcional</Badge>}
+    </span>
+  )
 }
 
-function OpenSession({ session }: { session: CashSession }) {
+/** Alertas persistentes para quien autoriza: cajas con diferencia pendiente de resolver. */
+export function CashAlertsBanner({ onReview }: { onReview?: (sessionId: string) => void }) {
+  const { can } = useAuth()
+  const alerts = useCashAlerts(can('cash.authorize'))
+  const rows = alerts.data ?? []
+  if (rows.length === 0) return null
+  return (
+    <Alert
+      tone="danger"
+      title={
+        rows.length === 1
+          ? 'Una caja tiene una diferencia pendiente'
+          : `${rows.length} cajas tienen diferencias pendientes`
+      }
+    >
+      <ul className="mt-1 flex flex-col gap-1.5">
+        {rows.map((a) => (
+          <li key={a.sessionId} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+            <span>
+              <strong>{a.number}</strong> · {a.kind === 'faltante' ? 'Faltante' : 'Sobrante'}{' '}
+              <strong className="tabular-nums">{formatCurrency(Math.abs(Number(a.amount)))}</strong>
+              {a.detail ? <span className="text-ink-600"> · {a.detail}</span> : null}
+            </span>
+            {onReview && (
+              <Button size="sm" variant="secondary" onClick={() => onReview(a.sessionId)}>
+                Revisar
+              </Button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </Alert>
+  )
+}
+
+function OpenSession({
+  session,
+  reviewRequest,
+  onReviewHandled,
+}: {
+  session: CashSession
+  reviewRequest: string | null
+  onReviewHandled: () => void
+}) {
+  const { can } = useAuth()
   const summary = useCashSummary(session.id)
   const [movement, setMovement] = useState<'ingreso' | 'egreso' | null>(null)
   const [closing, setClosing] = useState(false)
+  const reviewing = reviewRequest === session.id
   return (
     <Card>
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-4">
@@ -145,26 +238,40 @@ function OpenSession({ session }: { session: CashSession }) {
             {session.branchName} · desde {formatDateTime(session.openedAt)}
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <Button
-            variant="secondary"
-            icon={<ArrowDownLeft className="size-4" />}
-            onClick={() => setMovement('ingreso')}
-          >
-            Ingreso
-          </Button>
-          <Button variant="secondary" icon={<ArrowUpRight className="size-4" />} onClick={() => setMovement('egreso')}>
-            Retiro
-          </Button>
-          <Button variant="accent" icon={<Lock className="size-4" />} onClick={() => setClosing(true)}>
-            Cerrar caja
-          </Button>
-        </div>
+        {can('cash.operate') && (
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="secondary"
+              icon={<ArrowDownLeft className="size-4" />}
+              onClick={() => setMovement('ingreso')}
+            >
+              Ingreso
+            </Button>
+            <Button
+              variant="secondary"
+              icon={<ArrowUpRight className="size-4" />}
+              onClick={() => setMovement('egreso')}
+            >
+              Retiro
+            </Button>
+            <Button variant="accent" icon={<Calculator className="size-4" />} onClick={() => setClosing(true)}>
+              Arqueo y cierre
+            </Button>
+          </div>
+        )}
       </div>
       <QueryState query={summary}>{(s) => <SummaryView summary={s} />}</QueryState>
       <MovementDialog sessionId={session.id} kind={movement} onClose={() => setMovement(null)} />
       {summary.data && (
-        <CloseDialog open={closing} session={session} summary={summary.data} onClose={() => setClosing(false)} />
+        <CloseDialog
+          open={closing || reviewing}
+          session={session}
+          summary={summary.data}
+          onClose={() => {
+            setClosing(false)
+            onReviewHandled()
+          }}
+        />
       )}
     </Card>
   )
@@ -174,8 +281,8 @@ function OpenSession({ session }: { session: CashSession }) {
 function SummaryView({ summary }: { summary: CashSummary }) {
   const tiles = [
     { label: 'Fondo inicial', value: summary.openingCash },
-    { label: 'Entradas de efectivo', value: summary.cashIn },
-    { label: 'Salidas de efectivo', value: summary.cashOut },
+    { label: 'Ingresos en efectivo', value: summary.cashIn },
+    { label: 'Egresos en efectivo', value: summary.cashOut },
     { label: 'Efectivo esperado', value: summary.expectedCash, strong: true },
   ]
   return (
@@ -191,7 +298,7 @@ function SummaryView({ summary }: { summary: CashSummary }) {
           </div>
         ))}
       </div>
-      <div className="grid gap-4 md:grid-cols-2">
+      <div className="grid gap-4 md:grid-cols-3">
         <SummaryTables summary={summary} />
       </div>
     </div>
@@ -201,6 +308,16 @@ function SummaryView({ summary }: { summary: CashSummary }) {
 function SummaryTables({ summary }: { summary: CashSummary }) {
   return (
     <>
+      <SimpleTable
+        title="Efectivo, tarjeta y transferencia"
+        rows={(summary.byKind ?? []).map((m) => [
+          KIND_LABEL[m.kind] ?? m.kind,
+          formatCurrency(m.in),
+          formatCurrency(m.out),
+          formatCurrency(m.net),
+        ])}
+        headers={['Tipo', 'Entra', 'Sale', 'Neto']}
+      />
       <SimpleTable
         title="Por medio de pago"
         rows={summary.byMethod.map((m) => [
@@ -399,6 +516,9 @@ function MovementDialog({
   )
 }
 
+const DENOMINATIONS = [1000, 500, 200, 100, 50, 20, 10, 5, 1, 0.5]
+
+/** Arqueo: conteo (con reconteo y justificación) y cierre. El backend decide; aquí se guía el flujo. */
 function CloseDialog({
   open,
   session,
@@ -410,63 +530,236 @@ function CloseDialog({
   summary: CashSummary
   onClose: () => void
 }) {
+  const { can } = useAuth()
+  const detail = useCashDetail(open ? session.id : null)
+  const attempts = detail.data?.attempts ?? []
+  const last = attempts.at(-1) ?? null
   const [counted, setCounted] = useState('')
+  const [byDenomination, setByDenomination] = useState(false)
+  const [qty, setQty] = useState<Record<number, string>>({})
+  const [justification, setJustification] = useState('')
   const [notes, setNotes] = useState('')
+  const [authNote, setAuthNote] = useState('')
   const [error, setError] = useState<string | null>(null)
   const toast = useToast()
-  const action = useCommerceAction((g, v: { sessionId: string; countedCash: number; notes: string | null }) =>
+  const request = useRequestId()
+  const count = useCommerceAction((g, v: Parameters<typeof g.operations.submitCashCount>[0]) =>
+    g.operations.submitCashCount(v),
+  )
+  const closeAction = useCommerceAction((g, v: { sessionId: string; notes: string | null }) =>
     g.operations.closeCash(v),
   )
-  const value = parseMoney(counted)
-  const diff = value === null ? null : round2(value - Number(summary.expectedCash))
+  const authorize = useCommerceAction((g, v: { sessionId: string; note: string }) =>
+    g.operations.authorizeCashException(v),
+  )
+  const expected = Number(summary.expectedCash)
+  const denominations: Denomination[] = DENOMINATIONS.map((value) => ({
+    value,
+    qty: Number.parseInt(qty[value] ?? '', 10) || 0,
+  })).filter((d) => d.qty > 0)
+  const denominationTotal = round2(denominations.reduce((a, d) => a + d.value * d.qty, 0))
+  const value = byDenomination ? denominationTotal : counted.trim() === '0' ? 0 : parseMoney(counted)
+  const diff = value === null ? null : round2(value - expected)
+  const needsRecount = last !== null && Number(last.difference) !== 0
+  const upToDate = last !== null && last.expectedCash === summary.expectedCash
+  const matches = last !== null && Number(last.difference) === 0 && upToDate
+  const pending = needsRecount && last!.attemptNo >= 2 && (last!.justification ?? '').length >= 10 && upToDate
+  const isRecount = attempts.length >= 1 && !matches
+
   const close = () => {
     setCounted('')
+    setQty({})
+    setByDenomination(false)
+    setJustification('')
     setNotes('')
+    setAuthNote('')
     setError(null)
+    request.reset()
     onClose()
   }
-  const submit = () => {
-    const v = counted.trim() === '0' ? 0 : value
-    if (v === null) return setError('Escriba el efectivo contado.')
-    action.mutate(
-      { sessionId: session.id, countedCash: v, notes: notes.trim() || null },
+  const submitCount = () => {
+    setError(null)
+    if (value === null) return setError('Escriba el efectivo contado.')
+    const input = {
+      sessionId: session.id,
+      countedCash: value,
+      denominations: byDenomination ? denominations : null,
+      justification: isRecount ? justification.trim() || null : null,
+    }
+    if (isRecount && diff !== 0 && justification.trim().length < 10) {
+      return setError('La diferencia persiste: escriba la justificación (mínimo 10 caracteres).')
+    }
+    count.mutate(
+      { ...input, requestId: request.idFor({ ...input, n: attempts.length }) },
+      {
+        onSuccess: (r: CashCountResult) => {
+          setCounted('')
+          setQty({})
+          setJustification('')
+          request.reset()
+          if (r.status === 'cuadra') toast.success('El efectivo cuadra', 'Ya puede cerrar la caja.')
+          else if (r.status === 'reconteo_requerido')
+            toast.error('Hay una diferencia', 'Cuente de nuevo para confirmarla.')
+          else toast.error('La diferencia persiste', 'Queda pendiente de autorización de un administrador.')
+        },
+        onError: (e) => setError(toAppError(e).message),
+      },
+    )
+  }
+  const submitClose = () => {
+    setError(null)
+    closeAction.mutate(
+      { sessionId: session.id, notes: notes.trim() || null },
       {
         onSuccess: () => {
-          toast.success('Caja cerrada', diff === 0 ? 'El efectivo cuadra.' : `Diferencia ${formatCurrency(diff)}`)
+          toast.success('Caja cerrada', 'El efectivo cuadra.')
           close()
         },
         onError: (e) => setError(toAppError(e).message),
       },
     )
   }
+  const submitAuthorize = () => {
+    setError(null)
+    if (authNote.trim().length < 10) return setError('Escriba el motivo de la autorización (mínimo 10 caracteres).')
+    authorize.mutate(
+      { sessionId: session.id, note: authNote.trim() },
+      {
+        onSuccess: () => {
+          toast.success(
+            'Cierre excepcional autorizado',
+            `Diferencia registrada: ${formatCurrency(last?.difference ?? 0)}`,
+          )
+          close()
+        },
+        onError: (e) => setError(toAppError(e).message),
+      },
+    )
+  }
+
   return (
-    <Dialog
-      open={open}
-      onClose={close}
-      size="sm"
-      title={`Cerrar ${session.number}`}
-      footer={
-        <>
-          <Button variant="secondary" onClick={close}>
-            Cancelar
-          </Button>
-          <Button variant="accent" loading={action.isPending} onClick={submit}>
-            Cerrar caja
-          </Button>
-        </>
-      }
-    >
+    <Dialog open={open} onClose={close} size="lg" title={`Arqueo y cierre · ${session.number}`}>
       <div className="flex flex-col gap-4">
-        <p className="text-sm">
-          Efectivo esperado: <strong className="tabular-nums">{formatCurrency(summary.expectedCash)}</strong>
-        </p>
-        <MoneyField label="Efectivo contado" required value={counted} onChange={setCounted} autoFocus />
-        {diff !== null && (
-          <p className="text-sm">
-            Diferencia: <DifferenceBadge value={String(diff)} />
-          </p>
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <Figure label="Fondo inicial" value={summary.openingCash} />
+          <Figure label="Ingresos" value={summary.cashIn} />
+          <Figure label="Egresos" value={summary.cashOut} />
+          <Figure label="Efectivo esperado" value={summary.expectedCash} strong />
+        </div>
+
+        {attempts.length > 0 && <AttemptsList attempts={attempts} />}
+
+        {matches && (
+          <>
+            <Alert tone="success" title="El efectivo cuadra">
+              Último conteo: {formatCurrency(last!.countedCash)}. Puede cerrar la caja.
+            </Alert>
+            {can('cash.operate') && (
+              <TextareaField
+                label="Observaciones (opcional)"
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+              />
+            )}
+            {can('cash.operate') && (
+              <Button
+                variant="accent"
+                icon={<Lock className="size-4" />}
+                loading={closeAction.isPending}
+                onClick={submitClose}
+              >
+                Cerrar caja
+              </Button>
+            )}
+          </>
         )}
-        <TextareaField label="Observaciones" value={notes} onChange={(e) => setNotes(e.target.value)} />
+
+        {last !== null && !upToDate && (
+          <Alert tone="warning" title="Hubo movimientos después del último conteo">
+            Cuente de nuevo: el efectivo esperado cambió a {formatCurrency(summary.expectedCash)}.
+          </Alert>
+        )}
+
+        {pending && (
+          <Alert
+            tone="danger"
+            title={`${Number(last!.difference) < 0 ? 'Faltante' : 'Sobrante'} de ${formatCurrency(Math.abs(Number(last!.difference)))}: la caja no se puede cerrar de forma normal`}
+          >
+            <p className="mt-1 text-sm">Justificación del responsable: «{last!.justification}»</p>
+            <p className="mt-1 text-sm">
+              {can('cash.authorize')
+                ? 'Como administrador puede autorizar un cierre excepcional; la diferencia real queda registrada.'
+                : 'Un administrador debe autorizar un cierre excepcional. La alerta ya quedó registrada.'}
+            </p>
+          </Alert>
+        )}
+        {pending && can('cash.authorize') && (
+          <div className="flex flex-col gap-3 rounded-xl border border-line p-3">
+            <TextareaField
+              label="Motivo de la autorización"
+              required
+              hint="Mínimo 10 caracteres. Queda en la bitácora junto con su nombre y la fecha."
+              value={authNote}
+              onChange={(e) => setAuthNote(e.target.value)}
+            />
+            <Button
+              variant="accent"
+              icon={<ShieldCheck className="size-4" />}
+              loading={authorize.isPending}
+              onClick={submitAuthorize}
+            >
+              Autorizar cierre excepcional
+            </Button>
+          </div>
+        )}
+
+        {!matches && !pending && can('cash.operate') && (
+          <div className="flex flex-col gap-3 rounded-xl border border-line p-3">
+            <p className="text-sm font-semibold">
+              {isRecount ? `Reconteo (conteo ${attempts.length + 1})` : 'Conteo del efectivo'}
+            </p>
+            {needsRecount && (
+              <Alert tone="warning" title={`Diferencia de ${formatCurrency(Number(last!.difference))}`}>
+                Cuente el efectivo de nuevo. Si la diferencia persiste, escriba la justificación.
+              </Alert>
+            )}
+            {byDenomination ? (
+              <DenominationCounter qty={qty} onChange={setQty} total={denominationTotal} />
+            ) : (
+              <MoneyField label="Efectivo contado" required value={counted} onChange={setCounted} autoFocus />
+            )}
+            <label className="flex items-center gap-2 text-sm text-ink-700">
+              <input
+                type="checkbox"
+                checked={byDenomination}
+                onChange={(e) => setByDenomination(e.target.checked)}
+                className="size-4 accent-teal-700"
+              />
+              Contar por denominaciones (opcional)
+            </label>
+            {diff !== null && (
+              <p className="text-sm">
+                Diferencia con lo esperado: <DifferenceBadge value={String(diff)} />
+              </p>
+            )}
+            {isRecount && diff !== null && diff !== 0 && (
+              <TextareaField
+                label="Justificación de la diferencia"
+                required
+                hint="Mínimo 10 caracteres. Explique qué pudo pasar."
+                value={justification}
+                onChange={(e) => setJustification(e.target.value)}
+              />
+            )}
+            <Button icon={<Calculator className="size-4" />} loading={count.isPending} onClick={submitCount}>
+              {isRecount ? 'Registrar reconteo' : 'Registrar conteo'}
+            </Button>
+          </div>
+        )}
+
+        {!can('cash.operate') && !pending && (
+          <p className="text-sm text-ink-500">Su perfil puede consultar el arqueo, pero no registrarlo.</p>
+        )}
         {error && (
           <p role="alert" className="text-sm font-medium text-rose-700">
             {error}
@@ -474,6 +767,79 @@ function CloseDialog({
         )}
       </div>
     </Dialog>
+  )
+}
+
+function Figure({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
+  return (
+    <div className={`min-w-0 rounded-xl border p-2.5 ${strong ? 'border-teal-300 bg-teal-50' : 'border-line'}`}>
+      <p className="text-xs text-ink-500">{label}</p>
+      <p className="font-display text-base font-semibold tabular-nums break-words">{formatCurrency(value)}</p>
+    </div>
+  )
+}
+
+function AttemptsList({ attempts }: { attempts: CashCountAttempt[] }) {
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full min-w-[26rem] text-sm" aria-label="Conteos de la caja">
+        <thead>
+          <tr className="border-b-2 border-ink-200 text-left text-xs tracking-wide text-ink-600 uppercase">
+            <th className="py-1">Conteo</th>
+            <th className="py-1 text-right">Contado</th>
+            <th className="py-1 text-right">Diferencia</th>
+            <th className="py-1 pl-3">Quién · cuándo</th>
+          </tr>
+        </thead>
+        <tbody>
+          {attempts.map((a) => (
+            <tr key={a.attemptNo} className="border-b border-ink-100 align-top">
+              <td className="py-1">{a.attemptNo}</td>
+              <td className="py-1 text-right tabular-nums">{formatCurrency(a.countedCash)}</td>
+              <td className="py-1 text-right">
+                <DifferenceBadge value={a.difference} />
+              </td>
+              <td className="py-1 pl-3 text-xs text-ink-600">
+                {a.countedBy ?? '—'} · {formatDateTime(a.countedAt)}
+                {a.justification && <span className="block text-ink-700">«{a.justification}»</span>}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+function DenominationCounter({
+  qty,
+  onChange,
+  total,
+}: {
+  qty: Record<number, string>
+  onChange: (q: Record<number, string>) => void
+  total: number
+}) {
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+        {DENOMINATIONS.map((d) => (
+          <label key={d} className="flex flex-col gap-1 text-xs font-medium text-ink-700">
+            C$ {d.toLocaleString('es-NI', { minimumFractionDigits: d < 1 ? 2 : 0 })}
+            <input
+              inputMode="numeric"
+              aria-label={`Cantidad de C$ ${d}`}
+              className="h-10 rounded-lg border border-line bg-surface px-2 text-right text-sm tabular-nums"
+              value={qty[d] ?? ''}
+              onChange={(e) => onChange({ ...qty, [d]: e.target.value.replace(/\D/g, '') })}
+            />
+          </label>
+        ))}
+      </div>
+      <p className="text-sm">
+        Total contado: <strong className="tabular-nums">{formatCurrency(total)}</strong>
+      </p>
+    </div>
   )
 }
 
@@ -503,7 +869,10 @@ function ClosedDialog({ session, onClose }: { session: CashSession | null; onClo
 
 function CashReport({ session }: { session: CashSession }) {
   const summary = session.summary
+  const detail = useCashDetail(session.id)
+  const info: CashSessionDetail | undefined = detail.data
   const difference = Number(session.difference ?? 0)
+  const kindLabel = difference === 0 ? 'Cuadrada' : difference < 0 ? 'Faltante' : 'Sobrante'
   return (
     <PrintDocument
       title="Arqueo de caja"
@@ -512,42 +881,67 @@ function CashReport({ session }: { session: CashSession }) {
       meta={[
         { label: 'Sucursal', value: session.branchName },
         { label: 'Estado', value: session.status === 'cerrada' ? 'Cerrada' : 'Abierta' },
+        ...(info?.openedBy ? [{ label: 'Abrió', value: info.openedBy }] : []),
+        ...(info?.closedBy ? [{ label: 'Contó y cerró', value: info.closedBy }] : []),
       ]}
+      status={
+        session.closeKind === 'excepcional'
+          ? `CIERRE EXCEPCIONAL · ${kindLabel.toUpperCase()} ${formatCurrency(Math.abs(difference))}`
+          : undefined
+      }
     >
+      <DocumentKpis
+        columns={3}
+        items={[
+          { label: 'Fondo inicial', value: formatCurrency(summary?.openingCash ?? 0) },
+          { label: 'Ingresos en efectivo', value: formatCurrency(summary?.cashIn ?? 0) },
+          { label: 'Egresos en efectivo', value: formatCurrency(summary?.cashOut ?? 0) },
+          { label: 'Efectivo esperado', value: formatCurrency(session.expectedCash), strong: true },
+          { label: 'Efectivo contado', value: formatCurrency(session.countedCash), strong: true },
+          { label: `Diferencia · ${kindLabel}`, value: formatCurrency(session.difference), strong: true },
+        ]}
+      />
       {summary && (
-        <>
-          <DocumentKpis
-            items={[
-              { label: 'Fondo inicial', value: formatCurrency(summary.openingCash) },
-              { label: 'Entradas de efectivo', value: formatCurrency(summary.cashIn) },
-              { label: 'Salidas de efectivo', value: formatCurrency(summary.cashOut) },
-              { label: 'Efectivo esperado', value: formatCurrency(summary.expectedCash), strong: true },
-            ]}
-          />
+        <div className="doc-tables grid gap-4">
           <SummaryTables summary={summary} />
-        </>
+        </div>
       )}
-      <section className="break-inside-avoid">
-        <h3 className="mb-1 text-sm font-semibold text-ink-900">Cierre</h3>
-        <table className="w-full max-w-md text-sm">
-          <tbody>
-            <tr className="border-b border-ink-200">
-              <td className="py-1 text-ink-600">Efectivo esperado</td>
-              <td className="num py-1 text-right tabular-nums">{formatCurrency(session.expectedCash)}</td>
-            </tr>
-            <tr className="border-b border-ink-200">
-              <td className="py-1 text-ink-600">Efectivo contado</td>
-              <td className="num py-1 text-right tabular-nums">{formatCurrency(session.countedCash)}</td>
-            </tr>
-            <tr className="border-t-2 border-ink-900 font-bold">
-              <td className="py-1">Diferencia {difference > 0 ? '(sobrante)' : difference < 0 ? '(faltante)' : ''}</td>
-              <td className="num py-1 text-right tabular-nums">{formatCurrency(session.difference)}</td>
-            </tr>
-          </tbody>
-        </table>
-        {session.notes && <p className="mt-2 text-xs text-ink-700">Observaciones: {session.notes}</p>}
-      </section>
-      <div className="mt-10 grid grid-cols-2 gap-10 text-center text-xs text-ink-700 break-inside-avoid">
+      {info && info.attempts.length > 0 && (
+        <section className="break-inside-avoid">
+          <h3 className="mb-1 text-sm font-semibold text-ink-900">Conteos registrados</h3>
+          <AttemptsList attempts={info.attempts} />
+        </section>
+      )}
+      {info?.finalDenominations && info.finalDenominations.length > 0 && (
+        <section className="break-inside-avoid">
+          <h3 className="mb-1 text-sm font-semibold text-ink-900">Conteo final por denominaciones</h3>
+          <SimpleTable
+            title=""
+            headers={['Denominación', 'Cantidad', 'Subtotal']}
+            rows={info.finalDenominations.map((d) => [
+              `C$ ${d.value}`,
+              String(d.qty),
+              formatCurrency(round2(d.value * d.qty)),
+            ])}
+          />
+        </section>
+      )}
+      {info?.closeKind === 'excepcional' && (
+        <section className="break-inside-avoid rounded-md border-2 border-ink-900 p-3 text-sm">
+          <h3 className="font-semibold text-ink-900">Autorización del cierre excepcional</h3>
+          <p>
+            Autorizó: <strong>{info.authorizedBy ?? '—'}</strong>
+            {info.authorizedAt ? ` · ${formatDateTime(info.authorizedAt)}` : ''}
+          </p>
+          <p className="mt-1">Motivo: {info.exceptionNote}</p>
+          <p className="mt-1 text-xs text-ink-600">
+            La diferencia real queda registrada y no se modifica: {kindLabel.toLowerCase()} de{' '}
+            {formatCurrency(Math.abs(difference))}.
+          </p>
+        </section>
+      )}
+      {session.notes && <p className="text-xs text-ink-700">Observaciones: {session.notes}</p>}
+      <div className="mt-10 grid grid-cols-2 gap-10 text-center text-xs break-inside-avoid text-ink-700">
         <p className="border-t border-ink-500 pt-1">Entregó</p>
         <p className="border-t border-ink-500 pt-1">Revisó</p>
       </div>

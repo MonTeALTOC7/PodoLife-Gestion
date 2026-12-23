@@ -815,13 +815,25 @@ export function createQaOperations(
           countedBy: io.actor().name,
           countedAt: now(),
         })
-        log(s!.id, 'conteo', { attempt_no: no, counted_cash: input.countedCash, expected_cash: expected, difference: diff })
+        log(s!.id, 'conteo', {
+          attempt_no: no,
+          counted_cash: input.countedCash,
+          expected_cash: expected,
+          difference: diff,
+        })
         const alert = alerts().find((a) => a.sessionId === s!.id)
         let status: CashCountResult['status']
         if (diff !== 0) {
           const kind = diff < 0 ? 'faltante' : 'sobrante'
           if (!alert) {
-            alerts().push({ sessionId: s!.id, kind, amount: diff, status: 'pendiente', detail: justification, createdAt: now() })
+            alerts().push({
+              sessionId: s!.id,
+              kind,
+              amount: diff,
+              status: 'pendiente',
+              detail: justification,
+              createdAt: now(),
+            })
             log(s!.id, 'alerta', { difference: diff })
           } else {
             Object.assign(alert, { kind, amount: diff, status: 'pendiente', detail: justification ?? alert.detail })
@@ -860,7 +872,8 @@ export function createQaOperations(
             `La caja tiene una diferencia de ${last!.difference}: no se puede cerrar de forma normal. Recuente y justifique; un administrador debe autorizar el cierre excepcional.`,
           )
         }
-        if (last!.expectedCash !== sum.expectedCash) fail('Hubo movimientos después del último conteo: cuente de nuevo.')
+        if (last!.expectedCash !== sum.expectedCash)
+          fail('Hubo movimientos después del último conteo: cuente de nuevo.')
         Object.assign(s!, {
           status: 'cerrada',
           closedAt: now(),
@@ -888,9 +901,11 @@ export function createQaOperations(
           .filter((a) => a.sessionId === s!.id)
           .at(-1)
         if (!last || Number(last.difference) === 0) fail('No hay una diferencia pendiente de autorización.')
-        if (last!.attemptNo < 2 || (last!.justification ?? '').length < 10) fail('Falta el reconteo con su justificación.')
+        if (last!.attemptNo < 2 || (last!.justification ?? '').length < 10)
+          fail('Falta el reconteo con su justificación.')
         const sum = summary(s!)
-        if (last!.expectedCash !== sum.expectedCash) fail('Hubo movimientos después del último conteo: cuente de nuevo.')
+        if (last!.expectedCash !== sum.expectedCash)
+          fail('Hubo movimientos después del último conteo: cuente de nuevo.')
         Object.assign(s!, {
           status: 'cerrada',
           closedAt: now(),
@@ -936,7 +951,11 @@ export function createQaOperations(
           admin && alert
             ? { kind: alert.kind, amount: money(alert.amount), status: alert.status, createdAt: alert.createdAt }
             : null,
-        audit: admin ? audit().filter((e) => e.sessionId === sessionId).map(({ sessionId: _s, ...e }) => e) : null,
+        audit: admin
+          ? audit()
+              .filter((e) => e.sessionId === sessionId)
+              .map(({ sessionId: _s, ...e }) => e)
+          : null,
       } satisfies CashSessionDetail
     },
     async cashAlerts() {

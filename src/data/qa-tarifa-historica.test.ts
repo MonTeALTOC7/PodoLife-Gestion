@@ -47,7 +47,7 @@ const charge = (appointmentId: string, price: number): SaleInput => ({
 
 describe('tarifa histórica al cobrar una atención atrasada', () => {
   it('sugiere la tarifa del día de la atención aunque hoy rija otra', async () => {
-    const g = createQaGateway()
+    const g = createQaGateway({ assumeAdmin: true })
     const appt = await g.agenda.appointment('qa-c1')
     const day = clinicParts(appt.startsAt).dateKey
     // Subida de precio vigente desde HOY: la atención de ayer conserva la tarifa anterior.
@@ -59,7 +59,7 @@ describe('tarifa histórica al cobrar una atención atrasada', () => {
   })
 
   it('cobra al precio histórico: venta y comisión en la fecha del cobro, ligadas a la atención', async () => {
-    const g = await withServiceRule(createQaGateway())
+    const g = await withServiceRule(createQaGateway({ assumeAdmin: true }))
     await g.catalog.setServicePrice('qa-sv1', 150, today)
     await g.operations.openCash({ branchId: 'qa-b1', openingCash: 0 })
     const appt = await g.agenda.appointment('qa-c1')
@@ -82,7 +82,7 @@ describe('tarifa histórica al cobrar una atención atrasada', () => {
   })
 
   it('el precio sigue siendo ajustable: se registra el importe autorizado', async () => {
-    const g = await withServiceRule(createQaGateway())
+    const g = await withServiceRule(createQaGateway({ assumeAdmin: true }))
     await g.catalog.setServicePrice('qa-sv1', 150, today)
     await g.operations.openCash({ branchId: 'qa-b1', openingCash: 0 })
     const id = await g.commerce.confirmSale(charge('qa-c1', 120))
@@ -93,7 +93,7 @@ describe('tarifa histórica al cobrar una atención atrasada', () => {
   })
 
   it('una venta sin cita no lleva fecha de atención', async () => {
-    const g = await withServiceRule(createQaGateway())
+    const g = await withServiceRule(createQaGateway({ assumeAdmin: true }))
     await g.operations.openCash({ branchId: 'qa-b1', openingCash: 0 })
     const id = await g.commerce.confirmSale({ ...charge('qa-c1', 100), appointmentId: null, patientId: 'qa-pt1' })
     const rows = (await g.commerce.commissions({ from: today, to: today })).filter((x) => x.saleId === id)
@@ -105,7 +105,7 @@ describe('tarifa histórica al cobrar una atención atrasada', () => {
 describe('atenciones de más de 180 días', () => {
   /** Inserta en el estado QA guardado una atención finalizada de hace 400 días (fuera del Inicio). */
   async function withOldAttention() {
-    createQaGateway()
+    createQaGateway({ assumeAdmin: true })
     const key = Object.keys(sessionStorage).find((k) => k.startsWith('podolife-qa-state'))!
     const state = JSON.parse(sessionStorage.getItem(key)!)
     const base = state.agenda.appointments.find((a: { id: string }) => a.id === 'qa-c1')
@@ -118,7 +118,7 @@ describe('atenciones de más de 180 días', () => {
     })
     sessionStorage.setItem(key, JSON.stringify(state))
     window.history.replaceState(null, '', '/')
-    return createQaGateway()
+    return createQaGateway({ assumeAdmin: true })
   }
 
   it('no aparecen en el Inicio, pero el expediente las lista y se cobran a la tarifa de su fecha', async () => {
