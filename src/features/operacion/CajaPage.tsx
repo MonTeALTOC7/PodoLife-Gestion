@@ -771,7 +771,7 @@ function Figure({ label, value, strong }: { label: string; value: string; strong
 
 function AttemptsList({ attempts }: { attempts: CashCountAttempt[] }) {
   return (
-    <div className="overflow-x-auto">
+    <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Conteos de la caja (desplazable)">
       <table className="w-full min-w-[26rem] text-sm" aria-label="Conteos de la caja">
         <thead>
           <tr className="border-b-2 border-ink-200 text-left text-xs tracking-wide text-ink-600 uppercase">

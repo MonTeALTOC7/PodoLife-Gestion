@@ -1,0 +1,80 @@
+import { expect, test, type Page } from '@playwright/test'
+import { expectNoHorizontalOverflow, isPhone, login, trackConsole } from './helpers'
+
+const RECEPCION = 'recepcion@qa.podolife.test'
+const TECNICO = 'tecnico@qa.podolife.test'
+
+const NO_DISPONIBLE = 'Esta pantalla no está disponible para su perfil'
+
+async function visit(page: Page, path: string) {
+  await page.goto(path)
+}
+
+test('recepción: opera agenda, ventas y caja, pero no salarios, finanzas ni configuración sensible', async ({
+  page,
+}, info) => {
+  const errors = trackConsole(page)
+  await login(page, 'demo', RECEPCION)
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+  // Acceso directo por URL a pantallas protegidas.
+  for (const path of ['/planilla', '/personal', '/reportes', '/gastos', '/compras']) {
+    await visit(page, path)
+    await expect(page.getByText(NO_DISPONIBLE)).toBeVisible()
+  }
+  await visit(page, '/configuracion/usuarios')
+  await expect(page.getByRole('heading', { name: 'Usuarios y perfiles' })).toHaveCount(0)
+  await visit(page, '/configuracion/clinica')
+  await expect(page).toHaveURL(/\/configuracion\/cuenta/)
+  // Pantallas permitidas.
+  for (const path of ['/agenda', '/pacientes', '/ventas', '/caja', '/inventario']) {
+    await visit(page, path)
+    await expect(page.getByText(NO_DISPONIBLE)).toHaveCount(0)
+  }
+  // El Inicio no muestra finanzas.
+  await visit(page, '/')
+  await expect(page.getByText('Resumen del período')).toHaveCount(0)
+  await expectNoHorizontalOverflow(page)
+  if (!isPhone(info)) {
+    await expect(page.getByRole('link', { name: 'Personal' })).toHaveCount(0)
+    await expect(page.getByRole('link', { name: 'Reportes' })).toHaveCount(0)
+  }
+  expect(errors).toEqual([])
+})
+
+test('técnico: ve agenda y pacientes, escribe notas clínicas, pero no caja, ventas ni finanzas', async ({ page }) => {
+  await login(page, 'demo', TECNICO)
+  for (const path of ['/caja', '/ventas', '/gastos', '/planilla', '/inventario']) {
+    await visit(page, path)
+    await expect(page.getByText(NO_DISPONIBLE)).toBeVisible()
+  }
+  await visit(page, '/pacientes/qa-pt1')
+  await expect(page.getByRole('region', { name: 'Notas clínicas' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Editar' })).toHaveCount(0)
+  await expect(page.getByRole('region', { name: 'Historial de ventas' })).toHaveCount(0)
+})
+
+test('usuario sin perfil no entra; el administrador gestiona perfiles y ve la matriz', async ({ page }) => {
+  await page.goto('/?qa=demo')
+  await page.getByLabel('Correo electrónico').fill('sinacceso@qa.podolife.test')
+  await page.getByLabel(/^Contraseña/).fill('qa-podolife')
+  await page.getByRole('button', { name: 'Ingresar' }).click()
+  await expect(page.getByRole('heading', { name: 'Acceso no autorizado' })).toBeVisible()
+
+  await page.evaluate(() => sessionStorage.clear())
+  await login(page)
+  await page.goto('/configuracion/usuarios')
+  await expect(page.getByRole('heading', { name: 'Usuarios y perfiles' })).toBeVisible()
+  await expect(page.getByText('Cuenta administradora').filter({ visible: true }).first()).toBeVisible()
+  await expect(page.getByRole('table', { name: 'Permisos por perfil' })).toBeVisible()
+  await page.getByRole('button', { name: 'Asignar perfil' }).click()
+  const d = page.getByRole('dialog', { name: 'Asignar perfil' })
+  await d.getByLabel('Correo de la cuenta').fill('nadie@qa.podolife.test')
+  await d.getByLabel('Nombre visible').fill('Nadie')
+  await d.getByRole('button', { name: 'Asignar' }).click()
+  await expect(d.getByRole('alert')).toContainText('Supabase Auth')
+  await d.getByLabel('Correo de la cuenta').fill('nuevo@qa.podolife.test')
+  await d.getByLabel('Nombre visible').fill('Auxiliar Nuevo')
+  await d.getByRole('button', { name: 'Asignar' }).click()
+  await expect(page.getByText('Auxiliar Nuevo').filter({ visible: true }).first()).toBeVisible()
+  await expectNoHorizontalOverflow(page)
+})
