@@ -7,7 +7,7 @@ cd "$(dirname "$0")/../.."
 
 if ! npx supabase status >/dev/null 2>&1; then
   echo "Iniciando la pila local de Supabase…"
-  npx supabase start -x storage-api,imgproxy,mailpit,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
+  npx supabase start -x storage-api,imgproxy,mailpit,postgres-meta,studio,logflare,vector,supavisor
 fi
 npx supabase db reset --local >/dev/null
 echo "✓ Migraciones aplicadas sobre base local limpia"

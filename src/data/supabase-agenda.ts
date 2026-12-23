@@ -272,7 +272,7 @@ export function createSupabasePatients(client: SupabaseClient, pageSize = DEFAUL
       )
     },
     async addNote(input) {
-      const { data: userData } = await client.auth.getUser()
+      // Autor y fecha los fija la base: no se envían.
       const id = await run<{ id: string }>(
         client
           .from('patient_visit_notes')
@@ -283,7 +283,6 @@ export function createSupabasePatients(client: SupabaseClient, pageSize = DEFAUL
             body: input.body,
             follow_up_on: input.followUpOn ?? null,
             corrects_id: input.correctsId ?? null,
-            author_id: userData.user?.id,
           })
           .select('id')
           .single(),

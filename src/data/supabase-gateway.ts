@@ -1,6 +1,6 @@
 import { createClient, type SupabaseClient, type User } from '@supabase/supabase-js'
 import type { SupabaseClientConfig } from '@/config/env'
-import type { Access, AppUser } from '@/types/access'
+import { ROLE_PERMISSIONS, type Access, type AppUser } from '@/types/access'
 import { clinicDateKey } from '@/lib/format'
 import type {
   Branch,
@@ -173,6 +173,16 @@ export function createSupabaseGateway(
   const client = createClient(config.url, config.publishableKey, {
     auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
   })
+  /** Función Edge «admin-usuarios»: la clave de servicio vive solo en el servidor. */
+  async function adminFunction(body: Record<string, unknown>): Promise<Row | 'unavailable'> {
+    const { data, error } = await client.functions.invoke<Row>('admin-usuarios', { body })
+    if (!error) return data ?? {}
+    const response = (error as { context?: unknown }).context
+    if (!(response instanceof Response) || response.status === 404) return 'unavailable'
+    const payload = (await response.json().catch(() => ({}))) as { error?: string }
+    const kind = response.status === 403 ? 'forbidden' : response.status === 409 ? 'duplicate' : 'invalid'
+    throw new AppError(kind, payload.error ?? 'No se pudo completar la operación.')
+  }
   client.auth.onAuthStateChange((event) => {
     if (event !== 'PASSWORD_RECOVERY') return
     recoveryPending = true
@@ -222,13 +232,27 @@ export function createSupabaseGateway(
         return value === true
       },
       async access() {
-        const r = await run<Row>(client.rpc('my_access'))
+        const { data, error } = await client.rpc('my_access')
+        if (error) {
+          // La aplicación se publicó antes de actualizar la base: solo entra el administrador, como antes.
+          if (error.code !== 'PGRST202') throw toAppError(error)
+          if ((await run<boolean>(client.rpc('is_admin'))) !== true) return null
+          const { data: session } = await client.auth.getSession()
+          return {
+            userId: session.session?.user.id ?? '',
+            role: 'administrador',
+            displayName: 'Administrador',
+            permissions: ROLE_PERMISSIONS.administrador,
+          }
+        }
+        const r = data as Row
         if (!r.role) return null
         return {
           userId: String(r.user_id),
           role: r.role as Access['role'],
           displayName: String(r.display_name ?? ''),
           permissions: (r.permissions as Access['permissions']) ?? [],
+          staffId: r.staff_id ? String(r.staff_id) : null,
         }
       },
       async requestPasswordReset(email, redirectTo) {
@@ -277,6 +301,15 @@ export function createSupabaseGateway(
           }),
         )
       },
+      async create(input) {
+        const failed = await adminFunction({ action: 'create', ...input })
+        if (failed === 'unavailable') {
+          throw new AppError(
+            'unknown',
+            'La función de alta de usuarios todavía no está publicada en el servidor. Use «Cuenta existente».',
+          )
+        }
+      },
       async assign(input) {
         await run(
           client.rpc('assign_app_user', {
@@ -288,7 +321,11 @@ export function createSupabaseGateway(
         )
       },
       async setActive(userId, active) {
+        const result = await adminFunction({ action: 'set-active', userId, active })
+        if (result !== 'unavailable') return { loginUpdated: result.loginUpdated === true }
+        // Sin la función, la base igualmente corta (o devuelve) el acceso a los datos.
         await run(client.rpc('set_app_user_active', { p_user_id: userId, p_active: active }))
+        return { loginUpdated: false }
       },
     },
     settings: {

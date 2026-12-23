@@ -524,6 +524,9 @@ function CloseDialog({
   const detail = useCashDetail(open ? session.id : null)
   const attempts = detail.data?.attempts ?? []
   const last = attempts.at(-1) ?? null
+  const authorizationMode = detail.data?.authorizationMode ?? null
+  const soleAdmin = authorizationMode === 'unico_administrador'
+  const noteMinimum = soleAdmin ? 30 : 10
   const [counted, setCounted] = useState('')
   const [byDenomination, setByDenomination] = useState(false)
   const [qty, setQty] = useState<Record<number, string>>({})
@@ -532,6 +535,7 @@ function CloseDialog({
   const [authNote, setAuthNote] = useState('')
   const [error, setError] = useState<string | null>(null)
   const toast = useToast()
+  const [soleAdminAck, setSoleAdminAck] = useState(false)
   const request = useRequestId()
   const count = useCommerceAction((g, v: Parameters<typeof g.operations.submitCashCount>[0]) =>
     g.operations.submitCashCount(v),
@@ -539,7 +543,7 @@ function CloseDialog({
   const closeAction = useCommerceAction((g, v: { sessionId: string; notes: string | null }) =>
     g.operations.closeCash(v),
   )
-  const authorize = useCommerceAction((g, v: { sessionId: string; note: string }) =>
+  const authorize = useCommerceAction((g, v: { sessionId: string; note: string; singleAdmin: boolean }) =>
     g.operations.authorizeCashException(v),
   )
   const expected = Number(summary.expectedCash)
@@ -563,6 +567,7 @@ function CloseDialog({
     setJustification('')
     setNotes('')
     setAuthNote('')
+    setSoleAdminAck(false)
     setError(null)
     request.reset()
     onClose()
@@ -611,9 +616,11 @@ function CloseDialog({
   }
   const submitAuthorize = () => {
     setError(null)
-    if (authNote.trim().length < 10) return setError('Escriba el motivo de la autorización (mínimo 10 caracteres).')
+    if (authNote.trim().length < noteMinimum)
+      return setError(`Escriba el motivo de la autorización (mínimo ${noteMinimum} caracteres).`)
+    if (soleAdmin && !soleAdminAck) return setError('Confirme el procedimiento excepcional de único administrador.')
     authorize.mutate(
-      { sessionId: session.id, note: authNote.trim() },
+      { sessionId: session.id, note: authNote.trim(), singleAdmin: soleAdmin },
       {
         onSuccess: () => {
           toast.success(
@@ -683,15 +690,38 @@ function CloseDialog({
             </p>
           </Alert>
         )}
-        {pending && can('cash.authorize') && (
+        {pending && can('cash.authorize') && authorizationMode === 'requiere_otro' && (
+          <Alert tone="warning" title="Debe autorizar otro administrador">
+            Usted participó en el arqueo. Para mantener la separación de funciones, otro administrador debe revisar y
+            autorizar desde su propia cuenta.
+          </Alert>
+        )}
+        {pending && can('cash.authorize') && authorizationMode !== 'requiere_otro' && (
           <div className="flex flex-col gap-3 rounded-xl border border-line p-3">
+            {soleAdmin && (
+              <Alert tone="warning" title="Procedimiento excepcional: un solo administrador">
+                Usted contó el efectivo y no hay otro administrador que autorice. El cierre quedará marcado como
+                autorizado por quien contó, para revisión posterior.
+              </Alert>
+            )}
             <TextareaField
               label="Motivo de la autorización"
               required
-              hint="Mínimo 10 caracteres. Queda en la bitácora junto con su nombre y la fecha."
+              hint={`Mínimo ${noteMinimum} caracteres. Queda en la bitácora junto con su nombre y la fecha.`}
               value={authNote}
               onChange={(e) => setAuthNote(e.target.value)}
             />
+            {soleAdmin && (
+              <label className="flex items-start gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  className="mt-1"
+                  checked={soleAdminAck}
+                  onChange={(e) => setSoleAdminAck(e.target.checked)}
+                />
+                Confirmo que verifiqué la diferencia y que se revisará el arqueo impreso con el personal
+              </label>
+            )}
             <Button
               variant="accent"
               icon={<ShieldCheck className="size-4" />}
@@ -915,6 +945,11 @@ function CashReport({ session }: { session: CashSession }) {
             {info.authorizedAt ? ` · ${formatDateTime(info.authorizedAt)}` : ''}
           </p>
           <p className="mt-1">Motivo: {info.exceptionNote}</p>
+          {info.selfAuthorized && (
+            <p className="mt-1 font-semibold">
+              Procedimiento excepcional: autorizó quien participó en el arqueo, por no haber otro administrador.
+            </p>
+          )}
           <p className="mt-1 text-xs text-ink-600">
             La diferencia real queda registrada y no se modifica: {kindLabel.toLowerCase()} de{' '}
             {formatCurrency(Math.abs(difference))}.

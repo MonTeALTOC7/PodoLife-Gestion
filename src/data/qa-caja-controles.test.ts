@@ -166,10 +166,13 @@ describe('perfiles en modo QA', () => {
     const rows = await g.users.list()
     expect(rows[0]).toMatchObject({ role: 'administrador', protected: true })
     await expect(g.users.setActive('qa-admin', false)).rejects.toThrow(/administradora/)
-    await expect(g.users.assign({ email: 'inexistente@x.test', role: 'tecnico', displayName: 'X' })).rejects.toThrow(
-      /Supabase Auth/,
+    await expect(g.users.assign({ email: 'inexistente@x.test', role: 'recepcion', displayName: 'X' })).rejects.toThrow(
+      /No existe una cuenta/,
     )
-    await g.users.assign({ email: 'nuevo@qa.podolife.test', role: 'tecnico', displayName: 'Nuevo técnico' })
+    const tech = { email: 'nuevo@qa.podolife.test', role: 'tecnico' as const, displayName: 'Nuevo técnico' }
+    await expect(g.users.assign(tech)).rejects.toThrow(/ficha de personal/)
+    await expect(g.users.assign({ ...tech, staffId: 'qa-s3' })).rejects.toThrow(/ficha de personal/)
+    await g.users.assign({ ...tech, staffId: 'qa-s2' })
     await g.users.setActive('qa-nuevo', false)
     expect((await g.users.list()).find((u) => u.userId === 'qa-nuevo')?.isActive).toBe(false)
   })
@@ -177,22 +180,96 @@ describe('perfiles en modo QA', () => {
   it('las notas clínicas exigen permiso y solo se agregan', async () => {
     const g = createQaGateway()
     await as(g, QA_RECEPCION_EMAIL)
-    await expect(g.patients.notes('qa-p1')).rejects.toMatchObject({ kind: 'forbidden' })
+    await expect(g.patients.notes('qa-pt1')).rejects.toMatchObject({ kind: 'forbidden' })
     await as(g, QA_TECNICO_EMAIL)
+    const patientId = (await g.patients.list())[0]!.id
     const first = await g.patients.addNote({
-      patientId: 'qa-p1',
+      patientId,
       kind: 'observacion',
       body: 'Onicocriptosis leve en el pie izquierdo',
     })
     await g.patients.addNote({
-      patientId: 'qa-p1',
+      patientId,
       kind: 'observacion',
       body: 'Corrección: es el pie derecho',
       correctsId: first,
     })
-    const notes = await g.patients.notes('qa-p1')
+    const notes = await g.patients.notes(patientId)
     expect(notes).toHaveLength(2)
     expect(notes.every((n) => n.authorName === 'Técnico QA')).toBe(true)
     expect(notes.find((n) => n.id === first)?.body).toBe('Onicocriptosis leve en el pie izquierdo')
+  })
+
+  it('el técnico solo ve su ficha, sus citas y sus pacientes, y no anota en citas de otro paciente', async () => {
+    const g = createQaGateway()
+    await as(g, QA_CREDENTIALS.email)
+    const range = { from: '2000-01-01T00:00:00.000Z', to: '2100-01-01T00:00:00.000Z' }
+    const everything = await g.agenda.appointments(range)
+    const foreign = everything.find((a) => a.staffId !== 'qa-s1')!
+    await as(g, QA_TECNICO_EMAIL)
+    const own = await g.agenda.appointments(range)
+    expect(own.length).toBeGreaterThan(0)
+    expect(own.every((a) => a.staffId === 'qa-s1')).toBe(true)
+    expect((await g.catalog.staff()).map((m) => m.id)).toEqual(['qa-s1'])
+    const assigned = new Set(own.filter((a) => a.status !== 'cancelada').map((a) => a.patientId))
+    expect((await g.patients.list()).map((p) => p.id).sort()).toEqual([...assigned].sort())
+    await expect(g.agenda.appointment(foreign.id)).rejects.toMatchObject({ kind: 'not_found' })
+    const mine = own.find((a) => a.status !== 'cancelada')!
+    const other = own.find((a) => a.patientId !== mine.patientId && a.status !== 'cancelada')
+    const note = { patientId: mine.patientId, kind: 'observacion' as const, body: 'Nota vinculada a una cita' }
+    await expect(g.patients.addNote({ ...note, appointmentId: foreign.id })).rejects.toThrow(/no corresponde/)
+    if (other) await expect(g.patients.addNote({ ...note, appointmentId: other.id })).rejects.toThrow(/no corresponde/)
+    await g.patients.addNote({ ...note, appointmentId: mine.id })
+    // Sin «agenda.write» ni «patients.write»: no agenda, no reprograma y no edita pacientes.
+    await expect(g.agenda.updateDetails(mine.id, mine.version, mine.channel, null)).rejects.toMatchObject({
+      kind: 'forbidden',
+    })
+  })
+
+  it('el administrador crea usuarios que pueden ingresar y los desactiva', async () => {
+    const g = createQaGateway()
+    await as(g, QA_CREDENTIALS.email)
+    const input = { email: 'alta@qa.podolife.test', role: 'recepcion' as const, displayName: 'Alta' }
+    await expect(g.users.create({ ...input, password: 'corta1' })).rejects.toThrow(/10 caracteres/)
+    await g.users.create({ ...input, password: 'Temporal-12345' })
+    await expect(g.users.create({ ...input, password: 'Temporal-12345' })).rejects.toMatchObject({ kind: 'duplicate' })
+    await g.auth.signIn(input.email, 'Temporal-12345')
+    expect((await g.auth.access())?.role).toBe('recepcion')
+    await expect(g.users.create({ ...input, email: 'x@x.test', password: 'Temporal-12345' })).rejects.toMatchObject({
+      kind: 'forbidden',
+    })
+    await as(g, QA_CREDENTIALS.email)
+    const id = (await g.users.list()).find((u) => u.email === input.email)!.userId
+    await g.users.setActive(id, false)
+    await expect(g.auth.signIn(input.email, 'Temporal-12345')).rejects.toMatchObject({ kind: 'auth' })
+  })
+})
+
+describe('separación entre arqueo y autorización en modo QA', () => {
+  it('quien contó no autoriza si hay otro administrador; si es el único, sigue el procedimiento excepcional', async () => {
+    const g = createQaGateway()
+    await as(g, QA_CREDENTIALS.email)
+    const open = async () => {
+      const id = await g.operations.openCash({ branchId: 'qa-b1', openingCash: 100 })
+      await g.operations.submitCashCount(count(id, 90))
+      await g.operations.submitCashCount(count(id, 90, 'Faltante sin comprobante'))
+      return id
+    }
+    const first = await open()
+    expect((await g.operations.cashDetail(first)).authorizationMode).toBe('unico_administrador')
+    const note = 'No hay otro administrador; verifiqué el faltante con el personal'
+    await expect(g.operations.authorizeCashException({ sessionId: first, note })).rejects.toThrow(/No hay otro/)
+    await g.operations.authorizeCashException({ sessionId: first, note, singleAdmin: true })
+    expect(await g.operations.cashDetail(first)).toMatchObject({ selfAuthorized: true, authorizationMode: null })
+
+    await g.users.assign({ email: 'nuevo@qa.podolife.test', role: 'administrador', displayName: 'Segunda' })
+    const second = await open()
+    expect((await g.operations.cashDetail(second)).authorizationMode).toBe('requiere_otro')
+    await expect(g.operations.authorizeCashException({ sessionId: second, note, singleAdmin: true })).rejects.toThrow(
+      /otro administrador debe autorizar/,
+    )
+    await as(g, 'nuevo@qa.podolife.test')
+    await g.operations.authorizeCashException({ sessionId: second, note: 'Revisado por una segunda persona' })
+    expect((await g.operations.cashDetail(second)).selfAuthorized).toBe(false)
   })
 })

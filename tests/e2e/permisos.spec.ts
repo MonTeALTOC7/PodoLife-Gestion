@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { expectNoHorizontalOverflow, isPhone, login, trackConsole } from './helpers'
+import { expectAccessible, expectNoHorizontalOverflow, isPhone, login, trackConsole } from './helpers'
 
 const RECEPCION = 'recepcion@qa.podolife.test'
 const TECNICO = 'tecnico@qa.podolife.test'
@@ -50,6 +50,15 @@ test('técnico: ve agenda y pacientes, escribe notas clínicas, pero no caja, ve
   await visit(page, '/pacientes/qa-pt1')
   await expect(page.getByRole('region', { name: 'Notas clínicas' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Editar' })).toHaveCount(0)
+  await expect(page.getByRole('link', { name: 'Agendar cita' })).toHaveCount(0)
+  // Sin permiso de escritura no se ofrecen altas; la lista trae solo sus pacientes asignados.
+  await visit(page, '/pacientes')
+  await expect(page.getByRole('button', { name: 'Registrar paciente' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /^Editar / })).toHaveCount(0)
+  await expect(page.getByText('Paciente Demo Dos')).toHaveCount(0)
+  await visit(page, '/agenda')
+  await expect(page.getByRole('button', { name: /Nueva cita/ })).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'Recordatorios' })).toHaveCount(0)
   await expect(page.getByRole('region', { name: 'Historial de ventas' })).toHaveCount(0)
 })
 
@@ -66,15 +75,30 @@ test('usuario sin perfil no entra; el administrador gestiona perfiles y ve la ma
   await expect(page.getByRole('heading', { name: 'Usuarios y perfiles' })).toBeVisible()
   await expect(page.getByText('Cuenta administradora').filter({ visible: true }).first()).toBeVisible()
   await expect(page.getByRole('table', { name: 'Permisos por perfil' })).toBeVisible()
-  await page.getByRole('button', { name: 'Asignar perfil' }).click()
-  const d = page.getByRole('dialog', { name: 'Asignar perfil' })
+  // Cuenta existente: solo se le asigna perfil.
+  await page.getByRole('button', { name: 'Nuevo usuario' }).click()
+  const d = page.getByRole('dialog', { name: 'Nuevo usuario' })
+  await d.getByLabel('Cuenta existente (solo asignar perfil)').check()
   await d.getByLabel('Correo de la cuenta').fill('nadie@qa.podolife.test')
   await d.getByLabel('Nombre visible').fill('Nadie')
-  await d.getByRole('button', { name: 'Asignar' }).click()
-  await expect(d.getByRole('alert')).toContainText('Supabase Auth')
-  await d.getByLabel('Correo de la cuenta').fill('nuevo@qa.podolife.test')
+  await d.getByRole('button', { name: 'Guardar' }).click()
+  await expect(d.getByRole('alert')).toContainText('No existe una cuenta')
+  await d.getByRole('button', { name: 'Cancelar' }).click()
+
+  // Alta de un técnico: exige la ficha de personal y la contraseña temporal.
+  await page.getByRole('button', { name: 'Nuevo usuario' }).click()
+  await d.getByLabel('Correo de la cuenta').fill('auxiliar@qa.podolife.test')
   await d.getByLabel('Nombre visible').fill('Auxiliar Nuevo')
-  await d.getByRole('button', { name: 'Asignar' }).click()
+  await d.getByLabel('Perfil', { exact: true }).selectOption({ label: 'Técnico' })
+  await d.getByLabel('Contraseña temporal').fill('Temporal-12345')
+  await d.getByRole('button', { name: 'Crear usuario' }).click()
+  await expect(d.getByRole('alert')).toContainText('ficha de personal')
+  await d.getByLabel('Ficha de personal').selectOption({ label: 'Técnico Demo B' })
+  await expectAccessible(page)
+  await d.getByRole('button', { name: 'Crear usuario' }).click()
+  await expect(d).toBeHidden()
   await expect(page.getByText('Auxiliar Nuevo').filter({ visible: true }).first()).toBeVisible()
+  await expectNoHorizontalOverflow(page)
+
   await expectNoHorizontalOverflow(page)
 })

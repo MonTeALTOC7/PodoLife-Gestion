@@ -11,7 +11,8 @@ import { QueryState } from '@/components/ui/QueryState'
 import { useToast } from '@/components/ui/Toast'
 import { toAppError } from '@/data/errors'
 import { useGateway } from '@/data/GatewayContext'
-import { useAppUsers } from '@/data/queries'
+import { useAuth } from '@/auth/AuthContext'
+import { useAppUsers, useStaff } from '@/data/queries'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   PERMISSION_GROUPS,
@@ -24,18 +25,31 @@ import {
 
 const ROLES: Role[] = ['administrador', 'recepcion', 'tecnico']
 
-/** Usuarios y perfiles. Las cuentas se crean en Supabase Auth (sin registro público); aquí se les asigna perfil. */
+/** Usuarios y perfiles. Solo el administrador: crea cuentas, asigna perfiles y desactiva. Sin registro público. */
 export function UsersSection() {
   const users = useAppUsers()
   const gateway = useGateway()
   const qc = useQueryClient()
   const toast = useToast()
-  const [adding, setAdding] = useState(false)
+  const { access } = useAuth()
+  const [editing, setEditing] = useState<AppUser | 'nuevo' | null>(null)
   const toggle = useMutation({
     mutationFn: (v: { userId: string; active: boolean }) => gateway.users.setActive(v.userId, v.active),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['users'] }),
+    onSuccess: (r, v) => {
+      void qc.invalidateQueries({ queryKey: ['users'] })
+      const done = v.active ? 'Usuario reactivado' : 'Usuario desactivado'
+      if (r.loginUpdated) toast.success(done)
+      else
+        toast.success(
+          done,
+          v.active
+            ? 'Recuperó el acceso a los datos. Si no puede ingresar, revise su cuenta en Supabase Auth.'
+            : 'Ya no puede ver datos. El inicio de sesión no se pudo bloquear; revíselo en Supabase Auth.',
+        )
+    },
     onError: (e) => toast.error('No se pudo cambiar el usuario', toAppError(e).message),
   })
+  const locked = (u: AppUser) => u.protected || u.userId === access?.userId
   return (
     <div className="flex flex-col gap-4">
       <Card>
@@ -44,8 +58,8 @@ export function UsersSection() {
           title="Usuarios y perfiles"
           description="Tres perfiles: administrador, recepción/caja y técnico. Los permisos los aplica la base de datos."
           actions={
-            <Button icon={<UserPlus className="size-4" />} onClick={() => setAdding(true)}>
-              Asignar perfil
+            <Button icon={<UserPlus className="size-4" />} onClick={() => setEditing('nuevo')}>
+              Nuevo usuario
             </Button>
           }
         />
@@ -82,27 +96,32 @@ export function UsersSection() {
                 },
               ]}
               actions={(u) =>
-                u.protected ? null : (
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    loading={toggle.isPending}
-                    onClick={() => toggle.mutate({ userId: u.userId, active: !u.isActive })}
-                  >
-                    {u.isActive ? 'Desactivar' : 'Reactivar'}
-                  </Button>
+                locked(u) ? null : (
+                  <span className="flex flex-wrap justify-end gap-2">
+                    <Button variant="secondary" size="sm" onClick={() => setEditing(u)}>
+                      Perfil
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      loading={toggle.isPending && toggle.variables?.userId === u.userId}
+                      onClick={() => toggle.mutate({ userId: u.userId, active: !u.isActive })}
+                    >
+                      {u.isActive ? 'Desactivar' : 'Reactivar'}
+                    </Button>
+                  </span>
                 )
               }
             />
           )}
         </QueryState>
         <p className="border-t border-line px-5 py-3 text-xs text-ink-500">
-          La cuenta administradora original no se modifica desde la aplicación. No hay registro público: cada cuenta
-          nueva la crea el propietario en Supabase Auth y luego se le asigna un perfil aquí.
+          La cuenta administradora original y su propia cuenta no se modifican aquí. No hay registro público: solo un
+          administrador crea cuentas.
         </p>
       </Card>
       <PermissionMatrix />
-      <AssignDialog open={adding} onClose={() => setAdding(false)} />
+      {editing && <UserDialog user={editing === 'nuevo' ? null : editing} onClose={() => setEditing(null)} />}
     </div>
   )
 }
@@ -166,53 +185,77 @@ export function PermissionMatrix() {
   )
 }
 
-function AssignDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+/** Alta de una cuenta (con contraseña temporal) o cambio de perfil de una existente. */
+function UserDialog({ user, onClose }: { user: AppUser | null; onClose: () => void }) {
   const gateway = useGateway()
   const qc = useQueryClient()
   const toast = useToast()
-  const [email, setEmail] = useState('')
-  const [displayName, setDisplayName] = useState('')
-  const [role, setRole] = useState<'recepcion' | 'tecnico'>('recepcion')
+  const staff = useStaff()
+  const [existing, setExisting] = useState(user !== null)
+  const [email, setEmail] = useState(user?.email ?? '')
+  const [displayName, setDisplayName] = useState(user?.displayName ?? '')
+  const [role, setRole] = useState<Role>(user?.role ?? 'recepcion')
+  const [staffId, setStaffId] = useState(user?.staffId ?? '')
+  const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
-  const assign = useMutation({
-    mutationFn: () => gateway.users.assign({ email: email.trim(), role, displayName: displayName.trim() }),
+  const technicians = (staff.data ?? []).filter((m) => m.isTechnician && m.isActive)
+  const save = useMutation({
+    mutationFn: () => {
+      const profile = {
+        email: email.trim(),
+        role,
+        displayName: displayName.trim(),
+        staffId: role === 'tecnico' ? staffId || null : null,
+      }
+      return existing ? gateway.users.assign(profile) : gateway.users.create({ ...profile, password })
+    },
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['users'] })
-      toast.success('Perfil asignado', `${displayName.trim()} · ${ROLE_LABEL[role]}`)
-      close()
+      toast.success(existing ? 'Perfil guardado' : 'Usuario creado', `${displayName.trim()} · ${ROLE_LABEL[role]}`)
+      onClose()
     },
     onError: (e) => setError(toAppError(e).message),
   })
-  const close = () => {
-    setEmail('')
-    setDisplayName('')
-    setRole('recepcion')
+  const submit = () => {
     setError(null)
-    onClose()
+    if (role === 'tecnico' && !staffId) return setError('Vincule el usuario técnico con su ficha de personal.')
+    save.mutate()
   }
   return (
     <Dialog
-      open={open}
-      onClose={close}
+      open
+      onClose={onClose}
       size="sm"
-      title="Asignar perfil"
-      description="La cuenta ya debe existir en Supabase Auth."
+      title={user ? 'Cambiar perfil' : 'Nuevo usuario'}
+      description={
+        existing
+          ? 'Asigna el perfil a una cuenta que ya existe.'
+          : 'Entregue la contraseña temporal en persona; puede cambiarla en Configuración → Mi cuenta.'
+      }
       footer={
         <>
-          <Button variant="secondary" onClick={close}>
+          <Button variant="secondary" onClick={onClose}>
             Cancelar
           </Button>
-          <Button loading={assign.isPending} onClick={() => assign.mutate()}>
-            Asignar
+          <Button loading={save.isPending} onClick={submit}>
+            {existing ? 'Guardar' : 'Crear usuario'}
           </Button>
         </>
       }
     >
       <div className="flex flex-col gap-4">
+        {!user && (
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={existing} onChange={(e) => setExisting(e.target.checked)} />
+            Cuenta existente (solo asignar perfil)
+          </label>
+        )}
         <InputField
           label="Correo de la cuenta"
           type="email"
           required
+          autoComplete="off"
+          readOnly={user !== null}
           value={email}
           onChange={(e) => setEmail(e.target.value)}
         />
@@ -222,10 +265,41 @@ function AssignDialog({ open, onClose }: { open: boolean; onClose: () => void })
           value={displayName}
           onChange={(e) => setDisplayName(e.target.value)}
         />
-        <SelectField label="Perfil" value={role} onChange={(e) => setRole(e.target.value as 'recepcion' | 'tecnico')}>
-          <option value="recepcion">{ROLE_LABEL.recepcion}</option>
-          <option value="tecnico">{ROLE_LABEL.tecnico}</option>
+        <SelectField label="Perfil" value={role} onChange={(e) => setRole(e.target.value as Role)}>
+          {ROLES.map((r) => (
+            <option key={r} value={r}>
+              {ROLE_LABEL[r]}
+            </option>
+          ))}
         </SelectField>
+        <p className="-mt-2 text-xs text-ink-500">{ROLE_DESCRIPTION[role]}</p>
+        {role === 'tecnico' && (
+          <SelectField
+            label="Ficha de personal"
+            required
+            hint="Verá solo las citas y pacientes de esta persona."
+            value={staffId}
+            onChange={(e) => setStaffId(e.target.value)}
+          >
+            <option value="">Seleccione…</option>
+            {technicians.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.fullName}
+              </option>
+            ))}
+          </SelectField>
+        )}
+        {!existing && (
+          <InputField
+            label="Contraseña temporal"
+            type="password"
+            required
+            autoComplete="new-password"
+            hint="Al menos 10 caracteres, con letras y números."
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+          />
+        )}
         {error && <Alert tone="danger">{error}</Alert>}
       </div>
     </Dialog>

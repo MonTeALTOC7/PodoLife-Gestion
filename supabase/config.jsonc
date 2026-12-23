@@ -1,4 +1,9 @@
 {
+  // Alta y desactivación de usuarios. verify_jwt = false: la función valida la sesión contra la base
+  // (funciona con claves simétricas y asimétricas) y exige el permiso «users.manage».
+  "functions": {
+    "admin-usuarios": { "verify_jwt": false },
+  },
   "$schema": "https://supabase.com/schemas/config/v1.json",
   // For detailed configuration reference documentation, visit:
   // https://supabase.com/docs/guides/local-development/cli/config

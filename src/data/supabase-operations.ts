@@ -343,8 +343,14 @@ export function createSupabaseOperations(client: SupabaseClient): OperationsGate
     async closeCash({ sessionId, notes }) {
       await run(client.rpc('close_cash_session', { p_session_id: sessionId, p_notes: notes ?? null }))
     },
-    async authorizeCashException({ sessionId, note }) {
-      await run(client.rpc('authorize_cash_exception_close', { p_session_id: sessionId, p_authorization_note: note }))
+    async authorizeCashException({ sessionId, note, singleAdmin }) {
+      await run(
+        client.rpc('authorize_cash_exception_close', {
+          p_session_id: sessionId,
+          p_authorization_note: note,
+          p_single_admin: singleAdmin === true,
+        }),
+      )
     },
     async cashDetail(sessionId) {
       const j = await run<Row>(client.rpc('cash_session_detail', { p_session_id: sessionId }))
@@ -358,6 +364,8 @@ export function createSupabaseOperations(client: SupabaseClient): OperationsGate
         closeKind: (str(j.close_kind) as CashSessionDetail['closeKind']) ?? null,
         exceptionNote: str(j.exception_note),
         finalDenominations: dens(j.final_denominations),
+        selfAuthorized: j.self_authorized === true,
+        authorizationMode: (str(j.authorization_mode) as CashSessionDetail['authorizationMode']) ?? null,
         attempts: ((j.attempts as Row[]) ?? []).map((a) => ({
           attemptNo: Number(a.attempt_no),
           countedCash: num(a.counted_cash),

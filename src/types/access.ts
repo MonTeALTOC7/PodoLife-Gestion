@@ -25,6 +25,8 @@ export type Permission =
   | 'finance.read'
   | 'finance.write'
   | 'payroll.read'
+  /** Ver toda la agenda, pacientes y personal. Sin él (técnico) solo lo vinculado a su ficha. */
+  | 'records.all'
 
 export const ROLE_LABEL: Record<Role, string> = {
   administrador: 'Administrador',
@@ -35,7 +37,7 @@ export const ROLE_LABEL: Record<Role, string> = {
 export const ROLE_DESCRIPTION: Record<Role, string> = {
   administrador: 'Acceso completo: finanzas, planilla, configuración, usuarios y autorizaciones.',
   recepcion: 'Agenda, pacientes, ventas y caja. Sin salarios, configuración, expediente clínico ni autorizaciones.',
-  tecnico: 'Agenda y atenciones, y expediente clínico de sus pacientes. Sin ventas, caja ni finanzas.',
+  tecnico: 'Solo su agenda, sus atenciones y los pacientes que tiene asignados. Sin ventas, caja ni finanzas.',
 }
 
 const ALL: Permission[] = [
@@ -61,6 +63,7 @@ const ALL: Permission[] = [
   'finance.read',
   'finance.write',
   'payroll.read',
+  'records.all',
 ]
 
 export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
@@ -78,6 +81,7 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
     'inventory.read',
     'cash.read',
     'cash.operate',
+    'records.all',
   ],
   tecnico: [
     'catalog.read',
@@ -96,6 +100,7 @@ export const PERMISSION_GROUPS: { title: string; items: { permission: Permission
     title: 'Agenda y pacientes',
     items: [
       { permission: 'agenda.read', label: 'Ver la agenda' },
+      { permission: 'records.all', label: 'Ver todas las citas y pacientes (no solo los propios)' },
       { permission: 'agenda.write', label: 'Agendar, reprogramar y editar citas' },
       { permission: 'agenda.attend', label: 'Cambiar el estado de una atención' },
       { permission: 'patients.read', label: 'Consultar pacientes' },
@@ -134,6 +139,8 @@ export interface Access {
   role: Role
   displayName: string
   permissions: readonly Permission[]
+  /** Ficha de personal vinculada (perfil técnico). */
+  staffId?: string | null
 }
 
 export interface AppUser {
@@ -149,9 +156,14 @@ export interface AppUser {
 
 export interface AssignUserInput {
   email: string
-  role: Exclude<Role, 'administrador'>
+  role: Role
   displayName: string
   staffId?: string | null
+}
+
+/** Alta de una cuenta nueva con su perfil. La contraseña es temporal: la persona puede cambiarla. */
+export interface CreateUserInput extends AssignUserInput {
+  password: string
 }
 
 export type PatientNoteKind = 'observacion' | 'seguimiento' | 'recomendacion'

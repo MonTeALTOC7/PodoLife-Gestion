@@ -82,10 +82,12 @@ interface QaSession {
   authorizedAt?: string | null
   exceptionNote?: string | null
   finalDenominations?: Denomination[] | null
+  selfAuthorized?: boolean
 }
 interface QaAttempt extends CashCountAttempt {
   sessionId: string
   requestId: string
+  countedById?: string
 }
 interface QaAlert {
   sessionId: string
@@ -204,6 +206,8 @@ export function createQaOperations(
     /** Usuario autenticado y comprobación de permisos (réplica de has_permission). */
     actor: () => { id: string; name: string }
     can: (permission: Permission) => boolean
+    /** Identificadores de los administradores activos (réplica de `_independent_authorizers`). */
+    admins: () => string[]
   },
 ): OperationsGateway {
   const o = () => host().ops
@@ -399,6 +403,16 @@ export function createQaOperations(
     const to = end
     const days = Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000) + 1
     return Math.max(0, Math.min(divisor, days))
+  }
+
+  function authorizationMode(sessionId: string): NonNullable<CashSessionDetail['authorizationMode']> {
+    const counters = new Set(
+      attempts()
+        .filter((a) => a.sessionId === sessionId)
+        .map((a) => a.countedById),
+    )
+    if (!counters.has(io.actor().id)) return 'independiente'
+    return io.admins().some((id) => !counters.has(id)) ? 'requiere_otro' : 'unico_administrador'
   }
 
   return {
@@ -814,6 +828,7 @@ export function createQaOperations(
           denominations: input.denominations ?? null,
           justification: diff !== 0 ? justification : null,
           countedBy: io.actor().name,
+          countedById: io.actor().id,
           countedAt: now(),
         })
         log(s!.id, 'conteo', {
@@ -889,7 +904,7 @@ export function createQaOperations(
         log(s!.id, 'cierre', { counted_cash: last!.countedCash, expected_cash: sum.expectedCash })
       })
     },
-    async authorizeCashException({ sessionId, note }) {
+    async authorizeCashException({ sessionId, note, singleAdmin }) {
       await io.guard()
       need('cash.authorize')
       tx(() => {
@@ -904,11 +919,19 @@ export function createQaOperations(
         if (!last || Number(last.difference) === 0) fail('No hay una diferencia pendiente de autorización.')
         if (last!.attemptNo < 2 || (last!.justification ?? '').length < 10)
           fail('Falta el reconteo con su justificación.')
+        const mode = authorizationMode(s!.id)
+        if (mode === 'requiere_otro')
+          fail('Usted participó en el arqueo: otro administrador debe autorizar esta diferencia.')
+        if (mode === 'unico_administrador' && (!singleAdmin || text.length < 30))
+          fail(
+            'No hay otro administrador: confirme el procedimiento excepcional y detalle el motivo (mínimo 30 caracteres).',
+          )
         const sum = summary(s!)
         if (last!.expectedCash !== sum.expectedCash)
           fail('Hubo movimientos después del último conteo: cuente de nuevo.')
         Object.assign(s!, {
           status: 'cerrada',
+          selfAuthorized: mode === 'unico_administrador',
           closedAt: now(),
           closedBy: last!.countedBy,
           expectedCash: Number(sum.expectedCash),
@@ -945,9 +968,11 @@ export function createQaOperations(
         closeKind: s!.closeKind ?? null,
         exceptionNote: s!.exceptionNote ?? null,
         finalDenominations: s!.finalDenominations ?? null,
+        selfAuthorized: s!.selfAuthorized === true,
+        authorizationMode: s!.status === 'abierta' && admin ? authorizationMode(sessionId) : null,
         attempts: attempts()
           .filter((a) => a.sessionId === sessionId)
-          .map(({ sessionId: _s, requestId: _r, ...a }) => a),
+          .map(({ sessionId: _s, requestId: _r, countedById: _c, ...a }) => a),
         alert:
           admin && alert
             ? { kind: alert.kind, amount: money(alert.amount), status: alert.status, createdAt: alert.createdAt }

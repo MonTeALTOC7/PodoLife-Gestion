@@ -1,4 +1,4 @@
-import type { Access, AppUser, AssignUserInput, PatientNote, PatientNoteInput } from '@/types/access'
+import type { Access, AppUser, AssignUserInput, CreateUserInput, PatientNote, PatientNoteInput } from '@/types/access'
 import type {
   Advance,
   AdvanceInput,
@@ -148,9 +148,12 @@ export interface PatientsGateway {
 /** Administración de usuarios y perfiles (solo administrador). */
 export interface UsersGateway {
   list(): Promise<AppUser[]>
-  /** Asigna perfil a una cuenta ya creada en el proveedor de autenticación (no hay registro público). */
+  /** Crea la cuenta y su perfil (lo ejecuta el servidor; no hay registro público). Solo administrador. */
+  create(input: CreateUserInput): Promise<void>
+  /** Asigna o cambia el perfil de una cuenta que ya existe. */
   assign(input: AssignUserInput): Promise<void>
-  setActive(userId: string, active: boolean): Promise<void>
+  /** `loginUpdated` es falso si se cortó el acceso a los datos pero no se pudo cambiar el inicio de sesión. */
+  setActive(userId: string, active: boolean): Promise<{ loginUpdated: boolean }>
 }
 
 export interface PendingChargesQuery {
@@ -268,7 +271,7 @@ export interface OperationsGateway {
   /** Cierre normal: solo si el último conteo cuadra y sigue vigente. */
   closeCash(input: { sessionId: string; notes?: string | null }): Promise<void>
   /** Cierre excepcional con diferencia (solo con permiso de autorización); la diferencia real se conserva. */
-  authorizeCashException(input: { sessionId: string; note: string }): Promise<void>
+  authorizeCashException(input: { sessionId: string; note: string; singleAdmin?: boolean }): Promise<void>
   cashDetail(sessionId: string): Promise<CashSessionDetail>
   /** Alertas de caja pendientes (solo administrador). */
   cashAlerts(): Promise<CashAlert[]>

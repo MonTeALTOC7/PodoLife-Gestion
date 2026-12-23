@@ -1,0 +1,19 @@
+OK venta-corta.pdf: total V-000001 = C$1,335.50
+OK venta-larga.pdf: total V-000002 = C$6,632.15
+OK venta-anulada.pdf: total V-000043 = C$100.95
+OK arqueo-excepcional.pdf: fondo CJ-000001 = C$98,765.43
+OK arqueo-excepcional.pdf: esperado CJ-000001 = C$105,836.54
+OK arqueo-excepcional.pdf: contado CJ-000001 = C$105,726.47
+OK arqueo-excepcional.pdf: diferencia CJ-000001 = -C$110.07
+OK arqueo-cuadrado.pdf: fondo CJ-000002 = C$0.05
+OK arqueo-cuadrado.pdf: esperado CJ-000002 = C$0.05
+OK arqueo-cuadrado.pdf: contado CJ-000002 = C$0.05
+OK arqueo-cuadrado.pdf: diferencia CJ-000002 = C$0.00
+OK planilla-todos.pdf: neto CS-000001 = C$27,852.83
+OK planilla-todos.pdf: neto CS-000002 = C$9,876.54
+OK planilla-todos.pdf: neto CS-000003 = C$11,519.04
+OK reporte-ventas.pdf: ventas netas = C$28,288.20
+OK reporte-compras-gastos.pdf: compras = C$123,456.15
+OK reporte-compras-gastos.pdf: gastos = C$21,000.21
+OK reporte-comisiones.pdf: comisión neta = C$2,525.71
+18/18 importes coinciden

@@ -1,3 +1,4 @@
+import { useAuth } from '@/auth/AuthContext'
 import { CalendarPlus, Pencil, UserPlus, Users } from 'lucide-react'
 import { useDeferredValue, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
@@ -52,11 +53,13 @@ const columns: Column<Patient>[] = [
 
 export function PacientesPage() {
   const module = getModule('pacientes')
+  const { can } = useAuth()
+  const canEdit = can('patients.write')
   const [params, setParams] = useSearchParams()
   const [search, setSearch] = useState(params.get('q') ?? '')
   const [status, setStatus] = useState<StatusFilter>('activos')
   const [limit, setLimit] = useState(PAGE)
-  const [editing, setEditing] = useState<Patient | 'new' | null>(params.get('nuevo') ? 'new' : null)
+  const [editing, setEditing] = useState<Patient | 'new' | null>(canEdit && params.get('nuevo') ? 'new' : null)
   // Búsqueda, página y conteos se resuelven en el servidor: sin el corte de 1000 filas de la API.
   const text = useDeferredValue(search)
   const query = usePatientSearch({ text, status, offset: 0, limit })
@@ -79,9 +82,11 @@ export function PacientesPage() {
       <PageHeader
         title={module.label}
         actions={
-          <Button icon={<UserPlus className="size-4" />} onClick={() => setEditing('new')}>
-            Registrar paciente
-          </Button>
+          canEdit && (
+            <Button icon={<UserPlus className="size-4" />} onClick={() => setEditing('new')}>
+              Registrar paciente
+            </Button>
+          )
         }
       />
 
@@ -101,11 +106,17 @@ export function PacientesPage() {
               <EmptyState
                 icon={<Users className="size-6" />}
                 title="Aún no hay pacientes registrados"
-                description="Registre al paciente aquí o directamente al agendar su primera cita."
+                description={
+                  canEdit
+                    ? 'Registre al paciente aquí o directamente al agendar su primera cita.'
+                    : 'Aquí aparecerán los pacientes de sus citas.'
+                }
                 actions={
-                  <Button icon={<UserPlus className="size-4" />} onClick={() => setEditing('new')}>
-                    Registrar paciente
-                  </Button>
+                  canEdit && (
+                    <Button icon={<UserPlus className="size-4" />} onClick={() => setEditing('new')}>
+                      Registrar paciente
+                    </Button>
+                  )
                 }
               />
             ) : (
@@ -126,9 +137,11 @@ export function PacientesPage() {
                     title="Sin coincidencias"
                     description="Ajuste la búsqueda o registre al paciente."
                     actions={
-                      <Button variant="secondary" size="sm" onClick={() => setEditing('new')}>
-                        Registrar «{search.trim() || 'nuevo'}»
-                      </Button>
+                      canEdit && (
+                        <Button variant="secondary" size="sm" onClick={() => setEditing('new')}>
+                          Registrar «{search.trim() || 'nuevo'}»
+                        </Button>
+                      )
                     }
                   />
                 ) : (
@@ -139,7 +152,7 @@ export function PacientesPage() {
                     caption="Pacientes"
                     actions={(p) => (
                       <div className="flex justify-end gap-1">
-                        {p.isActive && (
+                        {p.isActive && can('agenda.write') && (
                           <Link
                             to={`/agenda?nuevo=cita&paciente=${p.id}`}
                             aria-label={`Agendar cita para ${p.fullName}`}
@@ -149,9 +162,11 @@ export function PacientesPage() {
                             <CalendarPlus className="size-4" />
                           </Link>
                         )}
-                        <IconButton label={`Editar ${p.fullName}`} size="sm" onClick={() => setEditing(p)}>
-                          <Pencil className="size-4" />
-                        </IconButton>
+                        {canEdit && (
+                          <IconButton label={`Editar ${p.fullName}`} size="sm" onClick={() => setEditing(p)}>
+                            <Pencil className="size-4" />
+                          </IconButton>
+                        )}
                       </div>
                     )}
                   />

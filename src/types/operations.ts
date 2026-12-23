@@ -224,6 +224,10 @@ export interface CashSessionDetail {
   closeKind: 'normal' | 'excepcional' | null
   exceptionNote: string | null
   finalDenominations: Denomination[] | null
+  /** Autorizó quien participó en el arqueo por no haber otro administrador (procedimiento excepcional). */
+  selfAuthorized: boolean
+  /** Cómo puede autorizar quien consulta una caja abierta; null si no autoriza o ya cerró. */
+  authorizationMode: 'independiente' | 'requiere_otro' | 'unico_administrador' | null
   attempts: CashCountAttempt[]
   alert: Pick<CashAlert, 'kind' | 'amount' | 'status' | 'createdAt'> | null
   audit: CashAuditEvent[] | null

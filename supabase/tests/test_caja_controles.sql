@@ -7,9 +7,11 @@ insert into auth.users (id, email) values
   ('00000000-0000-4000-8000-0000000000c3', 'recepcion@ejemplo.test'),
   ('00000000-0000-4000-8000-0000000000d4', 'tecnico@ejemplo.test');
 insert into public.app_admins (user_id, display_name) values ('00000000-0000-4000-8000-0000000000a1', 'Administradora');
-insert into public.app_users (user_id, role, display_name) values
-  ('00000000-0000-4000-8000-0000000000c3', 'recepcion', 'Recepción QA'),
-  ('00000000-0000-4000-8000-0000000000d4', 'tecnico', 'Técnico QA');
+insert into public.staff_members (id, full_name, is_technician) values
+  ('84000000-0000-4000-8000-0000000000d4', 'Ficha técnico QA', true);
+insert into public.app_users (user_id, role, display_name, staff_id) values
+  ('00000000-0000-4000-8000-0000000000c3', 'recepcion', 'Recepción QA', null),
+  ('00000000-0000-4000-8000-0000000000d4', 'tecnico', 'Técnico QA', '84000000-0000-4000-8000-0000000000d4');
 
 select set_config('app.importing', 'on', true);
 insert into public.branches (id, code, name) values ('81000000-0000-4000-8000-000000000001', 'QA-CJ', 'Caja QA');
@@ -257,7 +259,8 @@ begin
   end;
   -- Un sobrante se cierra de forma excepcional conservando su signo.
   perform public.submit_cash_count(gen_random_uuid(), v_cash, 130, null, 'Pago anticipado de un cliente sin recibo');
-  perform public.authorize_cash_exception_close(v_cash, 'Autorizado: sobrante verificado con el cliente');
+  perform public.authorize_cash_exception_close(v_cash,
+    'Sin otro administrador: sobrante verificado con el cliente y su pago', true);
   assert (select difference from public.cash_sessions where id = v_cash) = 30, 'sobrante real conservado';
 end $$;
 

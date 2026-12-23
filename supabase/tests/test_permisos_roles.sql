@@ -8,10 +8,6 @@ insert into auth.users (id, email) values
   ('00000000-0000-4000-8000-0000000000e5', 'sinperfil@ejemplo.test'),
   ('00000000-0000-4000-8000-0000000000f6', 'nuevo@ejemplo.test');
 insert into public.app_admins (user_id, display_name) values ('00000000-0000-4000-8000-0000000000a1', 'Administradora');
-insert into public.app_users (user_id, role, display_name) values
-  ('00000000-0000-4000-8000-0000000000c3', 'recepcion', 'Recepción QA'),
-  ('00000000-0000-4000-8000-0000000000d4', 'tecnico', 'Técnico QA');
-
 select set_config('app.importing', 'on', true);
 insert into public.branches (id, code, name) values ('91000000-0000-4000-8000-000000000001', 'QA-PM', 'Permisos QA');
 insert into public.payment_methods (id, code, name, kind) values
@@ -24,6 +20,9 @@ insert into public.services (id, name, duration_minutes) values ('95000000-0000-
 insert into public.patients (id, full_name) values ('96000000-0000-4000-8000-000000000001', 'Paciente PM');
 insert into public.service_staff (service_id, staff_id) values ('95000000-0000-4000-8000-000000000001', '94000000-0000-4000-8000-000000000001');
 select set_config('app.importing', 'off', true);
+insert into public.app_users (user_id, role, display_name, staff_id) values
+  ('00000000-0000-4000-8000-0000000000c3', 'recepcion', 'Recepción QA', null),
+  ('00000000-0000-4000-8000-0000000000d4', 'tecnico', 'Técnico QA', '94000000-0000-4000-8000-000000000001');
 
 create temporary table ids (k text primary key, v uuid) on commit drop;
 grant all on ids to authenticated;
@@ -102,7 +101,7 @@ begin
   assert public.has_permission('clinical.write') and public.has_permission('agenda.attend')
      and not public.has_permission('cash.read') and not public.has_permission('sales.read')
      and not public.has_permission('agenda.write') and not public.has_permission('patients.write'), 'permisos del técnico';
-  assert (select count(*) from public.patients) = 2 and (select count(*) from public.appointments) = 1, 'técnico ve agenda y pacientes';
+  assert (select count(*) from public.patients) = 1 and (select count(*) from public.appointments) = 1, 'técnico ve solo su agenda y sus pacientes';
   assert (select count(*) from public.sales) = 0 and (select count(*) from public.cash_sessions) = 0
      and (select count(*) from public.staff_compensation) = 0 and (select count(*) from public.expenses) = 0, 'sin ventas, caja ni salarios';
   begin perform public.open_cash_session('91000000-0000-4000-8000-000000000001', 0); raise exception 'caja';
@@ -166,15 +165,15 @@ begin
   perform public.assign_app_user('NUEVO@ejemplo.test', 'recepcion', 'Nuevo usuario');
   assert (select role from public.app_users where user_id = '00000000-0000-4000-8000-0000000000f6') = 'recepcion';
   assert jsonb_array_length(public.list_app_users()) = 4, 'lista: administrador + 3 usuarios';
-  begin perform public.assign_app_user('a@no-existe.test', 'tecnico', 'X'); raise exception 'inexistente';
+  begin perform public.assign_app_user('a@no-existe.test', 'recepcion', 'X'); raise exception 'inexistente';
   exception when raise_exception then
     get stacked diagnostics v_hint = pg_exception_hint;
     assert v_hint = 'usuario_inexistente', 'sin registro público: ' || coalesce(v_hint, '');
   end;
   begin perform public.assign_app_user('admin@ejemplo.test', 'tecnico', 'Degradar'); raise exception 'admin intacto';
   exception when raise_exception then null; end;
-  begin perform public.assign_app_user('nuevo@ejemplo.test', 'administrador', 'Ascender'); raise exception 'no se crean admins';
-  exception when raise_exception then null; end;
+  begin perform public.assign_app_user('nuevo@ejemplo.test', 'superusuario', 'Ascender'); raise exception 'perfil inventado';
+  exception when raise_exception then assert sqlerrm like 'Perfil no válido%', sqlerrm; end;
   begin perform public.set_app_user_active('00000000-0000-4000-8000-0000000000a1', false); raise exception 'admin intacto';
   exception when raise_exception then null; end;
   perform public.set_app_user_active('00000000-0000-4000-8000-0000000000f6', false);
@@ -209,7 +208,7 @@ begin
     assert not has_function_privilege('authenticated', f, 'execute') and not has_function_privilege('anon', f, 'execute'), f;
   end loop;
   foreach f in array array['public.submit_cash_count(uuid, uuid, numeric, jsonb, text)', 'public.my_access()',
-                           'public.authorize_cash_exception_close(uuid, text)'] loop
+                           'public.authorize_cash_exception_close(uuid, text, boolean)'] loop
     assert has_function_privilege('authenticated', f, 'execute') and not has_function_privilege('anon', f, 'execute'), f;
   end loop;
 end $$;

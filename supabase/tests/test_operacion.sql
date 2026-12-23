@@ -144,7 +144,17 @@ begin
   -- Con un faltante de 30 el cierre normal está bloqueado: reconteo, justificación y autorización (ver test_caja_controles).
   perform public.submit_cash_count(gen_random_uuid(), v_cash, 600);
   perform public.submit_cash_count(gen_random_uuid(), v_cash, 600, null, 'Faltante de 30 sin explicación en el turno');
-  perform public.authorize_cash_exception_close(v_cash, 'Autorizo el cierre con el faltante real de 30');
+  -- Único administrador y además contó: exige el procedimiento excepcional explícito.
+  begin
+    perform public.authorize_cash_exception_close(v_cash, 'Autorizo el cierre con el faltante real de 30');
+    raise exception 'debió exigir el procedimiento excepcional';
+  exception when raise_exception then
+    get stacked diagnostics v_hint = pg_exception_hint;
+    assert v_hint = 'excepcion_unico_admin', 'único administrador: ' || coalesce(v_hint, '');
+  end;
+  perform public.authorize_cash_exception_close(v_cash,
+    'No hay otro administrador; verifiqué el faltante real de 30 con el personal', true);
+  assert (select self_authorized from public.cash_sessions where id = v_cash), 'queda marcado';
   assert (select difference from public.cash_sessions where id = v_cash) = -30, 'faltante de 30';
   assert (select status from public.cash_sessions where id = v_cash) = 'cerrada';
 
@@ -388,7 +398,7 @@ begin
   end loop;
   foreach f in array array[
     'public.record_expense(uuid, jsonb)', 'public.record_purchase(uuid, jsonb)', 'public.open_cash_session(uuid, numeric, text)',
-    'public.close_cash_session(uuid, text)', 'public.authorize_cash_exception_close(uuid, text)',
+    'public.close_cash_session(uuid, text)', 'public.authorize_cash_exception_close(uuid, text, boolean)',
     'public.submit_cash_count(uuid, uuid, numeric, jsonb, text)', 'public.approve_payroll(uuid, jsonb)',
     'public.record_payroll_payment(uuid, uuid, uuid, numeric, uuid, text)', 'public.payroll_preview(date, date)'] loop
     assert not has_function_privilege('anon', f, 'execute'), 'anon ' || f;

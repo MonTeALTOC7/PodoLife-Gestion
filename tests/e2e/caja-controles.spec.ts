@@ -88,7 +88,10 @@ test('el administrador ve la alerta persistente y autoriza; el arqueo conserva l
   await expect(page.getByText('Una caja tiene una diferencia pendiente')).toBeVisible()
   await page.getByRole('button', { name: 'Revisar' }).click()
   const review = page.getByRole('dialog', { name: /^Arqueo y cierre/ })
+  // Quien contó es el único administrador: procedimiento excepcional, con confirmación expresa.
+  await expect(review.getByText('Procedimiento excepcional: un solo administrador')).toBeVisible()
   await review.getByLabel('Motivo de la autorización').fill('Revisado con la cámara y la recepcionista')
+  await review.getByLabel(/Confirmo que verifiqué la diferencia/).check()
   await review.getByRole('button', { name: 'Autorizar cierre excepcional' }).click()
   await expect(page.getByText('La caja está cerrada')).toBeVisible()
   await expect(page.getByText('Una caja tiene una diferencia pendiente')).toHaveCount(0)

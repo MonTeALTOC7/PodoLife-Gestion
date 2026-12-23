@@ -9,8 +9,12 @@
 --    permisos aplicada por RLS y por las funciones. La cuenta administradora (app_admins) no se toca.
 -- 3. Notas clínicas del paciente (observaciones, seguimiento, recomendaciones), solo con permiso.
 --
+-- 4. El técnico queda limitado a su ficha de personal, sus citas y sus pacientes asignados.
+--
 -- Compatibilidad: no modifica ni elimina filas existentes. Solo agrega columnas opcionales, tablas
--- y funciones, y reemplaza close_cash_session (cuya firma anterior permitía cerrar con diferencia).
+-- y funciones, y reemplaza close_cash_session. La firma anterior (que permitía cerrar con
+-- diferencia) queda como aviso para que las aplicaciones abiertas con la versión anterior pidan
+-- actualizarse: nunca cierra una caja.
 -- =============================================================================
 
 -- ---------------------------------------------------------------------------
@@ -20,11 +24,12 @@ create table public.app_users (
   user_id      uuid primary key references auth.users (id) on delete cascade,
   role         text not null check (role in ('administrador', 'recepcion', 'tecnico')),
   display_name text not null check (length(trim(display_name)) between 1 and 120),
-  staff_id     uuid references public.staff_members (id) on delete set null,
+  staff_id     uuid references public.staff_members (id) on delete restrict,
   is_active    boolean not null default true,
   created_by   uuid default auth.uid() references auth.users (id) on delete set null,
   created_at   timestamptz not null default now(),
-  updated_at   timestamptz not null default now()
+  updated_at   timestamptz not null default now(),
+  constraint app_users_technician_link check (role <> 'tecnico' or staff_id is not null)
 );
 comment on table public.app_users is
   'Usuarios operativos adicionales. La cuenta administradora original vive en app_admins y no se administra aquí.';
@@ -40,12 +45,12 @@ select 'administrador', p from unnest(array[
   'catalog.read', 'catalog.write', 'clinic.read', 'settings.write', 'users.manage',
   'agenda.read', 'agenda.write', 'agenda.attend', 'patients.read', 'patients.write',
   'clinical.read', 'clinical.write', 'sales.read', 'sales.write', 'sales.void', 'inventory.read',
-  'cash.read', 'cash.operate', 'cash.authorize', 'finance.read', 'finance.write', 'payroll.read'
+  'cash.read', 'cash.operate', 'cash.authorize', 'finance.read', 'finance.write', 'payroll.read', 'records.all'
 ]) p
 union all
 select 'recepcion', p from unnest(array[
   'catalog.read', 'clinic.read', 'agenda.read', 'agenda.write', 'agenda.attend', 'patients.read', 'patients.write',
-  'sales.read', 'sales.write', 'inventory.read', 'cash.read', 'cash.operate'
+  'sales.read', 'sales.write', 'inventory.read', 'cash.read', 'cash.operate', 'records.all'
 ]) p
 union all
 select 'tecnico', p from unnest(array[
@@ -79,6 +84,43 @@ as $$
   )
 $$;
 
+-- Un perfil «administrador» asignado desde la aplicación tiene el mismo acceso que la cuenta
+-- original en las políticas y funciones existentes (que usan is_admin).
+create or replace function public.is_admin()
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select coalesce(public.current_app_role() = 'administrador', false)
+$$;
+
+-- Ficha de personal vinculada a la sesión (solo usuarios activos).
+create or replace function public.my_staff_id()
+returns uuid
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select u.staff_id from public.app_users u where u.user_id = (select auth.uid()) and u.is_active
+$$;
+
+-- Paciente asignado al técnico: tiene con él al menos una cita que no esté cancelada.
+create or replace function public.is_assigned_patient(p_patient_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select exists (
+    select 1 from public.appointments a
+     where a.patient_id = p_patient_id and a.staff_id = public.my_staff_id() and a.status <> 'cancelada'
+  )
+$$;
+
 -- Nombre visible de un usuario para el rastro de auditoría (sin exponer correos).
 create or replace function public._user_label(p_user_id uuid)
 returns text
@@ -104,6 +146,7 @@ as $$
     'user_id', (select auth.uid()),
     'role', public.current_app_role(),
     'display_name', public._user_label((select auth.uid())),
+    'staff_id', public.my_staff_id(),
     'permissions', coalesce((select jsonb_agg(rp.permission order by rp.permission) from public.role_permissions rp
                               where rp.role = public.current_app_role()), '[]'::jsonb))
 $$;
@@ -133,8 +176,8 @@ begin
 end;
 $$;
 
--- Asigna perfil a un usuario que YA existe en Supabase Auth (el registro público está desactivado:
--- las cuentas las crea el propietario en el panel de Supabase Auth).
+-- Asigna o cambia el perfil de una cuenta que ya existe en Supabase Auth. Las cuentas nuevas las
+-- crea la función Edge «admin-usuarios» (la clave de servicio nunca llega al navegador).
 create or replace function public.assign_app_user(
   p_email text, p_role text, p_display_name text, p_staff_id uuid default null
 )
@@ -145,26 +188,36 @@ set search_path = ''
 as $$
 declare
   v_user uuid;
+  v_staff uuid;
 begin
   if not public.has_permission('users.manage') then
     raise exception 'Su usuario no tiene permiso para esta operación.' using errcode = '42501';
   end if;
-  if p_role not in ('recepcion', 'tecnico') then
-    raise exception 'Perfil no válido. Los administradores se gestionan fuera de la aplicación.' using errcode = 'P0001';
+  if p_role is null or p_role not in ('administrador', 'recepcion', 'tecnico') then
+    raise exception 'Perfil no válido.' using errcode = 'P0001';
   end if;
   if length(coalesce(trim(p_display_name), '')) = 0 then
     raise exception 'Escriba el nombre del usuario.' using errcode = 'P0001';
   end if;
+  if p_role = 'tecnico' then
+    select id into v_staff from public.staff_members where id = p_staff_id and is_active and is_technician;
+    if v_staff is null then
+      raise exception 'Vincule el usuario técnico con su ficha de personal (técnico activo).'
+        using errcode = 'P0001', hint = 'personal_requerido';
+    end if;
+  end if;
   select id into v_user from auth.users where lower(email) = lower(trim(p_email));
   if v_user is null then
-    raise exception 'No existe una cuenta con ese correo. Créela primero en Supabase Auth (el registro público está desactivado).'
-      using errcode = 'P0001', hint = 'usuario_inexistente';
+    raise exception 'No existe una cuenta con ese correo.' using errcode = 'P0001', hint = 'usuario_inexistente';
   end if;
   if exists (select 1 from public.app_admins where user_id = v_user) then
     raise exception 'La cuenta administradora no se modifica desde la aplicación.' using errcode = 'P0001';
   end if;
+  if v_user = auth.uid() then
+    raise exception 'No puede cambiar su propio perfil: pídalo a otro administrador.' using errcode = 'P0001';
+  end if;
   insert into public.app_users (user_id, role, display_name, staff_id)
-  values (v_user, p_role, trim(p_display_name), p_staff_id)
+  values (v_user, p_role, trim(p_display_name), v_staff)
   on conflict (user_id) do update
      set role = excluded.role, display_name = excluded.display_name, staff_id = excluded.staff_id,
          is_active = true, updated_at = now();
@@ -184,6 +237,9 @@ begin
   end if;
   if exists (select 1 from public.app_admins where user_id = p_user_id) then
     raise exception 'La cuenta administradora no se modifica desde la aplicación.' using errcode = 'P0001';
+  end if;
+  if p_user_id = auth.uid() then
+    raise exception 'No puede desactivar su propia cuenta.' using errcode = 'P0001';
   end if;
   update public.app_users set is_active = coalesce(p_active, false), updated_at = now() where user_id = p_user_id;
   if not found then
@@ -209,16 +265,10 @@ declare
   t text;
 begin
   foreach t in array array['branches', 'warehouses', 'payment_methods', 'service_categories', 'services',
-    'service_prices', 'items', 'item_prices', 'staff_members', 'units', 'service_staff', 'staff_schedules',
-    'staff_time_off'] loop
+    'service_prices', 'items', 'item_prices', 'units', 'service_staff'] loop
     execute format(
       'create policy %1$I_perm_select on public.%1$I for select to authenticated '
       'using ((select public.has_permission(''catalog.read'')))', t);
-  end loop;
-  foreach t in array array['appointments', 'appointment_events', 'appointment_reminders'] loop
-    execute format(
-      'create policy %1$I_perm_select on public.%1$I for select to authenticated '
-      'using ((select public.has_permission(''agenda.read'')))', t);
   end loop;
   foreach t in array array['sales', 'sale_lines', 'sale_payments'] loop
     execute format(
@@ -241,15 +291,37 @@ $$;
 create policy clinic_settings_perm_select on public.clinic_settings for select to authenticated
   using ((select public.has_permission('clinic.read')));
 create policy patients_perm_select on public.patients for select to authenticated
-  using ((select public.has_permission('patients.read')));
+  using ((select public.has_permission('patients.read'))
+         and ((select public.has_permission('records.all')) or public.is_assigned_patient(id)));
+
+-- Personal y citas: sin «records.all» (técnico) solo lo vinculado a su propia ficha.
+create policy staff_members_perm_select on public.staff_members for select to authenticated
+  using ((select public.has_permission('catalog.read'))
+         and ((select public.has_permission('records.all')) or id = (select public.my_staff_id())));
+create policy staff_schedules_perm_select on public.staff_schedules for select to authenticated
+  using ((select public.has_permission('catalog.read'))
+         and ((select public.has_permission('records.all')) or staff_id = (select public.my_staff_id())));
+create policy staff_time_off_perm_select on public.staff_time_off for select to authenticated
+  using ((select public.has_permission('catalog.read'))
+         and ((select public.has_permission('records.all')) or staff_id = (select public.my_staff_id())));
+create policy appointments_perm_select on public.appointments for select to authenticated
+  using ((select public.has_permission('agenda.read'))
+         and ((select public.has_permission('records.all')) or staff_id = (select public.my_staff_id())));
+-- La subconsulta respeta la política de appointments.
+create policy appointment_events_perm_select on public.appointment_events for select to authenticated
+  using ((select public.has_permission('agenda.read'))
+         and exists (select 1 from public.appointments a where a.id = appointment_id));
+create policy appointment_reminders_perm_select on public.appointment_reminders for select to authenticated
+  using ((select public.has_permission('agenda.read'))
+         and exists (select 1 from public.appointments a where a.id = appointment_id));
 create policy patients_perm_insert on public.patients for insert to authenticated
   with check ((select public.has_permission('patients.write')));
 create policy patients_perm_update on public.patients for update to authenticated
   using ((select public.has_permission('patients.write'))) with check ((select public.has_permission('patients.write')));
 
--- Flujos de caja: la vista cruza gastos y pagos de compras (solo administrador). Se retira del acceso
--- directo y se expone, con permiso de caja, mediante cash_session_flows().
-revoke all on public.cash_flows from anon, authenticated;
+-- Flujos de caja: con permiso de caja se consultan mediante cash_session_flows(). La vista
+-- cash_flows conserva su permiso: es security_invoker (cada quien ve solo lo que ya puede leer) y
+-- las aplicaciones abiertas con la versión anterior la siguen usando durante la transición.
 
 create or replace function public.cash_session_flows(p_session_id uuid)
 returns table (source text, reference text, at timestamptz, payment_method_id uuid, amount numeric)
@@ -281,7 +353,7 @@ declare
   v_map jsonb := jsonb_build_object(
     'schedule_appointment', 'agenda.write', 'reschedule_appointment', 'agenda.write',
     'update_appointment_details', 'agenda.write', 'set_reminder_status', 'agenda.write',
-    'set_appointment_status', 'agenda.attend', '_lock_appointment', 'agenda.attend', 'appointment_issues', 'agenda.read',
+    'set_appointment_status', 'agenda.attend', 'appointment_issues', 'agenda.write',
     'confirm_sale', 'sales.write', 'void_sale', 'sales.void');
   k text;
 begin
@@ -305,6 +377,32 @@ begin
       execute v_new;
     end loop;
   end loop;
+end;
+$$;
+
+-- Bloqueo de una cita para modificarla: permiso y, para el técnico, que la cita sea suya.
+create or replace function public._lock_appointment(p_id uuid, p_expected_version integer)
+returns public.appointments
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v public.appointments;
+begin
+  if not public.has_permission('agenda.attend') then
+    raise exception 'Su usuario no tiene permiso para esta operación.' using errcode = '42501';
+  end if;
+  select * into v from public.appointments where id = p_id for update;
+  if v.id is null
+     or not (public.has_permission('records.all') or v.staff_id is not distinct from public.my_staff_id()) then
+    raise exception 'No se encontró la cita.' using errcode = 'P0002';
+  end if;
+  if p_expected_version is not null and v.version <> p_expected_version then
+    raise exception 'La cita fue modificada en otro dispositivo. Se actualizó la agenda; revise y vuelva a intentar.'
+      using errcode = 'P0001', hint = 'agenda_version';
+  end if;
+  return v;
 end;
 $$;
 
@@ -357,7 +455,8 @@ alter table public.cash_sessions
   add column authorized_by uuid references auth.users (id) on delete set null,
   add column authorized_at timestamptz,
   add column exception_note text check (exception_note is null or length(exception_note) <= 500),
-  add column final_denominations jsonb;
+  add column final_denominations jsonb,
+  add column self_authorized boolean not null default false;
 
 -- NOT VALID: se exige en cada cierre nuevo; los cierres históricos (sin esta información) no se tocan.
 alter table public.cash_sessions add constraint cash_sessions_close_control check (
@@ -542,6 +641,8 @@ begin
   if not public.has_permission('cash.operate') then
     raise exception 'Su usuario no tiene permiso para esta operación.' using errcode = '42501';
   end if;
+  -- Serializa reintentos simultáneos de la misma solicitud.
+  perform pg_advisory_xact_lock(hashtextextended('movimiento:' || p_request_id::text, 0));
   select id into v_id from public.cash_movements where client_request_id = p_request_id;
   if v_id is not null then
     return v_id;
@@ -685,8 +786,37 @@ begin
 end;
 $$;
 
--- Cierre normal: solo si el último conteo cuadra y sigue vigente (sin movimientos posteriores).
+-- Firma anterior: las aplicaciones abiertas con la versión previa la siguen llamando. No cierra nada.
 drop function public.close_cash_session(uuid, numeric, text);
+create function public.close_cash_session(p_session_id uuid, p_counted_cash numeric, p_notes text default null)
+returns uuid
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  raise exception 'Esta versión de la aplicación quedó desactualizada. Ciérrela y vuelva a abrirla para contar y cerrar la caja.'
+    using errcode = 'P0001', hint = 'version_desactualizada';
+end;
+$$;
+
+-- Administradores que no participaron en el arqueo y pueden autorizar su diferencia.
+create or replace function public._independent_authorizers(p_session_id uuid)
+returns integer
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select count(*)::integer
+    from (select a.user_id from public.app_admins a
+          union
+          select u.user_id from public.app_users u where u.role = 'administrador' and u.is_active) x
+   where not exists (select 1 from public.cash_count_attempts c
+                      where c.session_id = p_session_id and c.counted_by = x.user_id)
+$$;
+
+-- Cierre normal: solo si el último conteo cuadra y sigue vigente (sin movimientos posteriores).
 create or replace function public.close_cash_session(p_session_id uuid, p_notes text default null)
 returns uuid
 language plpgsql
@@ -736,7 +866,9 @@ $$;
 
 -- Cierre excepcional con diferencia: solo con permiso de autorización, tras reconteo y justificación.
 -- La diferencia real queda registrada; nada se ajusta ni se oculta.
-create or replace function public.authorize_cash_exception_close(p_session_id uuid, p_authorization_note text)
+create or replace function public.authorize_cash_exception_close(
+  p_session_id uuid, p_authorization_note text, p_single_admin boolean default false
+)
 returns uuid
 language plpgsql
 security definer
@@ -748,6 +880,7 @@ declare
   v_summary jsonb;
   v_expected numeric;
   v_note text := nullif(trim(p_authorization_note), '');
+  v_self boolean;
 begin
   if not public.has_permission('cash.authorize') then
     raise exception 'Solo un administrador puede autorizar un cierre con diferencia.' using errcode = '42501';
@@ -770,6 +903,18 @@ begin
   if v_last.attempt_no < 2 or length(coalesce(v_last.justification, '')) < 10 then
     raise exception 'Falta el reconteo con su justificación.' using errcode = 'P0001', hint = 'justificacion_requerida';
   end if;
+  -- Separación de funciones: quien contó no autoriza, salvo que no exista otro administrador.
+  v_self := exists (select 1 from public.cash_count_attempts c where c.session_id = v.id and c.counted_by = auth.uid());
+  if v_self then
+    if public._independent_authorizers(v.id) > 0 then
+      raise exception 'Usted participó en el arqueo: otro administrador debe autorizar esta diferencia.'
+        using errcode = 'P0001', hint = 'separacion_funciones';
+    end if;
+    if not coalesce(p_single_admin, false) or length(v_note) < 30 then
+      raise exception 'No hay otro administrador: confirme el procedimiento excepcional y detalle el motivo (mínimo 30 caracteres).'
+        using errcode = 'P0001', hint = 'excepcion_unico_admin';
+    end if;
+  end if;
   v_summary := public.cash_session_summary(v.id);
   v_expected := (v_summary ->> 'expected_cash')::numeric;
   if v_last.expected_cash <> v_expected then
@@ -780,7 +925,7 @@ begin
      set status = 'cerrada', closed_at = now(), closed_by = v_last.counted_by, expected_cash = v_expected,
          counted_cash = v_last.counted_cash, difference = v_last.counted_cash - v_expected, summary = v_summary,
          close_kind = 'excepcional', authorized_by = auth.uid(), authorized_at = now(), exception_note = v_note,
-         final_denominations = v_last.denominations,
+         final_denominations = v_last.denominations, self_authorized = v_self,
          notes = coalesce(notes || E'\n', '') || 'Justificación: ' || v_last.justification
    where id = v.id;
   update public.cash_alerts set status = 'autorizada', updated_at = now(), resolved_at = now(), resolved_by = auth.uid(),
@@ -789,7 +934,7 @@ begin
   insert into public.cash_audit_log (session_id, event, detail)
   values (v.id, 'cierre_excepcional', jsonb_build_object('counted_cash', v_last.counted_cash, 'expected_cash', v_expected,
             'difference', v_last.counted_cash - v_expected, 'justification', v_last.justification,
-            'authorization', v_note, 'counted_by', v_last.counted_by));
+            'authorization', v_note, 'counted_by', v_last.counted_by, 'self_authorized', v_self));
   return v.id;
 end;
 $$;
@@ -816,6 +961,14 @@ begin
     'opened_by', public._user_label(v.opened_by), 'closed_by', public._user_label(v.closed_by),
     'authorized_by', public._user_label(v.authorized_by), 'authorized_at', v.authorized_at,
     'close_kind', v.close_kind, 'exception_note', v.exception_note, 'final_denominations', v.final_denominations,
+    'self_authorized', v.self_authorized,
+    -- Cómo puede autorizar quien consulta (solo con caja abierta y permiso).
+    'authorization_mode', case
+      when v.status <> 'abierta' or not public.has_permission('cash.authorize') then null
+      when not exists (select 1 from public.cash_count_attempts c where c.session_id = v.id and c.counted_by = auth.uid())
+        then 'independiente'
+      when public._independent_authorizers(v.id) > 0 then 'requiere_otro'
+      else 'unico_administrador' end,
     'attempts', coalesce((select jsonb_agg(jsonb_build_object('attempt_no', a.attempt_no, 'counted_cash', a.counted_cash,
                 'expected_cash', a.expected_cash, 'difference', a.difference, 'denominations', a.denominations,
                 'justification', a.justification, 'counted_by', public._user_label(a.counted_by), 'counted_at', a.counted_at)
@@ -874,8 +1027,17 @@ security definer
 set search_path = ''
 as $$
 begin
+  -- Autor y fecha los fija el servidor: lo que envíe el cliente se descarta.
+  new.author_id := auth.uid();
+  new.created_at := now();
   new.author_name := coalesce(public._user_label(new.author_id), 'Usuario');
   new.body := trim(new.body);
+  if new.appointment_id is not null and not exists (
+       select 1 from public.appointments a
+        where a.id = new.appointment_id and a.patient_id = new.patient_id
+          and (public.has_permission('records.all') or a.staff_id = public.my_staff_id())) then
+    raise exception 'La cita vinculada no corresponde a este paciente.' using errcode = 'P0001', hint = 'cita_de_otro_paciente';
+  end if;
   if new.corrects_id is not null and not exists (
        select 1 from public.patient_visit_notes n where n.id = new.corrects_id and n.patient_id = new.patient_id) then
     raise exception 'La nota que se corrige no pertenece a este paciente.' using errcode = 'P0001';
@@ -890,12 +1052,35 @@ create trigger patient_visit_notes_immutable before update or delete on public.p
 
 alter table public.patient_visit_notes enable row level security;
 revoke all on public.patient_visit_notes from anon, authenticated;
-grant select, insert on public.patient_visit_notes to authenticated;
+grant select on public.patient_visit_notes to authenticated;
+-- author_id, author_name y created_at no se pueden enviar desde la API.
+grant insert (id, patient_id, appointment_id, kind, body, follow_up_on, corrects_id)
+  on public.patient_visit_notes to authenticated;
 grant all on public.patient_visit_notes to service_role;
 create policy patient_visit_notes_select on public.patient_visit_notes for select to authenticated
-  using ((select public.has_permission('clinical.read')));
+  using ((select public.has_permission('clinical.read'))
+         and ((select public.has_permission('records.all')) or public.is_assigned_patient(patient_id)));
 create policy patient_visit_notes_insert on public.patient_visit_notes for insert to authenticated
-  with check ((select public.has_permission('clinical.write')) and author_id = (select auth.uid()));
+  with check ((select public.has_permission('clinical.write')) and author_id = (select auth.uid())
+              and ((select public.has_permission('records.all')) or public.is_assigned_patient(patient_id)));
+
+-- Una cita con notas clínicas no puede pasar a otro paciente (la nota quedaría en el expediente equivocado).
+create or replace function public.guard_appointment_patient()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if new.patient_id is distinct from old.patient_id
+     and exists (select 1 from public.patient_visit_notes n where n.appointment_id = old.id) then
+    raise exception 'La cita tiene notas clínicas: no puede cambiarse de paciente.' using errcode = 'P0001';
+  end if;
+  return new;
+end;
+$$;
+create trigger appointments_guard_patient before update of patient_id on public.appointments
+  for each row execute function public.guard_appointment_patient();
 
 -- ---------------------------------------------------------------------------
 -- Privilegios de ejecución.
@@ -904,6 +1089,8 @@ revoke execute on function public.guard_cash_alert() from public, anon, authenti
 revoke execute on function public.patient_visit_notes_before_insert() from public, anon, authenticated;
 revoke execute on function public._check_denominations(jsonb, numeric) from public, anon, authenticated;
 revoke execute on function public._user_label(uuid) from public, anon, authenticated;
+revoke execute on function public._independent_authorizers(uuid) from public, anon, authenticated;
+revoke execute on function public.guard_appointment_patient() from public, anon, authenticated;
 do $$
 declare
   f text;
@@ -914,7 +1101,9 @@ begin
     'public.cash_session_flows(uuid)', 'public.cash_session_summary(uuid)',
     'public.open_cash_session(uuid, numeric, text)', 'public.record_cash_movement(uuid, uuid, text, numeric, text)',
     'public.submit_cash_count(uuid, uuid, numeric, jsonb, text)', 'public.close_cash_session(uuid, text)',
-    'public.authorize_cash_exception_close(uuid, text)', 'public.cash_session_detail(uuid)',
+    'public.authorize_cash_exception_close(uuid, text, boolean)', 'public.cash_session_detail(uuid)',
+    'public.close_cash_session(uuid, numeric, text)', 'public.is_admin()', 'public.my_staff_id()',
+    'public.is_assigned_patient(uuid)',
     'public.pending_cash_alerts()'
   ] loop
     execute format('revoke execute on function %s from public, anon', f);

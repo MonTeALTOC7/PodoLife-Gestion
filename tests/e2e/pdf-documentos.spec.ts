@@ -73,6 +73,7 @@ test('arqueo con montos extremos (grande, pequeño y negativo): el PDF real no d
   await dlg.getByLabel('Justificación de la diferencia').fill('Depósito bancario no registrado en el sistema')
   await dlg.getByRole('button', { name: 'Registrar reconteo' }).click()
   await dlg.getByLabel('Motivo de la autorización').fill('Se verificó la boleta del depósito bancario')
+  await dlg.getByLabel(/Confirmo que verifiqué la diferencia/).check()
   await dlg.getByRole('button', { name: 'Autorizar cierre excepcional' }).click()
   await expect(page.getByText('La caja está cerrada')).toBeVisible()
 
@@ -91,6 +92,7 @@ test('arqueo con montos extremos (grande, pequeño y negativo): el PDF real no d
     '65,432.15',
     'CIERRE EXCEPCIONAL',
     'Autorización del cierre excepcional',
+    'Procedimiento excepcional',
   ]) {
     expect(text, exact).toContain(exact)
   }

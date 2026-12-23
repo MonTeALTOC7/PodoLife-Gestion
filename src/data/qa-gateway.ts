@@ -8,7 +8,7 @@ import { pickCurrentPrice as pickRow } from './current-price'
 import { createQaPatientsAndAgenda, emptyAgenda, seedDemoAgenda, type QaAgendaState } from './qa-agenda'
 import { createQaCommerce, emptyCommerce, type QaCommerceState } from './qa-commerce'
 import { createQaOperations, emptyOperations, type QaOperationsState } from './qa-operations'
-import type { Access, AppUser, Permission } from '@/types/access'
+import type { Access, AppUser, AssignUserInput, Permission } from '@/types/access'
 import { ROLE_PERMISSIONS } from '@/types/access'
 import type {
   Branch,
@@ -63,6 +63,8 @@ interface QaState {
   ops?: QaOperationsState
   /** Usuarios con perfil asignado (además del administrador original). */
   users?: AppUser[]
+  /** Cuentas ficticias creadas desde la aplicación (solo demostración). */
+  accounts?: { id: string; email: string; password: string }[]
   /** La existencia inicial de demostración ya se registró. */
   commerceSeeded?: boolean
 }
@@ -588,15 +590,65 @@ export function createQaGateway(options: { assumeAdmin?: boolean } = {}): DataGa
       role: profile.role,
       displayName: profile.displayName,
       permissions: ROLE_PERMISSIONS[profile.role],
+      staffId: profile.staffId,
     }
   }
   const can = (permission: Permission) => qaAccess()?.permissions.includes(permission) ?? false
   const actor = () => ({ id: readSession()?.id ?? '', name: qaAccess()?.displayName ?? 'Usuario' })
-  const QA_AUTH_ACCOUNTS: Record<string, string> = {
+  /** El técnico queda limitado a su ficha ('' = sin ficha: no ve nada). */
+  const scope = () => {
+    const current = qaAccess()
+    return current && !current.permissions.includes('records.all') ? (current.staffId ?? '') : undefined
+  }
+  const admins = () => [
+    'qa-admin',
+    ...(state.users ?? []).filter((u) => u.role === 'administrador' && u.isActive).map((u) => u.userId),
+  ]
+  const DEMO_ACCOUNTS: Record<string, string> = {
     [QA_CREDENTIALS.email]: 'qa-admin',
+    [QA_NO_ACCESS_EMAIL]: 'qa-noadmin',
     [QA_RECEPCION_EMAIL]: 'qa-recepcion',
     [QA_TECNICO_EMAIL]: 'qa-tecnico',
     [QA_PENDING_EMAIL]: 'qa-nuevo',
+  }
+  /** Cuentas ficticias: las de demostración y las creadas desde la pantalla de usuarios. */
+  function qaAccount(email: string): { id: string; password: string; created: boolean } | null {
+    if (DEMO_ACCOUNTS[email]) return { id: DEMO_ACCOUNTS[email], password: QA_CREDENTIALS.password, created: false }
+    const own = (state.accounts ?? []).find((a) => a.email === email)
+    return own ? { id: own.id, password: own.password, created: true } : null
+  }
+  function assignProfile(input: AssignUserInput) {
+    const email = input.email.trim().toLowerCase()
+    const name = input.displayName.trim()
+    if (!name) throw new AppError('invalid', 'Escriba el nombre del usuario.')
+    let staffId: string | null = null
+    if (input.role === 'tecnico') {
+      const staff = state.staff.find((m) => m.id === input.staffId && m.isTechnician && m.isActive)
+      if (!staff) throw new AppError('invalid', 'Vincule el usuario técnico con su ficha de personal (técnico activo).')
+      staffId = staff.id
+    }
+    const account = qaAccount(email)
+    if (!account) throw new AppError('invalid', 'No existe una cuenta con ese correo.')
+    if (account.id === 'qa-admin')
+      throw new AppError('invalid', 'La cuenta administradora no se modifica desde la aplicación.')
+    if (account.id === readSession()?.id)
+      throw new AppError('invalid', 'No puede cambiar su propio perfil: pídalo a otro administrador.')
+    const users = (state.users ??= [])
+    const row: AppUser = {
+      userId: account.id,
+      email,
+      role: input.role,
+      displayName: name,
+      isActive: true,
+      staffId,
+      protected: false,
+    }
+    const i = users.findIndex((u) => u.userId === account.id)
+    if (i >= 0) users[i] = row
+    else users.push(row)
+  }
+  const needUsers = () => {
+    if (!can('users.manage')) throw new AppError('forbidden', 'Su usuario no tiene permiso para esta operación.')
   }
 
   const qaAgenda = createQaPatientsAndAgenda(
@@ -619,6 +671,7 @@ export function createQaGateway(options: { assumeAdmin?: boolean } = {}): DataGa
       clinicName: () => state.settings.tradeName,
       actor,
       can,
+      scope,
     },
   )
 
@@ -658,7 +711,7 @@ export function createQaGateway(options: { assumeAdmin?: boolean } = {}): DataGa
       role: 'tecnico',
       displayName: 'Técnico QA',
       isActive: true,
-      staffId: null,
+      staffId: 'qa-s1',
       protected: false,
     },
   ]
@@ -682,7 +735,7 @@ export function createQaGateway(options: { assumeAdmin?: boolean } = {}): DataGa
         return () => Object.assign(state.commerce, copy)
       },
     }),
-    { guard, persist: () => persist(state), today: () => clinicDateKey(), newId, actor, can },
+    { guard, persist: () => persist(state), today: () => clinicDateKey(), newId, actor, can, admins },
   )
   // Existencia inicial ficticia de la demostración, registrada como un conteo físico real.
   if (state.scenario === 'demo' && !state.commerceSeeded) {
@@ -736,17 +789,12 @@ export function createQaGateway(options: { assumeAdmin?: boolean } = {}): DataGa
       async signIn(email, password) {
         await delay(250)
         const normalized = email.trim().toLowerCase()
-        const known: Record<string, string> = {
-          [QA_CREDENTIALS.email]: 'qa-admin',
-          [QA_NO_ACCESS_EMAIL]: 'qa-noadmin',
-          [QA_RECEPCION_EMAIL]: 'qa-recepcion',
-          [QA_TECNICO_EMAIL]: 'qa-tecnico',
-          [QA_PENDING_EMAIL]: 'qa-nuevo',
-        }
-        if (password !== QA_CREDENTIALS.password || !known[normalized]) {
+        const account = qaAccount(normalized)
+        const banned = (state.users ?? []).some((u) => u.userId === account?.id && !u.isActive && account?.created)
+        if (!account || password !== account.password || banned) {
           throw new AppError('auth', 'Correo o contraseña incorrectos.')
         }
-        const user = { id: known[normalized], email: normalized }
+        const user = { id: account.id, email: normalized }
         writeSession(user)
         return user
       },
@@ -828,54 +876,63 @@ export function createQaGateway(options: { assumeAdmin?: boolean } = {}): DataGa
           ...(state.users ?? []),
         ]
       },
-      async assign(input) {
+      async create(input) {
         await guard()
-        if (!can('users.manage')) throw new AppError('forbidden', 'Su usuario no tiene permiso para esta operación.')
+        needUsers()
         const email = input.email.trim().toLowerCase()
-        if (input.displayName.trim().length === 0) throw new AppError('invalid', 'Escriba el nombre del usuario.')
-        const id = QA_AUTH_ACCOUNTS[email]
-        if (!id) {
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new AppError('invalid', 'Indique un correo válido.')
+        if (input.password.length < 10 || !/[a-z]/i.test(input.password) || !/\d/.test(input.password)) {
           throw new AppError(
             'invalid',
-            'No existe una cuenta con ese correo. Créela primero en Supabase Auth (el registro público está desactivado).',
+            'La contraseña temporal debe tener al menos 10 caracteres, con letras y números.',
           )
         }
-        if (id === 'qa-admin')
-          throw new AppError('invalid', 'La cuenta administradora no se modifica desde la aplicación.')
-        const users = (state.users ??= [])
-        const row: AppUser = {
-          userId: id,
-          email,
-          role: input.role,
-          displayName: input.displayName.trim(),
-          isActive: true,
-          staffId: input.staffId ?? null,
-          protected: false,
+        if (qaAccount(email)) {
+          throw new AppError(
+            'duplicate',
+            'Ya existe una cuenta con ese correo. Use «Cuenta existente» para darle un perfil.',
+          )
         }
-        const i = users.findIndex((u) => u.userId === id)
-        if (i >= 0) users[i] = row
-        else users.push(row)
+        const accounts = (state.accounts ??= [])
+        accounts.push({ id: `qa-cuenta-${accounts.length + 1}`, email, password: input.password })
+        try {
+          assignProfile({ ...input, email })
+        } catch (error) {
+          accounts.pop()
+          throw error
+        }
+        persist(state)
+      },
+      async assign(input) {
+        await guard()
+        needUsers()
+        assignProfile(input)
         persist(state)
       },
       async setActive(userId, active) {
         await guard()
-        if (!can('users.manage')) throw new AppError('forbidden', 'Su usuario no tiene permiso para esta operación.')
+        needUsers()
         if (userId === 'qa-admin')
           throw new AppError('invalid', 'La cuenta administradora no se modifica desde la aplicación.')
+        if (userId === readSession()?.id) throw new AppError('invalid', 'No puede desactivar su propia cuenta.')
         const u = (state.users ?? []).find((x) => x.userId === userId)
         if (!u) throw new AppError('not_found', 'No se encontró el usuario.')
         u.isActive = active
         persist(state)
+        return { loginUpdated: true }
       },
     },
     catalog: {
       async staff() {
         await guard()
         const today = clinicDateKey()
-        return state.staff.map((m) => ({
-          ...m,
-          hasBaseSalary: pickCurrentPrice(state.salaries[m.id] ?? [], today) !== null,
-        }))
+        const own = scope()
+        return state.staff
+          .filter((m) => own === undefined || m.id === own)
+          .map((m) => ({
+            ...m,
+            hasBaseSalary: pickCurrentPrice(state.salaries[m.id] ?? [], today) !== null,
+          }))
       },
       async services() {
         await guard()

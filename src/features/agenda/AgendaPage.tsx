@@ -1,3 +1,4 @@
+import { useAuth } from '@/auth/AuthContext'
 import { CalendarPlus, ChevronLeft, ChevronRight, UserRoundCog } from 'lucide-react'
 import { useMemo, useState, type MouseEvent } from 'react'
 import { Link, useSearchParams } from 'react-router'
@@ -39,6 +40,7 @@ const ACTIVE = new Set(['programada', 'confirmada', 'en_atencion', 'finalizada']
 const minuteOf = (iso: string) => clinicParts(iso).minutes
 
 export function AgendaPage() {
+  const canWrite = useAuth().can('agenda.write')
   const module = getModule('agenda')
   const [params, setParams] = useSearchParams()
   const today = clinicDateKey()
@@ -61,7 +63,7 @@ export function AgendaPage() {
   // Alta pedida por enlace (`?nuevo=cita&paciente=…`), p. ej. la próxima cita tras una atención.
   const urlDraft = useMemo<AppointmentDraft | null>(
     () =>
-      params.get('nuevo') === 'cita'
+      canWrite && params.get('nuevo') === 'cita'
         ? {
             patientId: params.get('paciente'),
             serviceId: params.get('servicio'),
@@ -70,7 +72,7 @@ export function AgendaPage() {
             followUp: params.get('seguimiento') === '1',
           }
         : null,
-    [params],
+    [params, canWrite],
   )
   const [localDraft, setDraft] = useState<AppointmentDraft | null>(null)
   const draft = localDraft ?? urlDraft
@@ -121,22 +123,24 @@ export function AgendaPage() {
       <PageHeader
         title={module.label}
         actions={
-          <Button
-            icon={<CalendarPlus className="size-4" />}
-            onClick={() =>
-              setDraft({
-                branchId: branchFilter || null,
-                staffId: staffFilter || null,
-                dateKey: date >= today ? date : today,
-              })
-            }
-          >
-            Nueva cita
-          </Button>
+          canWrite && (
+            <Button
+              icon={<CalendarPlus className="size-4" />}
+              onClick={() =>
+                setDraft({
+                  branchId: branchFilter || null,
+                  staffId: staffFilter || null,
+                  dateKey: date >= today ? date : today,
+                })
+              }
+            >
+              Nueva cita
+            </Button>
+          )
         }
       />
 
-      <div className="grid gap-6 2xl:grid-cols-[minmax(0,1fr)_22rem]">
+      <div className={canWrite ? 'grid gap-6 2xl:grid-cols-[minmax(0,1fr)_22rem]' : 'grid gap-6'}>
         <Card className="min-w-0 overflow-hidden">
           <div className="flex flex-col gap-3 border-b border-line px-4 py-3 md:px-5">
             <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
@@ -264,7 +268,7 @@ export function AgendaPage() {
               timeOff={timeOff.data ?? []}
               branchId={branchFilter}
               onOpen={(id) => update({ cita: id })}
-              onNew={(d) => setDraft(d)}
+              onNew={canWrite ? (d) => setDraft(d) : undefined}
             />
           ) : view === 'semana' ? (
             <WeekView
@@ -285,7 +289,8 @@ export function AgendaPage() {
           <Legend />
         </Card>
 
-        <RemindersPanel onOpen={(id) => update({ cita: id })} />
+        {/* Los recordatorios son contacto con el paciente: solo quien gestiona la agenda. */}
+        {canWrite && <RemindersPanel onOpen={(id) => update({ cita: id })} />}
       </div>
 
       <AppointmentDialog
@@ -360,7 +365,7 @@ function DayList({
     .filter((a) => clinicParts(a.startsAt).dateKey === date)
     .sort((a, b) => a.startsAt.localeCompare(b.startsAt))
   if (items.length === 0) {
-    return <EmptyState compact title="No hay citas este día" description="Use «Nueva cita» para agendar." />
+    return <EmptyState compact title="No hay citas este día" description="Las citas nuevas aparecerán aquí." />
   }
   return (
     <ol className="divide-y divide-line" data-testid="agenda-lista" aria-label="Citas del día en orden">
@@ -431,7 +436,7 @@ function DayView({
   timeOff: TimeOff[]
   branchId: string
   onOpen: (id: string) => void
-  onNew: (draft: AppointmentDraft) => void
+  onNew?: (draft: AppointmentDraft) => void
 }) {
   const now = useNow(60_000)
   const weekday = weekdayOfKey(date)
@@ -508,7 +513,7 @@ function DayView({
                 ? (windows[0]?.start ?? startHour * 60)
                 : floorTo(startHour * 60 + ((e.clientY - rect.top) / HOUR_PX) * 60, 15)
             const window = windows.find((w) => w.start <= minutes && w.end > minutes) ?? windows[0]
-            onNew({
+            onNew?.({
               staffId: t.id,
               branchId: branchId || window?.branchId || null,
               dateKey: date,
@@ -545,12 +550,14 @@ function DayView({
                   backgroundImage: `repeating-linear-gradient(to bottom, transparent 0, transparent ${HOUR_PX - 1}px, var(--color-line) ${HOUR_PX - 1}px, var(--color-line) ${HOUR_PX}px)`,
                 }}
               />
-              <button
-                type="button"
-                onClick={pick}
-                aria-label={`Nueva cita con ${t.fullName}`}
-                className="absolute inset-0 cursor-copy focus-visible:outline-2 focus-visible:outline-teal-500"
-              />
+              {onNew && (
+                <button
+                  type="button"
+                  onClick={pick}
+                  aria-label={`Nueva cita con ${t.fullName}`}
+                  className="absolute inset-0 cursor-copy focus-visible:outline-2 focus-visible:outline-teal-500"
+                />
+              )}
               {absences.map((x) => {
                 const s = Math.max(new Date(x.startsAt).getTime(), dayStart)
                 const e = Math.min(new Date(x.endsAt).getTime(), dayEnd)

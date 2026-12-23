@@ -89,6 +89,18 @@ SQL
   fi
 fi
 
+# Concurrencia real (dos conexiones) en una base exclusiva, porque sus datos quedan confirmados.
+"${PSQL[@]}" -c "create database concurrencia"
+CON=("$PG_BIN/psql" -h "$WORK" -p "$PORT" -U postgres -d concurrencia -q -X)
+grep -v "^create role " "$ROOT/supabase/tests/shim_supabase.sql" | "${CON[@]}" -v ON_ERROR_STOP=1
+for f in "$ROOT"/supabase/migrations/*.sql; do "${CON[@]}" -v ON_ERROR_STOP=1 -f "$f"; done
+if bash "$ROOT/supabase/tests/concurrencia_caja.sh" "${CON[@]}"; then
+  echo "✓ concurrencia de caja"
+else
+  echo "✗ concurrencia de caja"
+  status=1
+fi
+
 # Actualización de la nube: base con solo las migraciones ya aplicadas en producción y un catálogo
 # cargado; se aplican las pendientes y cada tabla existente debe quedar idéntica (misma huella).
 if command -v node >/dev/null 2>&1; then
@@ -159,8 +171,8 @@ declare
 begin
   for r in select * from verif.huellas2 loop
     execute format('select md5(coalesce(string_agg((to_jsonb(t) - %L::text[])::text, %L order by (to_jsonb(t) - %L::text[])::text), %L)) from public.%I t',
-      case when r.tabla = 'cash_sessions' then '{close_kind,authorized_by,authorized_at,exception_note,final_denominations}' else '{}' end,
-      '|', case when r.tabla = 'cash_sessions' then '{close_kind,authorized_by,authorized_at,exception_note,final_denominations}' else '{}' end, '', r.tabla)
+      case when r.tabla = 'cash_sessions' then '{close_kind,authorized_by,authorized_at,exception_note,final_denominations,self_authorized}' else '{}' end,
+      '|', case when r.tabla = 'cash_sessions' then '{close_kind,authorized_by,authorized_at,exception_note,final_denominations,self_authorized}' else '{}' end, '', r.tabla)
       into v;
     assert v = r.huella, 'la tabla ' || r.tabla || ' cambió al aplicar los controles y roles';
     n := n + 1;

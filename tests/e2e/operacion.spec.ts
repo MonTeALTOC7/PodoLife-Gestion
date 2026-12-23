@@ -57,6 +57,7 @@ test('caja: abre, registra un gasto en efectivo y cierra con diferencia', async 
   await close.getByRole('button', { name: 'Registrar reconteo' }).click()
   // Como administrador puede autorizar el cierre excepcional; la diferencia real se conserva.
   await close.getByLabel('Motivo de la autorización').fill('Revisado con recepción, error de vuelto')
+  await close.getByLabel(/Confirmo que verifiqué la diferencia/).check()
   await close.getByRole('button', { name: 'Autorizar cierre excepcional' }).click()
   await expect(page.getByText('La caja está cerrada')).toBeVisible()
   await expect(page.getByText('C$380.00').filter({ visible: true }).first()).toBeVisible()
