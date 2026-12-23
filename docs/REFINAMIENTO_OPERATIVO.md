@@ -28,9 +28,13 @@ La firma antigua `close_cash_session(uuid, numeric, text)` queda solo como aviso
 
 | Situación | Quién puede autorizar la diferencia |
 | --- | --- |
-| Contó recepción | cualquier administrador |
-| Contó (o recontó) un administrador y existe otro administrador que no contó | **solo el otro** (pista `separacion_funciones`) |
-| No existe ningún otro administrador | quien contó, por el procedimiento excepcional |
+| Quien autoriza no contó | cualquier administrador |
+| Quien autoriza contó (o recontó) y hay más de un administrador activo | **no puede** (pista `separacion_funciones`) |
+| Quien autoriza contó y es el único administrador activo | puede, por el procedimiento excepcional |
+
+«Activo» es un administrador con cuenta habilitada: los desactivados o bloqueados no cuentan. Si todos los administradores activos contaron, se crea otro desde Usuarios y permisos y ese autoriza.
+
+**Límite conocido:** la cuenta administradora original puede desactivar a los demás administradores y quedar como única. La caja queda marcada `self_authorized`, pero la desactivación en sí no se anota en la bitácora de caja. No desactivar a un administrador para destrabar un cierre.
 
 **Procedimiento excepcional (un solo administrador):**
 1. Contar, recontar y justificar la diferencia.
@@ -95,17 +99,23 @@ Una sola pantalla: datos personales, cobros pendientes, pagos y saldo (calculado
 
 ## 5. Transición desde la versión publicada
 
-La versión publicada sigue abierta en los equipos hasta que se cierre o se actualice. Orden propuesto, **cada paso con autorización**:
+El entorno `supabase-nube` **solo admite ejecuciones desde `main`** (comprobado: GitHub rechazó una ejecución lanzada desde una rama). No se cambia esa protección: se fusiona primero y se retiene la publicación en Netlify. La versión publicada sigue abierta en los equipos hasta que se cierre o se actualice. **Cada paso con autorización**, preferiblemente con la clínica cerrada y la caja del día cerrada:
 
-1. **Respaldo y migración:** flujo manual «Supabase (nube)» → `aplicar-migraciones`, desde la rama de este PR (hace respaldo antes).
-2. **Función de usuarios:** mismo flujo → `publicar-funciones`.
-3. **Fusión del PR:** Netlify publica el frontend nuevo.
-4. **Equipos:** aceptar «Actualizar» o cerrar y volver a abrir la aplicación.
-5. Crear los usuarios de recepción y técnicos (y, recomendado, un segundo administrador).
+1. **Respaldo previo:** flujo «Respaldo de la base de datos» desde `main`; debe terminar en verde.
+2. **Verificar:** «Supabase (nube)» → `verificar`; la simulación debe listar solo `20261225000100_caja_controles_roles.sql`.
+3. **Retener Netlify:** en Deploys, «Lock to stop auto publishing» sobre la publicación actual (incluido en el plan gratuito).
+4. **Fusionar el PR.** El sitio sigue igual.
+5. **Migrar:** «Supabase (nube)» desde `main` → `aplicar-migraciones` (vuelve a respaldar; si el respaldo falla, no migra).
+6. **Función:** mismo flujo → `publicar-funciones`.
+7. **Publicar:** en Netlify, publicar el despliegue del commit fusionado y volver a permitir la publicación automática.
+8. **Equipos:** aceptar «Actualizar» o cerrar y volver a abrir la aplicación.
+9. Crear los usuarios de recepción y técnicos (y, recomendado, un segundo administrador).
+
+Si falla el paso 5, el sitio publicado sigue siendo el anterior con la base anterior. La migración es transaccional por archivo: no queda a medias.
 
 Qué pasa en cada ventana:
 - **App anterior + base migrada:** se puede seguir cobrando y registrando movimientos, pero **no cerrar la caja**: muestra «Esta versión de la aplicación quedó desactualizada» (captura `transicion-app-anterior.png`, probada con el código de `main`). No hay forma de cerrar evadiendo el conteo.
-- **App nueva + base sin migrar** (si se fusionara antes): el administrador conserva el acceso; las funciones nuevas de arqueo y usuarios fallan hasta migrar. Por eso se migra primero.
+- **App nueva + base sin migrar** (si no se retuviera Netlify): el administrador conserva el acceso; las funciones nuevas de arqueo y usuarios fallan hasta migrar.
 - La versión nueva busca actualizaciones cada 15 minutos y al volver a la pestaña. La versión anterior no lo hace: hay que cerrarla y abrirla.
 
 No hay paso automático de reversa de la migración. Ante un fallo, se corrige hacia adelante; el respaldo previo permite restaurar.

@@ -800,8 +800,8 @@ begin
 end;
 $$;
 
--- Administradores que no participaron en el arqueo y pueden autorizar su diferencia.
-create or replace function public._independent_authorizers(p_session_id uuid)
+-- Administradores activos (con cuenta habilitada). El procedimiento excepcional existe solo si hay uno.
+create or replace function public._active_admins()
 returns integer
 language sql
 stable
@@ -812,8 +812,8 @@ as $$
     from (select a.user_id from public.app_admins a
           union
           select u.user_id from public.app_users u where u.role = 'administrador' and u.is_active) x
-   where not exists (select 1 from public.cash_count_attempts c
-                      where c.session_id = p_session_id and c.counted_by = x.user_id)
+    join auth.users au on au.id = x.user_id
+   where au.deleted_at is null and (au.banned_until is null or au.banned_until <= now())
 $$;
 
 -- Cierre normal: solo si el último conteo cuadra y sigue vigente (sin movimientos posteriores).
@@ -903,11 +903,11 @@ begin
   if v_last.attempt_no < 2 or length(coalesce(v_last.justification, '')) < 10 then
     raise exception 'Falta el reconteo con su justificación.' using errcode = 'P0001', hint = 'justificacion_requerida';
   end if;
-  -- Separación de funciones: quien contó no autoriza, salvo que no exista otro administrador.
+  -- Separación de funciones: quien contó no autoriza, salvo que sea el único administrador activo.
   v_self := exists (select 1 from public.cash_count_attempts c where c.session_id = v.id and c.counted_by = auth.uid());
   if v_self then
-    if public._independent_authorizers(v.id) > 0 then
-      raise exception 'Usted participó en el arqueo: otro administrador debe autorizar esta diferencia.'
+    if public._active_admins() > 1 then
+      raise exception 'Usted participó en el arqueo y hay más de un administrador activo: debe autorizar uno que no haya contado.'
         using errcode = 'P0001', hint = 'separacion_funciones';
     end if;
     if not coalesce(p_single_admin, false) or length(v_note) < 30 then
@@ -967,7 +967,7 @@ begin
       when v.status <> 'abierta' or not public.has_permission('cash.authorize') then null
       when not exists (select 1 from public.cash_count_attempts c where c.session_id = v.id and c.counted_by = auth.uid())
         then 'independiente'
-      when public._independent_authorizers(v.id) > 0 then 'requiere_otro'
+      when public._active_admins() > 1 then 'requiere_otro'
       else 'unico_administrador' end,
     'attempts', coalesce((select jsonb_agg(jsonb_build_object('attempt_no', a.attempt_no, 'counted_cash', a.counted_cash,
                 'expected_cash', a.expected_cash, 'difference', a.difference, 'denominations', a.denominations,
@@ -1089,7 +1089,7 @@ revoke execute on function public.guard_cash_alert() from public, anon, authenti
 revoke execute on function public.patient_visit_notes_before_insert() from public, anon, authenticated;
 revoke execute on function public._check_denominations(jsonb, numeric) from public, anon, authenticated;
 revoke execute on function public._user_label(uuid) from public, anon, authenticated;
-revoke execute on function public._independent_authorizers(uuid) from public, anon, authenticated;
+revoke execute on function public._active_admins() from public, anon, authenticated;
 revoke execute on function public.guard_appointment_patient() from public, anon, authenticated;
 do $$
 declare

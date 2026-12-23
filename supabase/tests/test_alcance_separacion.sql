@@ -162,6 +162,58 @@ begin
   exception when raise_exception then assert sqlerrm like '%propia cuenta%', sqlerrm; end;
 end $$;
 
+-- ───────────── Con varios administradores, quien contó no autoriza aunque todos hayan contado.
+set local request.jwt.claim.sub = '00000000-0000-4000-8000-0000000000a1';
+do $$
+declare
+  v_cash uuid;
+begin
+  v_cash := public.open_cash_session('a1000000-0000-4000-8000-000000000001', 100);
+  perform set_config('test.cash2', v_cash::text, true);
+  perform public.submit_cash_count(gen_random_uuid(), v_cash, 90);
+end $$;
+set local request.jwt.claim.sub = '00000000-0000-4000-8000-0000000000a2';
+select public.submit_cash_count(gen_random_uuid(), current_setting('test.cash2')::uuid, 90, null,
+                                'Faltante confirmado por la segunda administradora');
+do $$
+declare
+  v_cash uuid := current_setting('test.cash2')::uuid;
+  v_who text;
+  v_hint text;
+begin
+  foreach v_who in array array['00000000-0000-4000-8000-0000000000a1', '00000000-0000-4000-8000-0000000000a2'] loop
+    perform set_config('request.jwt.claim.sub', v_who, true);
+    assert public.cash_session_detail(v_cash) ->> 'authorization_mode' = 'requiere_otro', v_who;
+    begin perform public.authorize_cash_exception_close(v_cash, 'Todos contamos; motivo suficientemente largo', true);
+      raise exception 'autoautorización con varios administradores';
+    exception when raise_exception then get stacked diagnostics v_hint = pg_exception_hint;
+      assert v_hint = 'separacion_funciones', coalesce(v_hint, sqlerrm); end;
+  end loop;
+end $$;
+
+-- Una cuenta administradora bloqueada no cuenta como activa: queda una sola y rige el procedimiento excepcional.
+reset role;
+update auth.users set banned_until = now() + interval '1 day' where id = '00000000-0000-4000-8000-0000000000a2';
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-4000-8000-0000000000a1';
+do $$
+begin
+  assert public.cash_session_detail(current_setting('test.cash2')::uuid) ->> 'authorization_mode' = 'unico_administrador';
+end $$;
+reset role;
+update auth.users set banned_until = null where id = '00000000-0000-4000-8000-0000000000a2';
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-4000-8000-0000000000a1';
+do $$
+declare
+  v_cash uuid := current_setting('test.cash2')::uuid;
+begin
+  -- Desactivada desde la aplicación, tampoco cuenta.
+  perform public.set_app_user_active('00000000-0000-4000-8000-0000000000a2', false);
+  perform public.authorize_cash_exception_close(v_cash, 'Único administrador activo; verificado con recepción', true);
+  assert (select status = 'cerrada' and self_authorized from public.cash_sessions where id = v_cash);
+end $$;
+
 -- ───────────── Desactivar corta el acceso en la siguiente consulta.
 set local request.jwt.claim.sub = '00000000-0000-4000-8000-0000000000a1';
 select public.set_app_user_active('00000000-0000-4000-8000-0000000000d4', false);

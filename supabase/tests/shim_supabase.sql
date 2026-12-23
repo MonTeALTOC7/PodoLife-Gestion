@@ -12,7 +12,9 @@ grant usage on schema public to anon, authenticated, service_role;
 
 create table auth.users (
   id    uuid primary key default gen_random_uuid(),
-  email text unique
+  email text unique,
+  banned_until timestamptz,
+  deleted_at timestamptz
 );
 
 -- Igual que en Supabase: el sujeto del JWT se expone como request.jwt.claims.

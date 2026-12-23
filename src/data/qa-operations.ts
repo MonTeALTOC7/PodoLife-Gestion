@@ -412,7 +412,7 @@ export function createQaOperations(
         .map((a) => a.countedById),
     )
     if (!counters.has(io.actor().id)) return 'independiente'
-    return io.admins().some((id) => !counters.has(id)) ? 'requiere_otro' : 'unico_administrador'
+    return io.admins().length > 1 ? 'requiere_otro' : 'unico_administrador'
   }
 
   return {
@@ -921,7 +921,9 @@ export function createQaOperations(
           fail('Falta el reconteo con su justificación.')
         const mode = authorizationMode(s!.id)
         if (mode === 'requiere_otro')
-          fail('Usted participó en el arqueo: otro administrador debe autorizar esta diferencia.')
+          fail(
+            'Usted participó en el arqueo y hay más de un administrador activo: debe autorizar uno que no haya contado.',
+          )
         if (mode === 'unico_administrador' && (!singleAdmin || text.length < 30))
           fail(
             'No hay otro administrador: confirme el procedimiento excepcional y detalle el motivo (mínimo 30 caracteres).',

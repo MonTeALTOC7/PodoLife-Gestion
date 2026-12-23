@@ -248,7 +248,7 @@ describe('recepción y separación entre arqueo y autorización', () => {
     await a.users.create({ ...accounts.segunda, role: 'administrador', displayName: 'Segunda administradora' })
     await enter('segunda')
     await expect(a.operations.authorizeCashException({ sessionId: cashId, note, singleAdmin: true })).rejects.toThrow(
-      /otro administrador/,
+      /más de un administrador activo/,
     )
     expect((await app.segunda.operations.cashDetail(cashId)).authorizationMode).toBe('independiente')
     await app.segunda.operations.authorizeCashException({ sessionId: cashId, note })

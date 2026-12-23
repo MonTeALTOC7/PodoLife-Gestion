@@ -692,8 +692,8 @@ function CloseDialog({
         )}
         {pending && can('cash.authorize') && authorizationMode === 'requiere_otro' && (
           <Alert tone="warning" title="Debe autorizar otro administrador">
-            Usted participó en el arqueo. Para mantener la separación de funciones, otro administrador debe revisar y
-            autorizar desde su propia cuenta.
+            Usted participó en el arqueo y hay más de un administrador activo. Debe revisar y autorizar, desde su propia
+            cuenta, un administrador que no haya contado.
           </Alert>
         )}
         {pending && can('cash.authorize') && authorizationMode !== 'requiere_otro' && (

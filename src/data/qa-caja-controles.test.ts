@@ -266,10 +266,23 @@ describe('separación entre arqueo y autorización en modo QA', () => {
     const second = await open()
     expect((await g.operations.cashDetail(second)).authorizationMode).toBe('requiere_otro')
     await expect(g.operations.authorizeCashException({ sessionId: second, note, singleAdmin: true })).rejects.toThrow(
-      /otro administrador debe autorizar/,
+      /más de un administrador activo/,
     )
     await as(g, 'nuevo@qa.podolife.test')
     await g.operations.authorizeCashException({ sessionId: second, note: 'Revisado por una segunda persona' })
     expect((await g.operations.cashDetail(second)).selfAuthorized).toBe(false)
+
+    // Si los dos administradores contaron, ninguno autoriza: hace falta uno que no haya contado.
+    await as(g, QA_CREDENTIALS.email)
+    const both = await g.operations.openCash({ branchId: 'qa-b1', openingCash: 100 })
+    await g.operations.submitCashCount(count(both, 90))
+    await as(g, 'nuevo@qa.podolife.test')
+    await g.operations.submitCashCount(count(both, 90, 'Faltante confirmado por la segunda persona'))
+    for (const email of [QA_CREDENTIALS.email, 'nuevo@qa.podolife.test']) {
+      await as(g, email)
+      await expect(g.operations.authorizeCashException({ sessionId: both, note, singleAdmin: true })).rejects.toThrow(
+        /más de un administrador/,
+      )
+    }
   })
 })
