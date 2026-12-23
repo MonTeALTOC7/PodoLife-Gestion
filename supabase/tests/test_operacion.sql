@@ -141,7 +141,10 @@ begin
   -- Efectivo esperado = 500 + 780 − 100 − 200 − 50 − 300 = 630 (la tarjeta no cuenta como efectivo).
   v_sum := public.cash_session_summary(v_cash);
   assert (v_sum ->> 'expected_cash')::numeric = 630, 'efectivo esperado ' || (v_sum ->> 'expected_cash');
-  perform public.close_cash_session(v_cash, 600);
+  -- Con un faltante de 30 el cierre normal está bloqueado: reconteo, justificación y autorización (ver test_caja_controles).
+  perform public.submit_cash_count(gen_random_uuid(), v_cash, 600);
+  perform public.submit_cash_count(gen_random_uuid(), v_cash, 600, null, 'Faltante de 30 sin explicación en el turno');
+  perform public.authorize_cash_exception_close(v_cash, 'Autorizo el cierre con el faltante real de 30');
   assert (select difference from public.cash_sessions where id = v_cash) = -30, 'faltante de 30';
   assert (select status from public.cash_sessions where id = v_cash) = 'cerrada';
 
@@ -337,9 +340,9 @@ begin
   -- Cada arqueo = fondo + suma de los flujos en efectivo de su caja; el cierre guarda lo mismo.
   for r in select * from public.cash_sessions loop
     assert (public.cash_session_summary(r.id) ->> 'expected_cash')::numeric
-      = r.opening_cash + coalesce((select sum(f.amount) from public.cash_flows f
+      = r.opening_cash + coalesce((select sum(f.amount) from public.cash_session_flows(r.id) f
                                      left join public.payment_methods pm on pm.id = f.payment_method_id
-                                    where f.session_id = r.id and coalesce(pm.kind, 'efectivo') = 'efectivo'), 0),
+                                    where coalesce(pm.kind, 'efectivo') = 'efectivo'), 0),
       'arqueo ' || r.number;
     if r.status = 'cerrada' then
       assert r.difference = r.counted_cash - r.expected_cash, 'diferencia ' || r.number;
@@ -385,7 +388,8 @@ begin
   end loop;
   foreach f in array array[
     'public.record_expense(uuid, jsonb)', 'public.record_purchase(uuid, jsonb)', 'public.open_cash_session(uuid, numeric, text)',
-    'public.close_cash_session(uuid, numeric, text)', 'public.approve_payroll(uuid, jsonb)',
+    'public.close_cash_session(uuid, text)', 'public.authorize_cash_exception_close(uuid, text)',
+    'public.submit_cash_count(uuid, uuid, numeric, jsonb, text)', 'public.approve_payroll(uuid, jsonb)',
     'public.record_payroll_payment(uuid, uuid, uuid, numeric, uuid, text)', 'public.payroll_preview(date, date)'] loop
     assert not has_function_privilege('anon', f, 'execute'), 'anon ' || f;
     assert has_function_privilege('authenticated', f, 'execute'), 'authenticated ' || f;

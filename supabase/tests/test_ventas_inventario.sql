@@ -379,7 +379,11 @@ set local request.jwt.claim.sub = '00000000-0000-4000-8000-0000000000b2';
 do $$ begin
   assert (select count(*) from public.sales) = 0, 'otro usuario no ve ventas';
   assert (select count(*) from public.stock_balances) = 0, 'otro usuario no ve existencias';
-  assert (public.report_sales(public.clinic_today(), public.clinic_today()) #>> '{summary,operations}')::int = 0, 'reporte vacío';
+  begin
+    perform public.report_sales(public.clinic_today(), public.clinic_today());
+    raise exception 'el reporte financiero exige permiso';
+  exception when insufficient_privilege then null;
+  end;
   begin
     perform public.confirm_sale(gen_random_uuid(), '{"branch_id":"61000000-0000-4000-8000-000000000001","lines":[]}');
     raise exception 'debió rechazar';
