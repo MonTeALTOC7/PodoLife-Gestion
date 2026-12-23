@@ -282,9 +282,10 @@ export const useStock = () => {
   return useQuery({ queryKey: queryKeys.stock, queryFn: () => g.commerce.stock() })
 }
 
-export const useSales = (query: SalesQuery) => {
+export const useSales = (query: SalesQuery, enabled = true) => {
   const g = useGateway()
   return useQuery({
+    enabled,
     queryKey: [...queryKeys.sales, 'list', query] as const,
     queryFn: () => g.commerce.sales(query),
     placeholderData: keepPreviousData,

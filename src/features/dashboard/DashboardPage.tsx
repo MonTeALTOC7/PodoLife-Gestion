@@ -14,6 +14,7 @@ import {
 } from 'lucide-react'
 import { useId, useMemo, useState, type ReactNode } from 'react'
 import { Link } from 'react-router'
+import { useAuth } from '@/auth/AuthContext'
 import { Button } from '@/components/ui/Button'
 import { Card, CardHeader } from '@/components/ui/Card'
 import { PageHeader } from '@/components/ui/PageHeader'
@@ -39,6 +40,7 @@ import { addDays, clinicDateKey, formatCurrency, formatDateKey, greetingFor } fr
 import { getModule, type ModuleId } from '@/navigation/modules'
 import { useReadiness, type CheckId } from '../readiness'
 import { ReadinessList } from '../ReadinessList'
+import { CashAlertsBanner } from '../operacion/CajaPage'
 import { PendingReviewNotice } from './PendingReviewNotice'
 import { periodRange, type Period } from './period'
 
@@ -62,6 +64,7 @@ const linkClass = 'text-sm font-medium text-teal-700 underline-offset-4 hover:un
 
 /** Inicio operativo: lo que la recepción necesita ver y hacer hoy. */
 export function DashboardPage() {
+  const { can } = useAuth()
   const settings = useSettings()
   const readiness = useReadiness()
   const today = clinicDateKey()
@@ -69,7 +72,8 @@ export function DashboardPage() {
     from: clinicInstant(today, '00:00'),
     to: clinicInstant(addDays(today, 1), '00:00'),
   })
-  const todaySales = useSales({ from: today, to: today, status: 'confirmada' })
+  const canSell = can('sales.read')
+  const todaySales = useSales({ from: today, to: today, status: 'confirmada' }, canSell)
 
   const setup = SETUP_CHECKS.map((id) => readiness.checks[id])
   const completed = setup.filter((c) => c.done).length
@@ -97,12 +101,17 @@ export function DashboardPage() {
       />
 
       <nav aria-label="Acciones principales" className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <BigAction to="/agenda?nuevo=cita" icon={<CalendarPlus className="size-6" />} label="Nueva cita" primary />
-        <BigAction to="/ventas" icon={<ShoppingBag className="size-6" />} label="Cobrar" />
-        <BigAction to="/gastos?nuevo=gasto" icon={<Receipt className="size-6" />} label="Registrar gasto" />
+        {can('agenda.write') && (
+          <BigAction to="/agenda?nuevo=cita" icon={<CalendarPlus className="size-6" />} label="Nueva cita" primary />
+        )}
+        {can('sales.write') && <BigAction to="/ventas" icon={<ShoppingBag className="size-6" />} label="Cobrar" />}
+        {can('finance.write') && (
+          <BigAction to="/gastos?nuevo=gasto" icon={<Receipt className="size-6" />} label="Registrar gasto" />
+        )}
       </nav>
 
-      <PendingReviewNotice />
+      {can('cash.authorize') && <CashAlertsBanner />}
+      {can('settings.write') && <PendingReviewNotice />}
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_22rem] lg:items-start">
         <div className="flex min-w-0 flex-col gap-6">
@@ -141,7 +150,7 @@ export function DashboardPage() {
                           {a.serviceName} · {a.staffName}
                         </span>
                       </span>
-                      {charged.has(a.id) ? (
+                      {canSell && charged.has(a.id) ? (
                         <span className="rounded-full bg-leaf-50 px-2 py-0.5 text-xs font-medium text-leaf-800 ring-1 ring-leaf-100">
                           Cobrada
                         </span>
@@ -155,50 +164,52 @@ export function DashboardPage() {
             )}
           </Card>
 
-          <Card>
-            <CardHeader icon={<HandCoins className="size-4" />} title="Cobros pendientes" />
-            {appointments.isError || todaySales.isError ? (
-              // Sin citas o sin ventas no se sabe qué falta cobrar: nunca se afirma que todo está cobrado.
-              <LoadError what="los cobros pendientes" queries={[appointments, todaySales]} />
-            ) : appointments.isPending || todaySales.isPending ? (
-              <div className="p-5">
-                <Skeleton className="h-6 w-full" />
-              </div>
-            ) : pending.length === 0 ? (
-              <p className="px-5 py-6 text-sm text-ink-500">Todas las atenciones de hoy están cobradas.</p>
-            ) : (
-              <ul className="divide-y divide-line" data-testid="cobros-pendientes">
-                {pending.map((a) => (
-                  <li key={a.id} className="flex flex-wrap items-center gap-3 px-5 py-3">
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate font-medium text-ink-900">{a.patientName}</span>
-                      <span className="block truncate text-sm text-ink-500">
-                        {clinicTime(a.startsAt)} · {a.serviceName} · {a.staffName}
+          {canSell && (
+            <Card>
+              <CardHeader icon={<HandCoins className="size-4" />} title="Cobros pendientes" />
+              {appointments.isError || todaySales.isError ? (
+                // Sin citas o sin ventas no se sabe qué falta cobrar: nunca se afirma que todo está cobrado.
+                <LoadError what="los cobros pendientes" queries={[appointments, todaySales]} />
+              ) : appointments.isPending || todaySales.isPending ? (
+                <div className="p-5">
+                  <Skeleton className="h-6 w-full" />
+                </div>
+              ) : pending.length === 0 ? (
+                <p className="px-5 py-6 text-sm text-ink-500">Todas las atenciones de hoy están cobradas.</p>
+              ) : (
+                <ul className="divide-y divide-line" data-testid="cobros-pendientes">
+                  {pending.map((a) => (
+                    <li key={a.id} className="flex flex-wrap items-center gap-3 px-5 py-3">
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate font-medium text-ink-900">{a.patientName}</span>
+                        <span className="block truncate text-sm text-ink-500">
+                          {clinicTime(a.startsAt)} · {a.serviceName} · {a.staffName}
+                        </span>
                       </span>
-                    </span>
-                    <Link
-                      to={`/ventas?cita=${a.id}`}
-                      className="inline-flex h-10 items-center gap-2 rounded-lg bg-teal-700 px-4 text-sm font-medium text-white shadow-card hover:bg-teal-800"
-                    >
-                      <ShoppingBag aria-hidden className="size-4" /> Cobrar
-                      <span className="sr-only"> a {a.patientName}</span>
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            )}
-            <PreviousCharges today={today} />
-          </Card>
+                      <Link
+                        to={`/ventas?cita=${a.id}`}
+                        className="inline-flex h-10 items-center gap-2 rounded-lg bg-teal-700 px-4 text-sm font-medium text-white shadow-card hover:bg-teal-800"
+                      >
+                        <ShoppingBag aria-hidden className="size-4" /> Cobrar
+                        <span className="sr-only"> a {a.patientName}</span>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <PreviousCharges today={today} />
+            </Card>
+          )}
         </div>
 
         <div className="flex flex-col gap-6">
-          <SalesToday today={today} />
-          <CashStatus />
-          <Restock />
+          {can('finance.read') && <SalesToday today={today} />}
+          {can('cash.read') && <CashStatus />}
+          {can('inventory.read') && <Restock />}
         </div>
       </div>
 
-      {!readiness.isPending && completed < setup.length && (
+      {can('settings.write') && !readiness.isPending && completed < setup.length && (
         <Card>
           <CardHeader
             icon={<ListChecks className="size-4" />}
@@ -214,7 +225,7 @@ export function DashboardPage() {
         </Card>
       )}
 
-      <PeriodSummary today={today} />
+      {can('finance.read') && <PeriodSummary today={today} />}
     </div>
   )
 }
