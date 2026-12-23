@@ -702,6 +702,7 @@ export function createQaOperations(
 
     async cashSessions() {
       await io.guard()
+      need('cash.read')
       return [...o().sessions].reverse().map(
         (s): CashSession => ({
           id: s.id,

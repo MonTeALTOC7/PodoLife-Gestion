@@ -1,14 +1,4 @@
-import {
-  ArrowDownLeft,
-  Eye,
-  ArrowUpRight,
-  Calculator,
-  Lock,
-  Printer,
-  ShieldCheck,
-  Unlock,
-  Wallet,
-} from 'lucide-react'
+import { ArrowDownLeft, Eye, ArrowUpRight, Calculator, Lock, Printer, ShieldCheck, Unlock, Wallet } from 'lucide-react'
 import { useState } from 'react'
 import { useAuth } from '@/auth/AuthContext'
 import { Alert } from '@/components/ui/Alert'

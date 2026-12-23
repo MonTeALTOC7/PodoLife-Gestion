@@ -1,0 +1,198 @@
+import { beforeEach, describe, expect, it } from 'vitest'
+import { QA_CREDENTIALS, QA_RECEPCION_EMAIL, QA_TECNICO_EMAIL, createQaGateway } from './qa-gateway'
+
+beforeEach(() => {
+  sessionStorage.clear()
+  window.history.replaceState(null, '', '/?qa=demo')
+})
+
+const as = (g: ReturnType<typeof createQaGateway>, email: string) => g.auth.signIn(email, QA_CREDENTIALS.password)
+const count = (sessionId: string, countedCash: number, justification?: string) => ({
+  requestId: crypto.randomUUID(),
+  sessionId,
+  countedCash,
+  justification: justification ?? null,
+})
+
+/** Caso real: fondo C$ 1,000.00 + ingresos C$ 2,110.00 = esperado C$ 3,110.00; se cuentan C$ 3,000.00. */
+async function openWithRealCase() {
+  const g = createQaGateway()
+  await as(g, QA_RECEPCION_EMAIL)
+  const id = await g.operations.openCash({ branchId: 'qa-b1', openingCash: 1000 })
+  await g.operations.cashMovement({
+    requestId: crypto.randomUUID(),
+    sessionId: id,
+    kind: 'ingreso',
+    amount: 2110,
+    reason: 'Cobros del día',
+  })
+  return { g, id }
+}
+
+describe('arqueo de caja en modo QA (réplica de las reglas SQL)', () => {
+  it('con faltante: no cierra directo, exige reconteo y justificación, y la autoriza solo un administrador', async () => {
+    const { g, id } = await openWithRealCase()
+    expect((await g.operations.cashSummary(id)).expectedCash).toBe('3110.00')
+
+    // Cerrar sin contar, o con diferencia, se rechaza.
+    await expect(g.operations.closeCash({ sessionId: id })).rejects.toThrow(/Cuente el efectivo/)
+    const first = await g.operations.submitCashCount(count(id, 3000))
+    expect(first).toMatchObject({ attemptNo: 1, difference: '-110.00', status: 'reconteo_requerido' })
+    await expect(g.operations.closeCash({ sessionId: id })).rejects.toThrow(/diferencia/i)
+
+    // El reconteo con diferencia exige justificación.
+    await expect(g.operations.submitCashCount(count(id, 3000))).rejects.toThrow(/justificación/i)
+    const second = await g.operations.submitCashCount(count(id, 3000, 'Se entregó vuelto de más al paciente'))
+    expect(second).toMatchObject({ attemptNo: 2, difference: '-110.00', status: 'pendiente_autorizacion' })
+    await expect(g.operations.closeCash({ sessionId: id })).rejects.toThrow(/diferencia/i)
+
+    // Recepción no autoriza ni ve alertas.
+    await expect(
+      g.operations.authorizeCashException({ sessionId: id, note: 'Autorizado por mí mismo' }),
+    ).rejects.toMatchObject({
+      kind: 'forbidden',
+    })
+    await expect(g.operations.cashAlerts()).rejects.toMatchObject({ kind: 'forbidden' })
+
+    // El administrador ve la alerta, autoriza y la diferencia real queda registrada.
+    await as(g, QA_CREDENTIALS.email)
+    expect((await g.operations.cashAlerts()).map((a) => [a.amount, a.kind])).toEqual([['-110.00', 'faltante']])
+    await expect(g.operations.authorizeCashException({ sessionId: id, note: 'corto' })).rejects.toThrow(/mínimo 10/)
+    await g.operations.authorizeCashException({ sessionId: id, note: 'Revisado con la recepcionista y el video' })
+    const closed = (await g.operations.cashSessions()).find((s) => s.id === id)!
+    expect(closed).toMatchObject({
+      status: 'cerrada',
+      closeKind: 'excepcional',
+      difference: '-110.00',
+      countedCash: '3000.00',
+    })
+    const detail = await g.operations.cashDetail(id)
+    expect(detail.authorizedBy).toBe('Administrador')
+    expect(detail.closedBy).toBe('Recepción QA')
+    expect(detail.attempts).toHaveLength(2)
+    expect(detail.audit?.map((e) => e.event)).toEqual(['apertura', 'conteo', 'alerta', 'conteo', 'cierre_excepcional'])
+    expect(await g.operations.cashAlerts()).toEqual([])
+    // Un arqueo cerrado no admite más conteos.
+    await expect(g.operations.submitCashCount(count(id, 3110))).rejects.toThrow(/cerrada/)
+  })
+
+  it('cuadrada: cierre normal y sin alerta', async () => {
+    const { g, id } = await openWithRealCase()
+    expect(await g.operations.submitCashCount(count(id, 3110))).toMatchObject({ difference: '0.00', status: 'cuadra' })
+    await g.operations.closeCash({ sessionId: id })
+    expect((await g.operations.cashSessions()).find((s) => s.id === id)).toMatchObject({
+      closeKind: 'normal',
+      difference: '0.00',
+    })
+  })
+
+  it('sobrante sigue el mismo camino; un reconteo que cuadra resuelve la alerta', async () => {
+    const { g, id } = await openWithRealCase()
+    expect(await g.operations.submitCashCount(count(id, 3200))).toMatchObject({ difference: '90.00' })
+    expect(await g.operations.submitCashCount(count(id, 3110))).toMatchObject({ status: 'cuadra' })
+    await as(g, QA_CREDENTIALS.email)
+    expect(await g.operations.cashAlerts()).toEqual([])
+    await g.operations.closeCash({ sessionId: id })
+  })
+
+  it('un movimiento posterior al conteo invalida el cierre', async () => {
+    const { g, id } = await openWithRealCase()
+    await g.operations.submitCashCount(count(id, 3110))
+    await g.operations.cashMovement({
+      requestId: crypto.randomUUID(),
+      sessionId: id,
+      kind: 'ingreso',
+      amount: 10,
+      reason: 'Cambio',
+    })
+    await expect(g.operations.closeCash({ sessionId: id })).rejects.toThrow(/después del último conteo/)
+  })
+
+  it('el conteo por denominaciones debe sumar lo contado', async () => {
+    const { g, id } = await openWithRealCase()
+    await expect(
+      g.operations.submitCashCount({ ...count(id, 3000), denominations: [{ value: 1000, qty: 2 }] }),
+    ).rejects.toThrow(/denominaciones/)
+    expect(
+      await g.operations.submitCashCount({
+        ...count(id, 3110),
+        denominations: [
+          { value: 1000, qty: 3 },
+          { value: 100, qty: 1 },
+          { value: 10, qty: 1 },
+        ],
+      }),
+    ).toMatchObject({ status: 'cuadra' })
+  })
+
+  it('el conteo es idempotente por requestId', async () => {
+    const { g, id } = await openWithRealCase()
+    const input = count(id, 3000)
+    await g.operations.submitCashCount(input)
+    await g.operations.submitCashCount(input)
+    expect((await g.operations.cashDetail(id)).attempts).toHaveLength(1)
+  })
+
+  it('el técnico no abre, consulta ni cuenta la caja', async () => {
+    const g = createQaGateway()
+    await as(g, QA_TECNICO_EMAIL)
+    await expect(g.operations.openCash({ branchId: 'qa-b1', openingCash: 0 })).rejects.toMatchObject({
+      kind: 'forbidden',
+    })
+    await expect(g.operations.cashSessions()).rejects.toMatchObject({ kind: 'forbidden' })
+  })
+})
+
+describe('perfiles en modo QA', () => {
+  it('cada perfil recibe sus permisos y nadie sin perfil entra', async () => {
+    const g = createQaGateway()
+    await as(g, QA_CREDENTIALS.email)
+    expect((await g.auth.access())?.role).toBe('administrador')
+    await as(g, QA_RECEPCION_EMAIL)
+    const rec = await g.auth.access()
+    expect(rec?.role).toBe('recepcion')
+    expect(rec?.permissions).not.toContain('payroll.read')
+    await as(g, QA_TECNICO_EMAIL)
+    expect((await g.auth.access())?.permissions).toContain('clinical.write')
+    await g.auth.signIn('sinacceso@qa.podolife.test', QA_CREDENTIALS.password)
+    expect(await g.auth.access()).toBeNull()
+  })
+
+  it('solo el administrador gestiona usuarios y la cuenta original está protegida', async () => {
+    const g = createQaGateway()
+    await as(g, QA_RECEPCION_EMAIL)
+    await expect(g.users.list()).rejects.toMatchObject({ kind: 'forbidden' })
+    await as(g, QA_CREDENTIALS.email)
+    const rows = await g.users.list()
+    expect(rows[0]).toMatchObject({ role: 'administrador', protected: true })
+    await expect(g.users.setActive('qa-admin', false)).rejects.toThrow(/administradora/)
+    await expect(g.users.assign({ email: 'inexistente@x.test', role: 'tecnico', displayName: 'X' })).rejects.toThrow(
+      /Supabase Auth/,
+    )
+    await g.users.assign({ email: 'nuevo@qa.podolife.test', role: 'tecnico', displayName: 'Nuevo técnico' })
+    await g.users.setActive('qa-nuevo', false)
+    expect((await g.users.list()).find((u) => u.userId === 'qa-nuevo')?.isActive).toBe(false)
+  })
+
+  it('las notas clínicas exigen permiso y solo se agregan', async () => {
+    const g = createQaGateway()
+    await as(g, QA_RECEPCION_EMAIL)
+    await expect(g.patients.notes('qa-p1')).rejects.toMatchObject({ kind: 'forbidden' })
+    await as(g, QA_TECNICO_EMAIL)
+    const first = await g.patients.addNote({
+      patientId: 'qa-p1',
+      kind: 'observacion',
+      body: 'Onicocriptosis leve en el pie izquierdo',
+    })
+    await g.patients.addNote({
+      patientId: 'qa-p1',
+      kind: 'observacion',
+      body: 'Corrección: es el pie derecho',
+      correctsId: first,
+    })
+    const notes = await g.patients.notes('qa-p1')
+    expect(notes).toHaveLength(2)
+    expect(notes.every((n) => n.authorName === 'Técnico QA')).toBe(true)
+    expect(notes.find((n) => n.id === first)?.body).toBe('Onicocriptosis leve en el pie izquierdo')
+  })
+})
