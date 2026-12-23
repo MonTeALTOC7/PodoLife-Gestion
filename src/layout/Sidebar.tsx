@@ -4,9 +4,9 @@ import { useAuth } from '@/auth/AuthContext'
 import { BrandLogo } from '@/components/BrandLogo'
 import { cn } from '@/lib/cn'
 import {
-  MAIN_SECTIONS,
   getSection,
-  groupedModules,
+  visibleGroupedModules,
+  visibleSections,
   sectionForPath,
   sectionPath,
   type AppModule,
@@ -69,14 +69,17 @@ export function SectionNavLink({
 
 /** Menú principal: seis secciones de trabajo. */
 export function SectionNavList({ collapsed = false }: { collapsed?: boolean }) {
+  const { can } = useAuth()
   return (
     <nav aria-label="Menú principal">
       <ul className="flex flex-col gap-1">
-        {MAIN_SECTIONS.map((s) => (
-          <li key={s.id}>
-            <SectionNavLink section={s} collapsed={collapsed} />
-          </li>
-        ))}
+        {visibleSections(can)
+          .filter((s) => s.id !== 'configuracion')
+          .map((s) => (
+            <li key={s.id}>
+              <SectionNavLink section={s} collapsed={collapsed} />
+            </li>
+          ))}
       </ul>
     </nav>
   )
@@ -98,9 +101,10 @@ function ModuleNavLink({ module, onNavigate }: { module: AppModule; onNavigate?:
 
 /** Lista completa (menú «Más» del teléfono): cada sección con todas sus pantallas. */
 export function ModuleNavList({ onNavigate }: { onNavigate?: () => void }) {
+  const { can } = useAuth()
   return (
     <nav aria-label="Módulos" className="flex flex-col gap-4">
-      {groupedModules().map(({ section, modules }) => (
+      {visibleGroupedModules(can).map(({ section, modules }) => (
         <div key={section.id}>
           {modules.length > 1 && (
             <p className="mb-1 px-3 text-[0.6875rem] font-semibold tracking-[0.12em] text-ink-400 uppercase">

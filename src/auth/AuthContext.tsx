@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { toAppError } from '@/data/errors'
 import { useGateway } from '@/data/GatewayContext'
 import { clearActivity, markActivity } from './activity'
+import type { Access, Permission } from '@/types/access'
 import type { SessionUser } from '@/types/domain'
 
 export type AuthStatus = 'loading' | 'signed-out' | 'authorized' | 'unauthorized' | 'error'
@@ -10,6 +11,9 @@ export type AuthStatus = 'loading' | 'signed-out' | 'authorized' | 'unauthorized
 interface AuthState {
   status: AuthStatus
   user: SessionUser | null
+  /** Perfil y permisos efectivos (los aplica el backend; aquí solo se adapta la interfaz). */
+  access: Access | null
+  can(permission: Permission): boolean
   error: string | null
   signIn(email: string, password: string): Promise<void>
   signOut(): Promise<void>
@@ -22,6 +26,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const gateway = useGateway()
   const queryClient = useQueryClient()
   const [user, setUser] = useState<SessionUser | null>(null)
+  const [access, setAccess] = useState<Access | null>(null)
   const [status, setStatus] = useState<AuthStatus>('loading')
   const [error, setError] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
@@ -30,12 +35,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     async (next: SessionUser | null) => {
       setUser(next)
       if (!next) {
+        setAccess(null)
         setStatus('signed-out')
         return
       }
       try {
-        const admin = await gateway.auth.isAdmin()
-        setStatus(admin ? 'authorized' : 'unauthorized')
+        const granted = await gateway.auth.access()
+        setAccess(granted)
+        setStatus(granted ? 'authorized' : 'unauthorized')
         setError(null)
       } catch (e) {
         setError(toAppError(e).message)
@@ -74,6 +81,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     () => ({
       status,
       user,
+      access,
+      can: (permission) => access?.permissions.includes(permission) ?? false,
       error,
       async signIn(email, password) {
         const next = await gateway.auth.signIn(email, password)
@@ -97,7 +106,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setAttempt((n) => n + 1)
       },
     }),
-    [status, user, error, gateway, resolve, queryClient],
+    [status, user, access, error, gateway, resolve, queryClient],
   )
 
   return <AuthContext value={value}>{children}</AuthContext>

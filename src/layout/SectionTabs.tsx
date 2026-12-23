@@ -2,16 +2,19 @@ import { ArrowLeft } from 'lucide-react'
 import { NavLink, useLocation, useNavigate } from 'react-router'
 import { IconButton } from '@/components/ui/Button'
 import { cn } from '@/lib/cn'
-import { getModule, moduleForPath, sectionForPath, sectionPath } from '@/navigation/modules'
+import { useAuth } from '@/auth/AuthContext'
+import { canOpenModule, getModule, moduleForPath, sectionForPath, sectionPath } from '@/navigation/modules'
 
 /** Pestañas de la sección actual (p. ej. Caja y ventas: Ventas · Caja · Gastos). */
 export function SectionTabs() {
+  const { can } = useAuth()
   const section = sectionForPath(useLocation().pathname)
-  if (!section || section.modules.length < 2) return null
+  const modules = section?.modules.filter((id) => canOpenModule(id, can)) ?? []
+  if (!section || modules.length < 2) return null
   return (
     <nav aria-label={`Pantallas de ${section.label}`} className="-mx-1 mb-5 overflow-x-auto px-1">
       <ul className="flex w-max gap-1 rounded-xl bg-ink-100/70 p-1">
-        {section.modules.map((id) => {
+        {modules.map((id) => {
           const m = getModule(id)
           const Icon = m.icon
           return (

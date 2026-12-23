@@ -7,10 +7,13 @@ import {
   MapPin,
   Percent,
   ShieldCheck,
+  Users,
   Warehouse,
 } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { Navigate, NavLink, useParams } from 'react-router'
+import { useAuth } from '@/auth/AuthContext'
+import type { Permission } from '@/types/access'
 import { PageHeader } from '@/components/ui/PageHeader'
 import { cn } from '@/lib/cn'
 import { getModule } from '@/navigation/modules'
@@ -20,6 +23,7 @@ import { CommissionSection } from './CommissionSection'
 import { ImportSection } from './ImportSection'
 import { RemindersSection } from './RemindersSection'
 import { ReviewSection } from './ReviewSection'
+import { UsersSection } from './UsersSection'
 import { BranchesSection, PaymentMethodsSection, WarehousesSection } from './sections'
 
 interface SettingsTab {
@@ -27,61 +31,91 @@ interface SettingsTab {
   label: string
   icon: ReactNode
   render: () => ReactNode
+  /** Permiso para ver la pestaña (null: cualquier usuario). */
+  permission: Permission | null
 }
 
 const SETTINGS_TABS: SettingsTab[] = [
-  { slug: 'clinica', label: 'Clínica', icon: <Building2 className="size-4" />, render: () => <ClinicSection /> },
-  { slug: 'sucursales', label: 'Sucursales', icon: <MapPin className="size-4" />, render: () => <BranchesSection /> },
+  {
+    slug: 'clinica',
+    label: 'Clínica',
+    icon: <Building2 className="size-4" />,
+    render: () => <ClinicSection />,
+    permission: 'settings.write',
+  },
+  {
+    slug: 'sucursales',
+    label: 'Sucursales',
+    icon: <MapPin className="size-4" />,
+    render: () => <BranchesSection />,
+    permission: 'settings.write',
+  },
   {
     slug: 'almacenes',
     label: 'Almacenes',
     icon: <Warehouse className="size-4" />,
     render: () => <WarehousesSection />,
+    permission: 'settings.write',
   },
   {
     slug: 'medios-de-pago',
     label: 'Medios de pago',
     icon: <CreditCard className="size-4" />,
     render: () => <PaymentMethodsSection />,
+    permission: 'settings.write',
   },
   {
     slug: 'comisiones',
     label: 'Comisiones',
     icon: <Percent className="size-4" />,
     render: () => <CommissionSection />,
+    permission: 'settings.write',
   },
   {
     slug: 'recordatorios',
     label: 'Recordatorios',
     icon: <Bell className="size-4" />,
     render: () => <RemindersSection />,
+    permission: 'settings.write',
   },
   {
     slug: 'pendientes',
     label: 'Datos por completar',
     icon: <ClipboardCheck className="size-4" />,
     render: () => <ReviewSection />,
+    permission: 'settings.write',
   },
   {
     slug: 'carga-inicial',
     label: 'Datos iniciales',
     icon: <DatabaseZap className="size-4" />,
     render: () => <ImportSection />,
+    permission: 'settings.write',
+  },
+  {
+    slug: 'usuarios',
+    label: 'Usuarios y permisos',
+    icon: <Users className="size-4" />,
+    render: () => <UsersSection />,
+    permission: 'users.manage',
   },
   {
     slug: 'cuenta',
-    label: 'Administrador',
+    label: 'Mi cuenta',
     icon: <ShieldCheck className="size-4" />,
     render: () => <AccountSection />,
+    permission: null,
   },
 ]
 
 export function SettingsPage() {
   const module = getModule('configuracion')
   const { seccion } = useParams()
-  const tab = SETTINGS_TABS.find((t) => t.slug === seccion)
-  if (!seccion) return <Navigate to="/configuracion/clinica" replace />
-  if (!tab) return <Navigate to="/configuracion/clinica" replace />
+  const { can } = useAuth()
+  const tabs = SETTINGS_TABS.filter((t) => t.permission === null || can(t.permission))
+  const tab = tabs.find((t) => t.slug === seccion)
+  const entry = `/configuracion/${tabs[0]?.slug ?? 'cuenta'}`
+  if (!seccion || !tab) return <Navigate to={entry} replace />
 
   return (
     <div className="flex flex-col gap-6">
@@ -89,7 +123,7 @@ export function SettingsPage() {
       <div className="grid gap-6 lg:grid-cols-[14rem_minmax(0,1fr)]">
         <nav aria-label="Secciones de configuración" className="-mx-4 overflow-x-auto px-4 lg:mx-0 lg:px-0">
           <ul className="flex gap-1 lg:flex-col">
-            {SETTINGS_TABS.map((t) => (
+            {tabs.map((t) => (
               <li key={t.slug} className="shrink-0">
                 <NavLink
                   to={`/configuracion/${t.slug}`}

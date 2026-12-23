@@ -1,3 +1,4 @@
+import type { PatientNote } from '@/types/access'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type {
   Appointment,
@@ -244,6 +245,50 @@ export function createSupabasePatients(client: SupabaseClient, pageSize = DEFAUL
         pageSize,
       )
       return rows.map(appointmentFromRow)
+    },
+    async notes(patientId) {
+      const rows = await fetchAll(
+        () =>
+          client
+            .from('patient_visit_notes')
+            .select('*')
+            .eq('patient_id', patientId)
+            .order('created_at', { ascending: false })
+            .order('id'),
+        pageSize,
+      )
+      return rows.map(
+        (r): PatientNote => ({
+          id: String(r.id),
+          patientId: String(r.patient_id),
+          appointmentId: str(r.appointment_id),
+          kind: r.kind as PatientNote['kind'],
+          body: String(r.body),
+          followUpOn: str(r.follow_up_on),
+          correctsId: str(r.corrects_id),
+          authorName: String(r.author_name),
+          createdAt: String(r.created_at),
+        }),
+      )
+    },
+    async addNote(input) {
+      const { data: userData } = await client.auth.getUser()
+      const id = await run<{ id: string }>(
+        client
+          .from('patient_visit_notes')
+          .insert({
+            patient_id: input.patientId,
+            appointment_id: input.appointmentId ?? null,
+            kind: input.kind,
+            body: input.body,
+            follow_up_on: input.followUpOn ?? null,
+            corrects_id: input.correctsId ?? null,
+            author_id: userData.user?.id,
+          })
+          .select('id')
+          .single(),
+      )
+      return id.id
     },
   }
 }

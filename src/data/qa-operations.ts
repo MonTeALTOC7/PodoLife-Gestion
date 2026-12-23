@@ -5,11 +5,18 @@
  * por sucursal y hora (en la base de datos se ligan al confirmarse).
  */
 import type { Branch, InventoryDocumentInput, ItemRow, PaymentMethod, StaffMember, Warehouse } from '@/types/domain'
+import type { Permission } from '@/types/access'
 import type {
   Advance,
+  CashAlert,
+  CashAuditEvent,
+  CashCountAttempt,
+  CashCountResult,
   CashFlowSource,
   CashSession,
+  CashSessionDetail,
   CashSummary,
+  Denomination,
   Expense,
   PayrollLine,
   PayrollPreviewRow,
@@ -68,6 +75,25 @@ interface QaSession {
   countedCash: number | null
   notes: string | null
   summary: CashSummary | null
+  openedBy?: string
+  closedBy?: string | null
+  closeKind?: 'normal' | 'excepcional' | null
+  authorizedBy?: string | null
+  authorizedAt?: string | null
+  exceptionNote?: string | null
+  finalDenominations?: Denomination[] | null
+}
+interface QaAttempt extends CashCountAttempt {
+  sessionId: string
+  requestId: string
+}
+interface QaAlert {
+  sessionId: string
+  kind: 'faltante' | 'sobrante'
+  amount: number
+  status: CashAlert['status']
+  detail: string | null
+  createdAt: string
 }
 interface QaCashMovement {
   id: string
@@ -123,6 +149,10 @@ export interface QaOperationsState {
   expenses: QaExpense[]
   purchases: QaPurchase[]
   sessions: QaSession[]
+  /** Conteos de caja, alertas y bitácora (réplica de cash_count_attempts, cash_alerts y cash_audit_log). */
+  attempts?: QaAttempt[]
+  alerts?: QaAlert[]
+  audit?: (CashAuditEvent & { sessionId: string })[]
   movements: QaCashMovement[]
   advances: QaAdvance[]
   runs: QaRun[]
@@ -166,9 +196,25 @@ const isMoney = (n: unknown): n is number => typeof n === 'number' && Number.isF
 
 export function createQaOperations(
   host: () => OperationsHost,
-  io: { guard: () => Promise<void>; persist: () => void; today: () => string; newId: () => string },
+  io: {
+    guard: () => Promise<void>
+    persist: () => void
+    today: () => string
+    newId: () => string
+    /** Usuario autenticado y comprobación de permisos (réplica de has_permission). */
+    actor: () => { id: string; name: string }
+    can: (permission: Permission) => boolean
+  },
 ): OperationsGateway {
   const o = () => host().ops
+  const attempts = () => (o().attempts ??= [])
+  const alerts = () => (o().alerts ??= [])
+  const audit = () => (o().audit ??= [])
+  const need = (permission: Permission) => {
+    if (!io.can(permission)) throw new AppError('forbidden', 'Su usuario no tiene permiso para esta operación.')
+  }
+  const log = (sessionId: string, event: string, detail: Record<string, unknown>) =>
+    audit().push({ sessionId, event, at: new Date().toISOString(), actor: io.actor().name, detail })
 
   function tx<T>(fn: () => T): T {
     const snapshot = structuredClone(o())
@@ -291,6 +337,14 @@ export function createQaOperations(
       else m.out -= x.amount
       byMethod.set(x.name, m)
     }
+    const byKind = new Map<string, { in: number; out: number }>()
+    for (const x of f) {
+      const k = byKind.get(x.kind) ?? { in: 0, out: 0 }
+      if (x.amount > 0) k.in += x.amount
+      else k.out -= x.amount
+      byKind.set(x.kind, k)
+    }
+    const kindOrder = ['efectivo', 'tarjeta', 'transferencia']
     const bySource = new Map<CashFlowSource, { count: number; amount: number }>()
     for (const x of f) {
       const s = bySource.get(x.source) ?? { count: 0, amount: 0 }
@@ -308,6 +362,9 @@ export function createQaOperations(
       byMethod: [...byMethod.entries()]
         .sort(([a], [b]) => a.localeCompare(b))
         .map(([method, m]) => ({ method, kind: m.kind, in: money(m.in), out: money(m.out), net: money(m.in - m.out) })),
+      byKind: [...byKind.entries()]
+        .sort(([a], [b]) => (kindOrder.indexOf(a) + 1 || 9) - (kindOrder.indexOf(b) + 1 || 9))
+        .map(([kind, k]) => ({ kind, in: money(k.in), out: money(k.out), net: money(k.in - k.out) })),
       bySource: [...bySource.entries()]
         .sort(([a], [b]) => a.localeCompare(b))
         .map(([source, s]) => ({ source, count: s.count, amount: money(s.amount) })),
@@ -660,17 +717,20 @@ export function createQaOperations(
           difference: s.countedCash === null ? null : money(s.countedCash - s.expectedCash!),
           notes: s.notes,
           summary: s.summary,
+          closeKind: s.closeKind ?? null,
         }),
       )
     },
     async cashSummary(sessionId) {
       await io.guard()
+      need('cash.read')
       const s = o().sessions.find((x) => x.id === sessionId)
       if (!s) fail('No se encontró la caja.')
       return summary(s!)
     },
     async openCash({ branchId, openingCash, notes }) {
       await io.guard()
+      need('cash.operate')
       return tx(() => {
         branch(branchId)
         if (!isMoney(openingCash) || openingCash < 0) fail('Indique el efectivo inicial (puede ser 0).')
@@ -688,12 +748,15 @@ export function createQaOperations(
           countedCash: null,
           notes: notes?.trim() || null,
           summary: null,
+          openedBy: io.actor().name,
         })
+        log(id, 'apertura', { opening_cash: openingCash })
         return id
       })
     },
     async cashMovement(input) {
       await io.guard()
+      need('cash.operate')
       return tx(() => {
         const existing = o().movements.find((m) => m.requestId === input.requestId)
         if (existing) return existing.id
@@ -706,23 +769,192 @@ export function createQaOperations(
         return id
       })
     },
-    async closeCash({ sessionId, countedCash, notes }) {
+    async submitCashCount(input) {
       await io.guard()
+      need('cash.operate')
+      return tx((): CashCountResult => {
+        const done = attempts().find((a) => a.requestId === input.requestId)
+        const statusOf = (a: CashCountAttempt): CashCountResult['status'] =>
+          Number(a.difference) === 0 ? 'cuadra' : a.justification ? 'pendiente_autorizacion' : 'reconteo_requerido'
+        if (done) {
+          return {
+            attemptNo: done.attemptNo,
+            expectedCash: done.expectedCash,
+            countedCash: done.countedCash,
+            difference: done.difference,
+            status: statusOf(done),
+          }
+        }
+        const s = o().sessions.find((x) => x.id === input.sessionId)
+        if (!s) fail('No se encontró la caja.')
+        if (s!.status !== 'abierta') fail('La caja ya está cerrada.')
+        if (!isMoney(input.countedCash) || input.countedCash < 0) fail('Indique el efectivo contado.')
+        if (input.denominations) {
+          const total = round2(input.denominations.reduce((a, d) => a + d.value * d.qty, 0))
+          if (total !== input.countedCash) {
+            fail(`El conteo por denominaciones (${total}) no coincide con el efectivo contado (${input.countedCash}).`)
+          }
+        }
+        const expected = Number(summary(s!).expectedCash)
+        const diff = round2(input.countedCash - expected)
+        const mine = attempts().filter((a) => a.sessionId === s!.id)
+        const no = mine.length + 1
+        const justification = input.justification?.trim() || null
+        if (diff !== 0 && no >= 2 && (justification ?? '').length < 10) {
+          fail('La diferencia persiste tras el reconteo: escriba la justificación (mínimo 10 caracteres).')
+        }
+        attempts().push({
+          sessionId: s!.id,
+          requestId: input.requestId,
+          attemptNo: no,
+          countedCash: money(input.countedCash),
+          expectedCash: money(expected),
+          difference: money(diff),
+          denominations: input.denominations ?? null,
+          justification: diff !== 0 ? justification : null,
+          countedBy: io.actor().name,
+          countedAt: now(),
+        })
+        log(s!.id, 'conteo', { attempt_no: no, counted_cash: input.countedCash, expected_cash: expected, difference: diff })
+        const alert = alerts().find((a) => a.sessionId === s!.id)
+        let status: CashCountResult['status']
+        if (diff !== 0) {
+          const kind = diff < 0 ? 'faltante' : 'sobrante'
+          if (!alert) {
+            alerts().push({ sessionId: s!.id, kind, amount: diff, status: 'pendiente', detail: justification, createdAt: now() })
+            log(s!.id, 'alerta', { difference: diff })
+          } else {
+            Object.assign(alert, { kind, amount: diff, status: 'pendiente', detail: justification ?? alert.detail })
+          }
+          status = no === 1 ? 'reconteo_requerido' : 'pendiente_autorizacion'
+        } else {
+          if (alert && alert.status === 'pendiente') {
+            alert.status = 'resuelta'
+            log(s!.id, 'alerta_resuelta', { attempt_no: no })
+          }
+          status = 'cuadra'
+        }
+        return {
+          attemptNo: no,
+          expectedCash: money(expected),
+          countedCash: money(input.countedCash),
+          difference: money(diff),
+          status,
+        }
+      })
+    },
+    async closeCash({ sessionId, notes }) {
+      await io.guard()
+      need('cash.operate')
       tx(() => {
         const s = o().sessions.find((x) => x.id === sessionId)
         if (!s) fail('No se encontró la caja.')
         if (s!.status === 'cerrada') return
-        if (!isMoney(countedCash) || countedCash < 0) fail('Indique el efectivo contado.')
+        const last = attempts()
+          .filter((a) => a.sessionId === s!.id)
+          .at(-1)
+        if (!last) fail('Cuente el efectivo antes de cerrar la caja.')
         const sum = summary(s!)
+        if (Number(last!.difference) !== 0) {
+          fail(
+            `La caja tiene una diferencia de ${last!.difference}: no se puede cerrar de forma normal. Recuente y justifique; un administrador debe autorizar el cierre excepcional.`,
+          )
+        }
+        if (last!.expectedCash !== sum.expectedCash) fail('Hubo movimientos después del último conteo: cuente de nuevo.')
         Object.assign(s!, {
           status: 'cerrada',
           closedAt: now(),
+          closedBy: io.actor().name,
           expectedCash: Number(sum.expectedCash),
-          countedCash,
+          countedCash: Number(last!.countedCash),
           summary: sum,
+          closeKind: 'normal',
+          finalDenominations: last!.denominations,
           notes: notes?.trim() || s!.notes,
         })
+        log(s!.id, 'cierre', { counted_cash: last!.countedCash, expected_cash: sum.expectedCash })
       })
+    },
+    async authorizeCashException({ sessionId, note }) {
+      await io.guard()
+      need('cash.authorize')
+      tx(() => {
+        const text = note.trim()
+        if (text.length < 10) fail('Escriba el motivo de la autorización (mínimo 10 caracteres).')
+        const s = o().sessions.find((x) => x.id === sessionId)
+        if (!s) fail('No se encontró la caja.')
+        if (s!.status === 'cerrada') fail('La caja ya está cerrada.')
+        const last = attempts()
+          .filter((a) => a.sessionId === s!.id)
+          .at(-1)
+        if (!last || Number(last.difference) === 0) fail('No hay una diferencia pendiente de autorización.')
+        if (last!.attemptNo < 2 || (last!.justification ?? '').length < 10) fail('Falta el reconteo con su justificación.')
+        const sum = summary(s!)
+        if (last!.expectedCash !== sum.expectedCash) fail('Hubo movimientos después del último conteo: cuente de nuevo.')
+        Object.assign(s!, {
+          status: 'cerrada',
+          closedAt: now(),
+          closedBy: last!.countedBy,
+          expectedCash: Number(sum.expectedCash),
+          countedCash: Number(last!.countedCash),
+          summary: sum,
+          closeKind: 'excepcional',
+          authorizedBy: io.actor().name,
+          authorizedAt: now(),
+          exceptionNote: text,
+          finalDenominations: last!.denominations,
+          notes: [s!.notes, `Justificación: ${last!.justification}`].filter(Boolean).join('\n'),
+        })
+        const alert = alerts().find((a) => a.sessionId === s!.id)
+        if (alert) Object.assign(alert, { status: 'autorizada', detail: `${alert.detail ?? ''} [autorizada: ${text}]` })
+        log(s!.id, 'cierre_excepcional', {
+          difference: round2(Number(last!.countedCash) - Number(sum.expectedCash)),
+          justification: last!.justification,
+          authorization: text,
+        })
+      })
+    },
+    async cashDetail(sessionId) {
+      await io.guard()
+      need('cash.read')
+      const s = o().sessions.find((x) => x.id === sessionId)
+      if (!s) fail('No se encontró la caja.')
+      const admin = io.can('cash.authorize')
+      const alert = alerts().find((a) => a.sessionId === sessionId)
+      return {
+        openedBy: s!.openedBy ?? null,
+        closedBy: s!.closedBy ?? null,
+        authorizedBy: s!.authorizedBy ?? null,
+        authorizedAt: s!.authorizedAt ?? null,
+        closeKind: s!.closeKind ?? null,
+        exceptionNote: s!.exceptionNote ?? null,
+        finalDenominations: s!.finalDenominations ?? null,
+        attempts: attempts()
+          .filter((a) => a.sessionId === sessionId)
+          .map(({ sessionId: _s, requestId: _r, ...a }) => a),
+        alert:
+          admin && alert
+            ? { kind: alert.kind, amount: money(alert.amount), status: alert.status, createdAt: alert.createdAt }
+            : null,
+        audit: admin ? audit().filter((e) => e.sessionId === sessionId).map(({ sessionId: _s, ...e }) => e) : null,
+      } satisfies CashSessionDetail
+    },
+    async cashAlerts() {
+      await io.guard()
+      need('cash.authorize')
+      return alerts()
+        .filter((a) => a.status === 'pendiente')
+        .map(
+          (a): CashAlert => ({
+            sessionId: a.sessionId,
+            number: o().sessions.find((x) => x.id === a.sessionId)?.number ?? '',
+            kind: a.kind,
+            amount: money(a.amount),
+            status: a.status,
+            createdAt: a.createdAt,
+            detail: a.detail,
+          }),
+        )
     },
 
     async advances() {

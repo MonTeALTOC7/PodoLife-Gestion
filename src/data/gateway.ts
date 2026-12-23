@@ -1,7 +1,12 @@
+import type { Access, AppUser, AssignUserInput, PatientNote, PatientNoteInput } from '@/types/access'
 import type {
   Advance,
   AdvanceInput,
+  CashAlert,
+  CashCountInput,
+  CashCountResult,
   CashMovementInput,
+  CashSessionDetail,
   CashSession,
   CashSummary,
   Expense,
@@ -89,8 +94,10 @@ export interface AuthGateway {
   onChange(listener: (user: SessionUser | null) => void): () => void
   signIn(email: string, password: string): Promise<SessionUser>
   signOut(): Promise<void>
-  /** Verdadero si el usuario autenticado está autorizado (public.app_admins). */
+  /** Verdadero si el usuario autenticado es administrador (public.app_admins). */
   isAdmin(): Promise<boolean>
+  /** Perfil y permisos efectivos del usuario autenticado (null si no tiene perfil activo). */
+  access(): Promise<Access | null>
   /** Envía el enlace de recuperación; `redirectTo` es la ruta /restablecer de la aplicación. */
   requestPasswordReset(email: string, redirectTo: string): Promise<void>
   /** Cambia la contraseña del usuario autenticado (o en sesión de recuperación). */
@@ -133,6 +140,17 @@ export interface PatientsGateway {
   save(id: string | null, input: PatientInput): Promise<string>
   /** Historial de citas del paciente (más recientes primero). */
   appointments(patientId: string): Promise<Appointment[]>
+  /** Notas clínicas (observaciones, seguimiento, recomendaciones); exige permiso clínico. */
+  notes(patientId: string): Promise<PatientNote[]>
+  addNote(input: PatientNoteInput): Promise<string>
+}
+
+/** Administración de usuarios y perfiles (solo administrador). */
+export interface UsersGateway {
+  list(): Promise<AppUser[]>
+  /** Asigna perfil a una cuenta ya creada en el proveedor de autenticación (no hay registro público). */
+  assign(input: AssignUserInput): Promise<void>
+  setActive(userId: string, active: boolean): Promise<void>
 }
 
 export interface PendingChargesQuery {
@@ -245,7 +263,15 @@ export interface OperationsGateway {
   cashSummary(sessionId: string): Promise<CashSummary>
   openCash(input: { branchId: string; openingCash: number; notes?: string | null }): Promise<string>
   cashMovement(input: CashMovementInput): Promise<string>
-  closeCash(input: { sessionId: string; countedCash: number; notes?: string | null }): Promise<void>
+  /** Registra un conteo (arqueo) sin cerrar. Con diferencia: alerta persistente, reconteo y justificación obligatorios. */
+  submitCashCount(input: CashCountInput): Promise<CashCountResult>
+  /** Cierre normal: solo si el último conteo cuadra y sigue vigente. */
+  closeCash(input: { sessionId: string; notes?: string | null }): Promise<void>
+  /** Cierre excepcional con diferencia (solo con permiso de autorización); la diferencia real se conserva. */
+  authorizeCashException(input: { sessionId: string; note: string }): Promise<void>
+  cashDetail(sessionId: string): Promise<CashSessionDetail>
+  /** Alertas de caja pendientes (solo administrador). */
+  cashAlerts(): Promise<CashAlert[]>
   advances(): Promise<Advance[]>
   recordAdvance(input: AdvanceInput): Promise<string>
   voidAdvance(id: string, reason: string): Promise<void>
@@ -270,6 +296,7 @@ export interface DataGateway {
   readonly agenda: AgendaGateway
   readonly commerce: CommerceGateway
   readonly operations: OperationsGateway
+  readonly users: UsersGateway
   readonly catalog: {
     staff(): Promise<StaffMember[]>
     services(): Promise<ServiceRow[]>

@@ -1,7 +1,8 @@
+import { useAuth } from '@/auth/AuthContext'
 import { useCallback, useMemo, useState } from 'react'
 import { Outlet, useNavigate } from 'react-router'
 import { useIdleSignOut } from '@/auth/useIdleSignOut'
-import { MODULES } from '@/navigation/modules'
+import { MODULES, canOpenModule } from '@/navigation/modules'
 import { CommandPalette } from './CommandPalette'
 import { MobileDrawer, MobileTabBar } from './MobileNav'
 import { QaBanner } from './QaBanner'
@@ -27,6 +28,7 @@ function readCollapsed(): boolean {
 }
 
 export function AppShell() {
+  const { can } = useAuth()
   const navigate = useNavigate()
   const [collapsed, setCollapsed] = useState(readCollapsed)
   const [paletteOpen, setPaletteOpen] = useState(false)
@@ -65,7 +67,7 @@ export function AppShell() {
     onShortcuts: () => setShortcutsOpen(true),
     onNew: () => setQuickOpen(true),
     onGo: (key) => {
-      const target = MODULES.find((m) => m.hotkey === key)
+      const target = MODULES.find((m) => m.hotkey === key && canOpenModule(m.id, can))
       if (!target) return false
       navigate(target.path)
       return true

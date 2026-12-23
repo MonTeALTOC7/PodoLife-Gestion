@@ -1,10 +1,18 @@
 import { CornerDownLeft, Plus, Search } from 'lucide-react'
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router'
+import { useAuth } from '@/auth/AuthContext'
 import { Kbd } from '@/components/ui/Kbd'
 import { cn } from '@/lib/cn'
 import { normalizeSearch } from '@/lib/format'
-import { MODULES, QUICK_ACTIONS, getModule, quickActionHref } from '@/navigation/modules'
+import {
+  MODULES,
+  allowedQuickActions,
+  canOpenModule,
+  getModule,
+  quickActionHref,
+  type CanFn,
+} from '@/navigation/modules'
 
 interface PaletteItem {
   id: string
@@ -16,8 +24,8 @@ interface PaletteItem {
   section: 'Acciones rápidas' | 'Módulos'
 }
 
-function buildItems(): PaletteItem[] {
-  const actions: PaletteItem[] = QUICK_ACTIONS.map((a) => {
+function buildItems(can: CanFn): PaletteItem[] {
+  const actions: PaletteItem[] = allowedQuickActions(can).map((a) => {
     const m = getModule(a.module)
     return {
       id: `accion-${a.id}`,
@@ -29,7 +37,7 @@ function buildItems(): PaletteItem[] {
       section: 'Acciones rápidas',
     }
   })
-  const modules: PaletteItem[] = MODULES.map((m) => {
+  const modules: PaletteItem[] = MODULES.filter((m) => canOpenModule(m.id, can)).map((m) => {
     const Icon = m.icon
     return {
       id: `modulo-${m.id}`,
@@ -52,7 +60,8 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
   const navigate = useNavigate()
   const [query, setQuery] = useState('')
   const [active, setActive] = useState(0)
-  const all = useMemo(() => buildItems(), [])
+  const { can } = useAuth()
+  const all = useMemo(() => buildItems(can), [can])
 
   const results = useMemo(() => {
     const q = normalizeSearch(query)

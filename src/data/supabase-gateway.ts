@@ -1,5 +1,6 @@
 import { createClient, type SupabaseClient, type User } from '@supabase/supabase-js'
 import type { SupabaseClientConfig } from '@/config/env'
+import type { Access, AppUser } from '@/types/access'
 import { clinicDateKey } from '@/lib/format'
 import type {
   Branch,
@@ -220,6 +221,16 @@ export function createSupabaseGateway(
         const value = await run<boolean>(client.rpc('is_admin'))
         return value === true
       },
+      async access() {
+        const r = await run<Row>(client.rpc('my_access'))
+        if (!r.role) return null
+        return {
+          userId: String(r.user_id),
+          role: r.role as Access['role'],
+          displayName: String(r.display_name ?? ''),
+          permissions: (r.permissions as Access['permissions']) ?? [],
+        }
+      },
       async requestPasswordReset(email, redirectTo) {
         const { error } = await client.auth.resetPasswordForEmail(email, { redirectTo })
         if (error) throw toAppError(error)
@@ -251,6 +262,35 @@ export function createSupabaseGateway(
     agenda: createSupabaseAgenda(client, options.pageSize),
     commerce: createSupabaseCommerce(client, options.pageSize),
     operations: createSupabaseOperations(client),
+    users: {
+      async list() {
+        const rows = await run<Row[]>(client.rpc('list_app_users'))
+        return rows.map(
+          (u): AppUser => ({
+            userId: String(u.user_id),
+            email: u.email ? String(u.email) : null,
+            role: u.role as AppUser['role'],
+            displayName: String(u.display_name),
+            isActive: u.is_active === true,
+            staffId: u.staff_id ? String(u.staff_id) : null,
+            protected: u.protected === true,
+          }),
+        )
+      },
+      async assign(input) {
+        await run(
+          client.rpc('assign_app_user', {
+            p_email: input.email,
+            p_role: input.role,
+            p_display_name: input.displayName,
+            p_staff_id: input.staffId ?? null,
+          }),
+        )
+      },
+      async setActive(userId, active) {
+        await run(client.rpc('set_app_user_active', { p_user_id: userId, p_active: active }))
+      },
+    },
     settings: {
       async get() {
         return settingsFromRow(await run<Row>(client.from('clinic_settings').select('*').eq('id', 1).single()))

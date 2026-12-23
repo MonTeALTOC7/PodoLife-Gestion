@@ -1,3 +1,4 @@
+import type { Permission } from '@/types/access'
 import {
   BarChart3,
   Boxes,
@@ -354,6 +355,68 @@ export const QUICK_ACTIONS: readonly QuickAction[] = [
   { id: 'entrada-inventario', label: 'Entrada de inventario', module: 'inventario', intent: 'entrada' },
 ]
 
+/** Permiso de cada acción rápida (más estricto que ver el módulo). */
+export const QUICK_ACTION_PERMISSION: Record<string, Permission> = {
+  'nueva-cita': 'agenda.write',
+  'nuevo-cobro': 'sales.write',
+  'nueva-compra': 'finance.write',
+  'nuevo-gasto': 'finance.write',
+  'entrada-inventario': 'finance.write',
+}
+
+export const allowedQuickActions = (can: CanFn) =>
+  QUICK_ACTIONS.filter((a) => can(QUICK_ACTION_PERMISSION[a.id] ?? 'finance.write'))
+
+/** Pestañas del teléfono permitidas (Cobrar exige permiso de venta). */
+export function allowedMobileTabs(can: CanFn) {
+  const needs: Record<string, ModuleId> = {
+    inicio: 'inicio',
+    agenda: 'agenda',
+    cobrar: 'ventas',
+    pacientes: 'pacientes',
+  }
+  return MOBILE_TABS.filter((t) => canOpenModule(needs[t.id] ?? 'inicio', can))
+}
+
 export function quickActionHref(action: QuickAction): string {
   return `${getModule(action.module).path}?nuevo=${action.intent}`
+}
+
+/**
+ * Permiso mínimo para entrar a cada módulo. Es solo una ayuda de la interfaz: el acceso real lo
+ * deciden RLS y las funciones del backend. Configuración es accesible para todos (cada usuario
+ * administra su cuenta); sus demás pestañas exigen permisos propios.
+ */
+export const MODULE_PERMISSION: Record<ModuleId, Permission | null> = {
+  inicio: null,
+  agenda: 'agenda.read',
+  pacientes: 'patients.read',
+  servicios: 'catalog.read',
+  ventas: 'sales.read',
+  caja: 'cash.read',
+  inventario: 'inventory.read',
+  compras: 'finance.read',
+  gastos: 'finance.read',
+  personal: 'payroll.read',
+  planilla: 'payroll.read',
+  reportes: 'finance.read',
+  configuracion: null,
+}
+
+export type CanFn = (permission: Permission) => boolean
+
+export const canOpenModule = (id: ModuleId, can: CanFn) => {
+  const required = MODULE_PERMISSION[id]
+  return required === null || can(required)
+}
+
+/** Secciones con al menos un módulo permitido, y solo con sus módulos permitidos. */
+export function visibleSections(can: CanFn): AppSection[] {
+  return SECTIONS.map((s) => ({ ...s, modules: s.modules.filter((m) => canOpenModule(m, can)) })).filter(
+    (s) => s.modules.length > 0,
+  )
+}
+
+export function visibleGroupedModules(can: CanFn): { section: AppSection; modules: AppModule[] }[] {
+  return visibleSections(can).map((section) => ({ section, modules: section.modules.map(getModule) }))
 }

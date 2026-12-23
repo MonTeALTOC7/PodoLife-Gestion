@@ -8,6 +8,8 @@ import { pickCurrentPrice as pickRow } from './current-price'
 import { createQaPatientsAndAgenda, emptyAgenda, seedDemoAgenda, type QaAgendaState } from './qa-agenda'
 import { createQaCommerce, emptyCommerce, type QaCommerceState } from './qa-commerce'
 import { createQaOperations, emptyOperations, type QaOperationsState } from './qa-operations'
+import type { Access, AppUser, Permission } from '@/types/access'
+import { ROLE_PERMISSIONS } from '@/types/access'
 import type {
   Branch,
   BranchInput,
@@ -32,6 +34,10 @@ import type { CrudRepository, DataGateway } from './gateway'
 
 export const QA_CREDENTIALS = { email: 'admin@qa.podolife.test', password: 'qa-podolife' } as const
 export const QA_NO_ACCESS_EMAIL = 'sinacceso@qa.podolife.test'
+export const QA_RECEPCION_EMAIL = 'recepcion@qa.podolife.test'
+export const QA_TECNICO_EMAIL = 'tecnico@qa.podolife.test'
+/** Cuenta de autenticación ya creada pero sin perfil asignado (para probar la asignación). */
+export const QA_PENDING_EMAIL = 'nuevo@qa.podolife.test'
 
 type Scenario = 'demo' | 'vacio' | 'error'
 
@@ -55,6 +61,8 @@ interface QaState {
   agenda: QaAgendaState
   commerce: QaCommerceState
   ops?: QaOperationsState
+  /** Usuarios con perfil asignado (además del administrador original). */
+  users?: AppUser[]
   /** La existencia inicial de demostración ya se registró. */
   commerceSeeded?: boolean
 }
@@ -557,6 +565,31 @@ export function createQaGateway(): DataGateway {
     persist(state)
   }
 
+  /** Perfil del usuario en sesión (réplica de my_access): el administrador original o un usuario activo. */
+  function qaAccess(): Access | null {
+    const user = readSession()
+    if (!user) return null
+    if (user.id === 'qa-admin') {
+      return { userId: user.id, role: 'administrador', displayName: 'Administrador', permissions: ROLE_PERMISSIONS.administrador }
+    }
+    const profile = (state.users ?? []).find((u) => u.userId === user.id && u.isActive)
+    if (!profile) return null
+    return {
+      userId: user.id,
+      role: profile.role,
+      displayName: profile.displayName,
+      permissions: ROLE_PERMISSIONS[profile.role],
+    }
+  }
+  const can = (permission: Permission) => qaAccess()?.permissions.includes(permission) ?? false
+  const actor = () => ({ id: readSession()?.id ?? '', name: qaAccess()?.displayName ?? 'Usuario' })
+  const QA_AUTH_ACCOUNTS: Record<string, string> = {
+    [QA_CREDENTIALS.email]: 'qa-admin',
+    [QA_RECEPCION_EMAIL]: 'qa-recepcion',
+    [QA_TECNICO_EMAIL]: 'qa-tecnico',
+    [QA_PENDING_EMAIL]: 'qa-nuevo',
+  }
+
   const qaAgenda = createQaPatientsAndAgenda(
     () => ({
       staff: state.staff,
@@ -570,7 +603,14 @@ export function createQaGateway(): DataGateway {
             .map((s) => s.appointmentId as string),
         ),
     }),
-    { guard, persist: () => persist(state), today: () => clinicDateKey(), clinicName: () => state.settings.tradeName },
+    {
+      guard,
+      persist: () => persist(state),
+      today: () => clinicDateKey(),
+      clinicName: () => state.settings.tradeName,
+      actor,
+      can,
+    },
   )
 
   const qaCommerce = createQaCommerce(
@@ -593,6 +633,26 @@ export function createQaGateway(): DataGateway {
     { guard, persist: () => persist(state), today: () => clinicDateKey(), newId },
   )
   state.ops ??= emptyOperations()
+  state.users ??= [
+    {
+      userId: 'qa-recepcion',
+      email: QA_RECEPCION_EMAIL,
+      role: 'recepcion',
+      displayName: 'Recepción QA',
+      isActive: true,
+      staffId: null,
+      protected: false,
+    },
+    {
+      userId: 'qa-tecnico',
+      email: QA_TECNICO_EMAIL,
+      role: 'tecnico',
+      displayName: 'Técnico QA',
+      isActive: true,
+      staffId: null,
+      protected: false,
+    },
+  ]
   const qaOperations = createQaOperations(
     () => ({
       items: state.items,
@@ -613,7 +673,7 @@ export function createQaGateway(): DataGateway {
         return () => Object.assign(state.commerce, copy)
       },
     }),
-    { guard, persist: () => persist(state), today: () => clinicDateKey(), newId },
+    { guard, persist: () => persist(state), today: () => clinicDateKey(), newId, actor, can },
   )
   // Existencia inicial ficticia de la demostración, registrada como un conteo físico real.
   if (state.scenario === 'demo' && !state.commerceSeeded) {
@@ -667,13 +727,17 @@ export function createQaGateway(): DataGateway {
       async signIn(email, password) {
         await delay(250)
         const normalized = email.trim().toLowerCase()
-        if (
-          password !== QA_CREDENTIALS.password ||
-          (normalized !== QA_CREDENTIALS.email && normalized !== QA_NO_ACCESS_EMAIL)
-        ) {
+        const known: Record<string, string> = {
+          [QA_CREDENTIALS.email]: 'qa-admin',
+          [QA_NO_ACCESS_EMAIL]: 'qa-noadmin',
+          [QA_RECEPCION_EMAIL]: 'qa-recepcion',
+          [QA_TECNICO_EMAIL]: 'qa-tecnico',
+          [QA_PENDING_EMAIL]: 'qa-nuevo',
+        }
+        if (password !== QA_CREDENTIALS.password || !known[normalized]) {
           throw new AppError('auth', 'Correo o contraseña incorrectos.')
         }
-        const user = { id: normalized === QA_CREDENTIALS.email ? 'qa-admin' : 'qa-noadmin', email: normalized }
+        const user = { id: known[normalized], email: normalized }
         writeSession(user)
         return user
       },
@@ -684,6 +748,10 @@ export function createQaGateway(): DataGateway {
       async isAdmin() {
         await delay(60)
         return readSession()?.id === 'qa-admin'
+      },
+      async access() {
+        await delay(60)
+        return qaAccess()
       },
       async requestPasswordReset(email) {
         await delay(200)
@@ -734,6 +802,61 @@ export function createQaGateway(): DataGateway {
     agenda: qaAgenda.agenda,
     commerce: qaCommerce,
     operations: qaOperations,
+    users: {
+      async list() {
+        await guard()
+        if (!can('users.manage')) throw new AppError('forbidden', 'Su usuario no tiene permiso para esta operación.')
+        return [
+          {
+            userId: 'qa-admin',
+            email: QA_CREDENTIALS.email,
+            role: 'administrador',
+            displayName: 'Administrador',
+            isActive: true,
+            staffId: null,
+            protected: true,
+          },
+          ...(state.users ?? []),
+        ]
+      },
+      async assign(input) {
+        await guard()
+        if (!can('users.manage')) throw new AppError('forbidden', 'Su usuario no tiene permiso para esta operación.')
+        const email = input.email.trim().toLowerCase()
+        if (input.displayName.trim().length === 0) throw new AppError('invalid', 'Escriba el nombre del usuario.')
+        const id = QA_AUTH_ACCOUNTS[email]
+        if (!id) {
+          throw new AppError(
+            'invalid',
+            'No existe una cuenta con ese correo. Créela primero en Supabase Auth (el registro público está desactivado).',
+          )
+        }
+        if (id === 'qa-admin') throw new AppError('invalid', 'La cuenta administradora no se modifica desde la aplicación.')
+        const users = (state.users ??= [])
+        const row: AppUser = {
+          userId: id,
+          email,
+          role: input.role,
+          displayName: input.displayName.trim(),
+          isActive: true,
+          staffId: input.staffId ?? null,
+          protected: false,
+        }
+        const i = users.findIndex((u) => u.userId === id)
+        if (i >= 0) users[i] = row
+        else users.push(row)
+        persist(state)
+      },
+      async setActive(userId, active) {
+        await guard()
+        if (!can('users.manage')) throw new AppError('forbidden', 'Su usuario no tiene permiso para esta operación.')
+        if (userId === 'qa-admin') throw new AppError('invalid', 'La cuenta administradora no se modifica desde la aplicación.')
+        const u = (state.users ?? []).find((x) => x.userId === userId)
+        if (!u) throw new AppError('not_found', 'No se encontró el usuario.')
+        u.isActive = active
+        persist(state)
+      },
+    },
     catalog: {
       async staff() {
         await guard()

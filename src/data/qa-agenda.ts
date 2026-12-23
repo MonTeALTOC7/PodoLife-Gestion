@@ -8,6 +8,7 @@ import { appointmentIssues, transitionBlocker } from '@/features/agenda/availabi
 import { patientMatches } from '@/features/patients/search'
 import { addMinutes, clinicInstant } from '@/lib/clinic-time'
 import { addDays } from '@/lib/format'
+import type { Permission, PatientNote } from '@/types/access'
 import type {
   Appointment,
   AppointmentChannel,
@@ -66,6 +67,8 @@ export interface QaAgendaState {
   timeOff: TimeOff[]
   reminders: QaReminder[]
   reminderSettings: ReminderSettings
+  /** Notas clínicas (solo se agregan). Opcional: estados guardados antes de V0.2 no la traen. */
+  notes?: PatientNote[]
 }
 
 export const DEFAULT_REMINDER_SETTINGS: ReminderSettings = {
@@ -223,7 +226,14 @@ function validatePatient(input: PatientInput, today: string): PatientInput {
 
 export function createQaPatientsAndAgenda(
   host: () => Host,
-  io: { guard: () => Promise<void>; persist: () => void; today: () => string; clinicName: () => string },
+  io: {
+    guard: () => Promise<void>
+    persist: () => void
+    today: () => string
+    clinicName: () => string
+    actor?: () => { id: string; name: string }
+    can?: (permission: Permission) => boolean
+  },
 ): { patients: PatientsGateway; agenda: AgendaGateway } {
   const ag = () => host().agenda
 
@@ -379,6 +389,41 @@ export function createQaPatientsAndAgenda(
         .appointments.filter((x) => x.patientId === patientId)
         .sort((x, y) => y.startsAt.localeCompare(x.startsAt))
         .map(hydrate)
+    },
+    async notes(patientId) {
+      await io.guard()
+      if (io.can && !io.can('clinical.read')) {
+        throw new AppError('forbidden', 'Su usuario no tiene permiso para esta operación.')
+      }
+      return (ag().notes ?? [])
+        .filter((n) => n.patientId === patientId)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    },
+    async addNote(input) {
+      await io.guard()
+      if (io.can && !io.can('clinical.write')) {
+        throw new AppError('forbidden', 'Su usuario no tiene permiso para esta operación.')
+      }
+      const body = input.body.trim()
+      if (body.length < 3 || body.length > 4000) throw new AppError('invalid', 'Escriba la nota (de 3 a 4000 caracteres).')
+      const list = (ag().notes ??= [])
+      if (input.correctsId && !list.some((n) => n.id === input.correctsId && n.patientId === input.patientId)) {
+        throw new AppError('invalid', 'La nota que se corrige no pertenece a este paciente.')
+      }
+      const id = `qa-nota-${list.length + 1}-${Date.now().toString(36)}`
+      list.push({
+        id,
+        patientId: input.patientId,
+        appointmentId: input.appointmentId ?? null,
+        kind: input.kind,
+        body,
+        followUpOn: input.followUpOn ?? null,
+        correctsId: input.correctsId ?? null,
+        authorName: io.actor?.().name ?? 'Usuario',
+        createdAt: new Date().toISOString(),
+      })
+      io.persist()
+      return id
     },
   }
 

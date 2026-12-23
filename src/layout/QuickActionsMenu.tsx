@@ -1,12 +1,15 @@
+import { useAuth } from '@/auth/AuthContext'
 import { ChevronDown, Plus } from 'lucide-react'
 import { useEffect, useId, useRef } from 'react'
 import { useNavigate } from 'react-router'
 import { Button } from '@/components/ui/Button'
 import { Kbd } from '@/components/ui/Kbd'
-import { QUICK_ACTIONS, getModule, quickActionHref } from '@/navigation/modules'
+import { allowedQuickActions, getModule, quickActionHref } from '@/navigation/modules'
 
 /** Menú «Nuevo»: nueva cita, cobro, compra, gasto, entrada de inventario. */
 export function QuickActionsMenu({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+  const { can } = useAuth()
+  const actions = allowedQuickActions(can)
   const navigate = useNavigate()
   const menuId = useId()
   const rootRef = useRef<HTMLDivElement>(null)
@@ -61,7 +64,7 @@ export function QuickActionsMenu({ open, onOpenChange }: { open: boolean; onOpen
           onKeyDown={onMenuKey}
           className="absolute right-0 z-50 mt-2 w-64 animate-slide-up rounded-xl border border-line bg-surface p-1.5 shadow-pop"
         >
-          {QUICK_ACTIONS.map((action, i) => {
+          {actions.map((action, i) => {
             const m = getModule(action.module)
             const Icon = m.icon
             return (

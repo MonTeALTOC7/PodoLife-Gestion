@@ -10,6 +10,7 @@ import { InputField } from '@/components/ui/Field'
 import { useToast } from '@/components/ui/Toast'
 import { toAppError } from '@/data/errors'
 import { useGateway } from '@/data/GatewayContext'
+import { ROLE_DESCRIPTION, ROLE_LABEL } from '@/types/access'
 import { PASSWORD_HINT, passwordProblem } from '../auth/password'
 
 export function AccountSection() {
@@ -23,13 +24,13 @@ export function AccountSection() {
 }
 
 function AccountCard() {
-  const { user, signOut } = useAuth()
+  const { user, access, signOut } = useAuth()
   return (
     <Card>
       <CardHeader
         icon={<ShieldCheck className="size-4" />}
-        title="Administrador"
-        description="Acceso operativo único de la clínica."
+        title="Mi cuenta"
+        description={access ? `${access.displayName} · ${ROLE_LABEL[access.role]}` : undefined}
       />
       <dl className="grid gap-4 px-5 py-5 sm:grid-cols-2">
         <div>
@@ -39,14 +40,12 @@ function AccountCard() {
         <div>
           <dt className="text-xs text-ink-500">Permisos</dt>
           <dd className="mt-1">
-            <Badge tone="teal">Administrador autorizado</Badge>
+            <Badge tone="teal">{access ? ROLE_LABEL[access.role] : 'Sin perfil'}</Badge>
           </dd>
         </div>
         <div>
           <dt className="text-xs text-ink-500">Seguridad</dt>
-          <dd className="mt-0.5 text-sm text-ink-700">
-            Solo esta cuenta puede ver y modificar la información de la clínica.
-          </dd>
+          <dd className="mt-0.5 text-sm text-ink-700">{access ? ROLE_DESCRIPTION[access.role] : ''}</dd>
         </div>
       </dl>
       <div className="border-t border-line px-5 py-3">
