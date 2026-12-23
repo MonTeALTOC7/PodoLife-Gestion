@@ -8,7 +8,7 @@ import { login, openCash } from './helpers'
  * Auditoría de documentos imprimibles con el PDF real (Chromium, papel Carta): sin desbordes de
  * montos, texto exacto y páginas esperadas. Con EVIDENCE_PDF_DIR guarda los PDF de muestra.
  */
-test.beforeEach(({}, info) => {
+test.beforeEach(({ browserName: _browser }, info) => {
   test.skip(info.project.name !== 'escritorio', 'El PDF no depende del viewport')
 })
 

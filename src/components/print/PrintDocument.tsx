@@ -84,7 +84,7 @@ export function PrintDocument({
           </p>
         </header>
       ) : (
-        <header className="flex items-start justify-between gap-6 border-b-2 border-teal-700 pb-3">
+        <header className="flex flex-col gap-3 border-b-2 border-teal-700 pb-3 sm:flex-row sm:items-start sm:justify-between sm:gap-6 print:flex-row print:items-start print:justify-between print:gap-6">
           <div className="flex min-w-0 items-start gap-3">
             <BrandLogo className="h-16 w-auto shrink-0" />
             <div className="min-w-0 pt-1">
@@ -93,7 +93,7 @@ export function PrintDocument({
               {contact && <p className="text-xs text-ink-600">{contact}</p>}
             </div>
           </div>
-          <div className="shrink-0 text-right">
+          <div className="sm:shrink-0 sm:text-right print:shrink-0 print:text-right">
             <p className="font-display text-lg leading-tight font-bold text-teal-800">{title}</p>
             {number && <p className="font-display text-base font-bold tabular-nums">N.º {number}</p>}
             {period && <p className="text-xs text-ink-700">{period}</p>}

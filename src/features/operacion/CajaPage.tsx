@@ -771,33 +771,25 @@ function Figure({ label, value, strong }: { label: string; value: string; strong
 
 function AttemptsList({ attempts }: { attempts: CashCountAttempt[] }) {
   return (
-    <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Conteos de la caja (desplazable)">
-      <table className="w-full min-w-[26rem] text-sm" aria-label="Conteos de la caja">
-        <thead>
-          <tr className="border-b-2 border-ink-200 text-left text-xs tracking-wide text-ink-600 uppercase">
-            <th className="py-1">Conteo</th>
-            <th className="py-1 text-right">Contado</th>
-            <th className="py-1 text-right">Diferencia</th>
-            <th className="py-1 pl-3">Quién · cuándo</th>
-          </tr>
-        </thead>
-        <tbody>
-          {attempts.map((a) => (
-            <tr key={a.attemptNo} className="border-b border-ink-100 align-top">
-              <td className="py-1">{a.attemptNo}</td>
-              <td className="py-1 text-right tabular-nums">{formatCurrency(a.countedCash)}</td>
-              <td className="py-1 text-right">
-                <DifferenceBadge value={a.difference} />
-              </td>
-              <td className="py-1 pl-3 text-xs text-ink-600">
-                {a.countedBy ?? '—'} · {formatDateTime(a.countedAt)}
-                {a.justification && <span className="block text-ink-700">«{a.justification}»</span>}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+    <section aria-label="Conteos de la caja">
+      <h3 className="mb-1 text-xs font-semibold tracking-wide text-ink-600 uppercase">Conteos registrados</h3>
+      <ol className="divide-y divide-ink-100 border-y border-ink-200">
+        {attempts.map((a) => (
+          <li key={a.attemptNo} className="flex flex-col gap-0.5 py-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-sm">
+              <span className="font-medium">
+                Conteo {a.attemptNo}: <span className="tabular-nums">{formatCurrency(a.countedCash)}</span>
+              </span>
+              <DifferenceBadge value={a.difference} />
+            </div>
+            <p className="text-xs text-ink-600">
+              {a.countedBy ?? '—'} · {formatDateTime(a.countedAt)}
+            </p>
+            {a.justification && <p className="text-xs text-ink-800">Justificación: «{a.justification}»</p>}
+          </li>
+        ))}
+      </ol>
+    </section>
   )
 }
 
@@ -897,10 +889,9 @@ function CashReport({ session }: { session: CashSession }) {
         </div>
       )}
       {info && info.attempts.length > 0 && (
-        <section className="break-inside-avoid">
-          <h3 className="mb-1 text-sm font-semibold text-ink-900">Conteos registrados</h3>
+        <div className="break-inside-avoid">
           <AttemptsList attempts={info.attempts} />
-        </section>
+        </div>
       )}
       {info?.finalDenominations && info.finalDenominations.length > 0 && (
         <section className="break-inside-avoid">
