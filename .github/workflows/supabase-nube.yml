@@ -131,7 +131,7 @@ jobs:
         if: inputs.accion == 'publicar-funciones'
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
-        run: npx supabase functions deploy admin-usuarios --project-ref "$PROJECT_REF"
+        run: npx supabase functions deploy admin-usuarios --project-ref "$PROJECT_REF" --yes
 
       - name: Configurar autenticación (registro público desactivado, URL del sitio)
         if: inputs.accion == 'configurar-auth'
