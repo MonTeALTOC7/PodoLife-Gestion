@@ -1,6 +1,7 @@
 import { PrintDocument } from '@/components/print/PrintDocument'
 import { formatCurrency, formatDateTime } from '@/lib/format'
 import type { ClinicSettings, Sale } from '@/types/domain'
+import { useSite } from '@/features/site'
 
 const qty = (q: string) => Number(q).toLocaleString('es-NI', { maximumFractionDigits: 3 })
 
@@ -11,6 +12,7 @@ const qty = (q: string) => Number(q).toLocaleString('es-NI', { maximumFractionDi
 export function Receipt({ sale, settings }: { sale: Sale; settings: ClinicSettings | undefined }) {
   const client = sale.patientName ?? sale.customerName ?? 'Cliente ocasional'
   const change = Number(sale.changeTotal)
+  const { multiBranch } = useSite()
   return (
     <PrintDocument
       variant="receipt"
@@ -19,7 +21,7 @@ export function Receipt({ sale, settings }: { sale: Sale; settings: ClinicSettin
       meta={[
         { label: 'Fecha', value: formatDateTime(sale.soldAt) },
         { label: 'Cliente', value: client },
-        { label: 'Sucursal', value: sale.branchName },
+        ...(multiBranch ? [{ label: 'Sucursal', value: sale.branchName }] : []),
       ]}
       status={sale.status === 'anulada' ? `ANULADA — ${sale.voidReason}` : undefined}
       footer={settings?.receiptFooter ? <p className="font-medium text-ink-700">{settings.receiptFooter}</p> : <span />}

@@ -19,6 +19,7 @@ import { daysSince, uncharged } from '../ventas/appointmentCharge'
 import { SaleDialog } from '../ventas/SaleDialog'
 import { ClinicalNotes, ClinicalSummary } from './PatientClinical'
 import { PatientEditor } from './PatientEditor'
+import { useSite } from '@/features/site'
 
 export function PatientDetailPage() {
   const { id = '' } = useParams()
@@ -302,6 +303,7 @@ function PatientSales({ patientId }: { patientId: string }) {
 }
 
 function SaleRow({ s, onOpen }: { s: SaleSummary; onOpen: () => void }) {
+  const { multiBranch } = useSite()
   return (
     <li>
       <button
@@ -314,7 +316,7 @@ function SaleRow({ s, onOpen }: { s: SaleSummary; onOpen: () => void }) {
         </span>
         <span className="min-w-0 flex-1 text-sm">
           <span className="font-medium text-ink-900">Venta {s.number}</span>
-          <span className="text-ink-500"> · {s.branchName}</span>
+          {multiBranch && <span className="text-ink-500"> · {s.branchName}</span>}
         </span>
         <span className="text-sm font-semibold text-ink-900 tabular-nums">{formatCurrency(s.total)}</span>
         {s.status === 'anulada' ? <Badge tone="danger">Anulada</Badge> : <Badge tone="success">Pagada</Badge>}
@@ -324,6 +326,7 @@ function SaleRow({ s, onOpen }: { s: SaleSummary; onOpen: () => void }) {
 }
 
 function HistoryRow({ a, pendingCharge }: { a: Appointment; pendingCharge: boolean }) {
+  const { multiBranch } = useSite()
   const { dateKey } = clinicParts(a.startsAt)
   return (
     <li>
@@ -341,7 +344,8 @@ function HistoryRow({ a, pendingCharge }: { a: Appointment; pendingCharge: boole
           <span className="font-medium text-ink-900">{a.serviceName}</span>
           <span className="text-ink-500">
             {' '}
-            · {a.staffName} · {a.branchName}
+            · {a.staffName}
+            {multiBranch && ` · ${a.branchName}`}
           </span>
           {a.statusReason && <span className="block text-xs text-ink-500">Motivo: {a.statusReason}</span>}
         </span>

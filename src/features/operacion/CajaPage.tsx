@@ -43,6 +43,7 @@ import { cashShortage } from './cash-funds'
 import { PendingBalances } from './PendingBalances'
 import { useBranchChoice } from './hooks'
 import { BranchSelect, MoneyField } from './shared'
+import { useSite } from '@/features/site'
 
 const SOURCE_LABEL: Record<CashFlowSource, string> = {
   venta: 'Ventas',
@@ -80,11 +81,12 @@ const KIND_LABEL: Record<string, string> = {
   transferencia: 'Transferencia',
 }
 
-/** Caja por sucursal: apertura con fondo, movimientos y cierre con arqueo del efectivo. */
+/** Caja: apertura con fondo, movimientos y cierre con arqueo del efectivo. */
 export function CajaPage() {
   const module = getModule('caja')
   const sessions = useCashSessions()
   const branch = useBranchChoice()
+  const { multiBranch } = useSite()
   const [opening, setOpening] = useState(false)
   const [detail, setDetail] = useState<CashSession | null>(null)
   const { can } = useAuth()
@@ -146,7 +148,7 @@ export function CajaPage() {
                     cell: (r) => (
                       <span className="flex flex-col">
                         <span className="font-medium">{r.number}</span>
-                        <span className="text-xs text-ink-500">{r.branchName}</span>
+                        {multiBranch && <span className="text-xs text-ink-500">{r.branchName}</span>}
                       </span>
                     ),
                   },
@@ -234,6 +236,7 @@ function OpenSession({
   reviewRequest: string | null
   onReviewHandled: () => void
 }) {
+  const { multiBranch } = useSite()
   const { can } = useAuth()
   const summary = useCashSummary(session.id)
   const [movement, setMovement] = useState<'ingreso' | 'egreso' | null>(null)
@@ -247,7 +250,7 @@ function OpenSession({
             {session.number} <Badge tone="success">Abierta</Badge>
           </p>
           <p className="text-sm text-ink-500">
-            {session.branchName} · desde {formatDateTime(session.openedAt)}
+            {multiBranch && `${session.branchName} · `}Abierta desde {formatDateTime(session.openedAt)}
           </p>
         </div>
         {can('cash.operate') && (
@@ -932,6 +935,7 @@ function ClosedDialog({ session, onClose }: { session: CashSession | null; onClo
 }
 
 function CashReport({ session }: { session: CashSession }) {
+  const { multiBranch } = useSite()
   const summary = session.summary
   const detail = useCashDetail(session.id)
   const info: CashSessionDetail | undefined = detail.data
@@ -943,7 +947,7 @@ function CashReport({ session }: { session: CashSession }) {
       number={session.number}
       period={`${formatDateTime(session.openedAt)} a ${formatDateTime(session.closedAt)}`}
       meta={[
-        { label: 'Sucursal', value: session.branchName },
+        ...(multiBranch ? [{ label: 'Sucursal', value: session.branchName }] : []),
         { label: 'Estado', value: session.status === 'cerrada' ? 'Cerrada' : 'Abierta' },
         ...(info?.openedBy ? [{ label: 'Abrió', value: info.openedBy }] : []),
         ...(info?.closedBy ? [{ label: 'Contó y cerró', value: info.closedBy }] : []),

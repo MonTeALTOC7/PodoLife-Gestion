@@ -148,7 +148,7 @@ function ScheduleBody({ member }: { member: StaffMember }) {
                   <span className="flex-1 text-ink-700 tabular-nums">
                     {s.startTime}–{s.endTime}
                     {s.breakStart && s.breakEnd ? ` · descanso ${s.breakStart}–${s.breakEnd}` : ''}
-                    <span className="text-ink-500"> · {branchName(s.branchId)}</span>
+                    {activeBranches.length > 1 && <span className="text-ink-500"> · {branchName(s.branchId)}</span>}
                   </span>
                   <IconButton
                     label={`Eliminar jornada del ${WEEKDAY_LABELS[s.weekday]}`}

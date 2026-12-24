@@ -566,7 +566,7 @@ export function createQaCommerce(
       if (!method || !method.isActive) fail(`Pago ${n}: seleccione un medio de pago activo.`)
       if (!(p.amount > 0) || round2(p.amount) !== p.amount) fail(`Pago ${n}: importe inválido.`)
       if (method!.kind === 'efectivo' && h.hasOpenCash && !h.hasOpenCash(sale.branchId))
-        fail('La caja de la sucursal está cerrada: ábrala para cobrar en efectivo.')
+        fail('La caja está cerrada: ábrala para cobrar en efectivo.')
       const tendered = p.tendered ?? null
       if (tendered !== null && (method!.kind !== 'efectivo' || tendered < p.amount))
         fail(`Pago ${n}: el efectivo recibido solo aplica a efectivo y no puede ser menor que el importe.`)
@@ -596,7 +596,7 @@ export function createQaCommerce(
       (p) => h.paymentMethods.find((m) => m.id === p.paymentMethodId)?.kind === 'efectivo',
     )
     if (cash && h.hasOpenCash && !h.hasOpenCash(sale.branchId))
-      fail('La caja de la sucursal está cerrada: ábrala para devolver el efectivo.')
+      fail('La caja está cerrada: ábrala para devolver el efectivo.')
     const out = c().documents.find((d) => d.saleId === id && d.kind === 'venta')
     if (out) {
       const doc = newDocument({

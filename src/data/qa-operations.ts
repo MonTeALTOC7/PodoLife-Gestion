@@ -314,8 +314,7 @@ export function createQaOperations(
   /** El efectivo exige caja abierta; los demás medios se ligan a la caja si la hay. */
   const cashLink = (branchId: string, methodId: string) => {
     const session = openSession(branchId)?.id ?? null
-    if (!session && methodKind(methodId) === 'efectivo')
-      fail('La caja de la sucursal está cerrada: ábrala para registrar efectivo.')
+    if (!session && methodKind(methodId) === 'efectivo') fail('La caja está cerrada: ábrala para registrar efectivo.')
     return session
   }
   const branch = (id: string) => {
@@ -816,7 +815,7 @@ export function createQaOperations(
       return tx(() => {
         branch(branchId)
         if (!isMoney(openingCash) || openingCash < 0) fail('Indique el efectivo inicial (puede ser 0).')
-        if (openSession(branchId)) fail('Ya hay una caja abierta en esta sucursal.', 'conflict')
+        if (openSession(branchId)) fail('Ya hay una caja abierta.', 'conflict')
         const id = io.newId()
         o().sessions.push({
           id,

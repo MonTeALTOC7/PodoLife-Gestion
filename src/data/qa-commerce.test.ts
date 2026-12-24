@@ -5,7 +5,8 @@ import { createQaGateway } from './qa-gateway'
 
 beforeEach(() => {
   sessionStorage.clear()
-  window.history.replaceState(null, '', '/?qa=demo')
+  // Escenario «multi»: cubre transferencias y almacenes especializados.
+  window.history.replaceState(null, '', '/?qa=multi')
 })
 
 const today = clinicDateKey()

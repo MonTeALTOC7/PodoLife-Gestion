@@ -795,7 +795,7 @@ export function createQaPatientsAndAgenda(
  * Agenda demo con datos FICTICIOS relativos a la fecha actual, para que la demostración
  * siempre muestre citas de hoy, de días anteriores y próximas.
  */
-export function seedDemoAgenda(today: string): QaAgendaState {
+export function seedDemoAgenda(today: string, multi = false): QaAgendaState {
   const agenda = emptyAgenda()
   const patientNames: [string, string | null, boolean][] = [
     ['Paciente Demo Uno', '8888-0001', true],
@@ -837,7 +837,7 @@ export function seedDemoAgenda(today: string): QaAgendaState {
     blocks.push({
       id: `qa-h2-${weekday}`,
       staffId: 'qa-s2',
-      branchId: weekday === 3 ? 'qa-b2' : 'qa-b1',
+      branchId: multi && weekday === 3 ? 'qa-b2' : 'qa-b1',
       weekday,
       startTime: '09:00',
       endTime: '18:00',

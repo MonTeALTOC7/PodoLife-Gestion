@@ -101,7 +101,7 @@ export function appointmentIssues(ctx: AvailabilityContext, q: AvailabilityQuery
       b.branchId === q.branchId && timeToMinutes(b.startTime) <= s.minutes && timeToMinutes(b.endTime) >= endMinutes,
   )
   if (!block) {
-    out.push(issue('fuera_horario', 'Fuera de la jornada registrada del técnico en esta sucursal.', false))
+    out.push(issue('fuera_horario', 'Fuera de la jornada registrada del técnico.', false))
   } else if (
     block.breakStart &&
     block.breakEnd &&

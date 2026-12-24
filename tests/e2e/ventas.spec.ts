@@ -167,7 +167,7 @@ test.describe('Inventario', () => {
   })
 
   test('transferencia: la nota empieza vacía y la salida conserva su motivo', async ({ page }) => {
-    await login(page)
+    await login(page, 'multi')
     await page.goto('/inventario')
     // Abierta desde la vista de productos, la transferencia no debe proponer «Dañado» (quedaba en el kárdex).
     await page.getByRole('button', { name: 'Transferir', exact: true }).click()

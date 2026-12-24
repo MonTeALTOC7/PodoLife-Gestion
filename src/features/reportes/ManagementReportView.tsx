@@ -104,8 +104,7 @@ export function ManagementReportView({ from, to }: { from: string; to: string })
           <div className="flex flex-col gap-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="max-w-2xl text-sm text-ink-600">
-                Incluye todas las sucursales. Ganar y cobrar no es lo mismo: compare el resultado con el dinero que se
-                movió.
+                Ganar y cobrar no es lo mismo: compare el resultado con el dinero que se movió.
               </p>
               <ReportActions
                 title="Reporte gerencial"

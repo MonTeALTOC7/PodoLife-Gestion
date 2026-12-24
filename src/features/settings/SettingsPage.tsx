@@ -14,6 +14,7 @@ import type { ReactNode } from 'react'
 import { Navigate, NavLink, useParams } from 'react-router'
 import { useAuth } from '@/auth/AuthContext'
 import type { Permission } from '@/types/access'
+import { Alert } from '@/components/ui/Alert'
 import { PageHeader } from '@/components/ui/PageHeader'
 import { cn } from '@/lib/cn'
 import { getModule } from '@/navigation/modules'
@@ -25,6 +26,7 @@ import { RemindersSection } from './RemindersSection'
 import { ReviewSection } from './ReviewSection'
 import { UsersSection } from './UsersSection'
 import { BranchesSection, PaymentMethodsSection, WarehousesSection } from './sections'
+import { useSite } from '@/features/site'
 
 interface SettingsTab {
   slug: string
@@ -108,12 +110,18 @@ const SETTINGS_TABS: SettingsTab[] = [
   },
 ]
 
+const SITE_TABS = ['sucursales', 'almacenes']
+
 export function SettingsPage() {
   const module = getModule('configuracion')
   const { seccion } = useParams()
   const { can } = useAuth()
-  const tabs = SETTINGS_TABS.filter((t) => t.permission === null || can(t.permission))
+  const site = useSite()
+  const allowed = SETTINGS_TABS.filter((t) => t.permission === null || can(t.permission))
+  // Con la sede y el almacén únicos ya configurados, su administración no aparece en el menú.
+  const tabs = allowed.filter((t) => !site.settled || !SITE_TABS.includes(t.slug) || t.slug === seccion)
   const tab = tabs.find((t) => t.slug === seccion)
+  const needsReview = SITE_TABS.includes(seccion ?? '') && (site.multiBranch || site.multiWarehouse)
   const entry = `/configuracion/${tabs[0]?.slug ?? 'cuenta'}`
   if (!seccion || !tab) return <Navigate to={entry} replace />
 
@@ -146,6 +154,11 @@ export function SettingsPage() {
           </ul>
         </nav>
         <section aria-label={tab.label} className="min-w-0">
+          {needsReview && (
+            <Alert tone="warning" title="La clínica trabaja con una sede y un almacén central" className="mb-4">
+              Hay más de uno activo. Traslade las existencias al principal y desactive los que no use.
+            </Alert>
+          )}
           {tab.render()}
         </section>
       </div>

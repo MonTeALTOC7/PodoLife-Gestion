@@ -43,7 +43,9 @@ function isTechnical(message: string): boolean {
 export function toAppError(error: unknown): AppError {
   if (error instanceof AppError) return error
   const e = (error ?? {}) as PgLikeError
-  const message = typeof e.message === 'string' ? e.message : ''
+  // La clínica tiene una sola sede: los avisos del servidor no la nombran.
+  const message =
+    typeof e.message === 'string' ? e.message.replace(/ de la sucursal(?= está)| en esta sucursal/g, '') : ''
 
   if (error instanceof TypeError && /fetch|network|load failed/i.test(message)) {
     return new AppError('network', 'No hay conexión con el servidor. Verifique su red e intente de nuevo.', message)

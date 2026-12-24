@@ -1,7 +1,9 @@
 /**
  * Fuente de datos FICTICIA para QA y demostraciones locales.
  * Solo se incluye en el bundle cuando se compila con `--mode qa`.
- * Escenarios por parámetro de URL al cargar: ?qa=vacio | ?qa=error.
+ * Escenarios por parámetro de URL al cargar: ?qa=vacio | ?qa=error | ?qa=multi.
+ * «demo» reproduce la clínica real (una sede y un almacén central); «multi» agrega una segunda
+ * sede y dos almacenes especializados para probar la arquitectura de expansión.
  */
 import { addDays, clinicDateKey } from '@/lib/format'
 import { pickCurrentPrice as pickRow } from './current-price'
@@ -39,7 +41,7 @@ export const QA_TECNICO_EMAIL = 'tecnico@qa.podolife.test'
 /** Cuenta de autenticación ya creada pero sin perfil asignado (para probar la asignación). */
 export const QA_PENDING_EMAIL = 'nuevo@qa.podolife.test'
 
-type Scenario = 'demo' | 'vacio' | 'error'
+type Scenario = 'demo' | 'multi' | 'vacio' | 'error'
 
 interface QaState {
   scenario: Scenario
@@ -75,7 +77,7 @@ const QA_UNITS: Unit[] = [
   { code: 'unidad', name: 'Unidad' },
 ]
 
-const STATE_KEY = 'podolife-qa-state-v4'
+const STATE_KEY = 'podolife-qa-state-v5'
 const SESSION_KEY = 'podolife-qa-session'
 
 function seed(scenario: Scenario): QaState {
@@ -91,7 +93,7 @@ function seed(scenario: Scenario): QaState {
     timeZone: 'America/Managua',
     updatedAt: new Date().toISOString(),
   }
-  if (scenario !== 'demo') {
+  if (scenario !== 'demo' && scenario !== 'multi') {
     return {
       scenario,
       settings,
@@ -118,19 +120,40 @@ function seed(scenario: Scenario): QaState {
     settings: { ...settings, phone: '0000-0000', address: 'Dirección ficticia de prueba' },
     branches: [
       { id: 'qa-b1', code: 'QA-CENTRAL', name: 'Sucursal Demo QA', address: null, phone: null, isActive: true },
-      { id: 'qa-b2', code: 'QA-NORTE', name: 'Sucursal Norte QA', address: null, phone: null, isActive: true },
+      ...(scenario === 'multi'
+        ? [{ id: 'qa-b2', code: 'QA-NORTE', name: 'Sucursal Norte QA', address: null, phone: null, isActive: true }]
+        : []),
     ],
-    warehouses: [
-      { id: 'qa-w1', branchId: 'qa-b1', code: 'QA-VITRINA', name: 'Vitrina demo', purpose: 'venta', isActive: true },
-      {
-        id: 'qa-w2',
-        branchId: 'qa-b1',
-        code: 'QA-CLINICO',
-        name: 'Bodega clínica demo',
-        purpose: 'clinico',
-        isActive: true,
-      },
-    ],
+    warehouses:
+      scenario === 'multi'
+        ? [
+            {
+              id: 'qa-w1',
+              branchId: 'qa-b1',
+              code: 'QA-VITRINA',
+              name: 'Vitrina demo',
+              purpose: 'venta',
+              isActive: true,
+            },
+            {
+              id: 'qa-w2',
+              branchId: 'qa-b1',
+              code: 'QA-CLINICO',
+              name: 'Bodega clínica demo',
+              purpose: 'clinico',
+              isActive: true,
+            },
+          ]
+        : [
+            {
+              id: 'qa-w1',
+              branchId: 'qa-b1',
+              code: 'QA-ALMACEN',
+              name: 'Almacén central',
+              purpose: 'general',
+              isActive: true,
+            },
+          ],
     paymentMethods: [
       {
         id: 'qa-p1',
@@ -382,7 +405,7 @@ function seed(scenario: Scenario): QaState {
       'qa-s2': [{ ...v('2026-06-15', null), salaryDayDivisor: 30 }],
       'qa-s3': [{ ...v('2026-06-15', '900.00'), salaryDayDivisor: 30 }],
     },
-    agenda: seedDemoAgenda(clinicDateKey()),
+    agenda: seedDemoAgenda(clinicDateKey(), scenario === 'multi'),
     commerce: emptyCommerce(),
   }
 }
@@ -402,7 +425,7 @@ function qaFlag(
 function readScenarioFromUrl(): Scenario | null {
   if (typeof window === 'undefined') return null
   const value = new URLSearchParams(window.location.search).get('qa')
-  return value === 'vacio' || value === 'error' || value === 'demo' ? value : null
+  return value === 'vacio' || value === 'error' || value === 'demo' || value === 'multi' ? value : null
 }
 
 function loadState(): QaState {
@@ -746,7 +769,7 @@ export function createQaGateway(options: { assumeAdmin?: boolean } = {}): DataGa
     { guard, persist: () => persist(state), today: () => clinicDateKey(), newId, actor, can, admins },
   )
   // Existencia inicial ficticia de la demostración, registrada como un conteo físico real.
-  if (state.scenario === 'demo' && !state.commerceSeeded) {
+  if ((state.scenario === 'demo' || state.scenario === 'multi') && !state.commerceSeeded) {
     qaCommerce.seed({
       requestId: 'qa-apertura-vitrina',
       kind: 'apertura',
@@ -756,7 +779,7 @@ export function createQaGateway(options: { assumeAdmin?: boolean } = {}): DataGa
     qaCommerce.seed({
       requestId: 'qa-apertura-clinico',
       kind: 'apertura',
-      warehouseId: 'qa-w2',
+      warehouseId: state.scenario === 'multi' ? 'qa-w2' : 'qa-w1',
       lines: [{ itemId: 'qa-i3', quantity: 6 }],
     })
     state.commerceSeeded = true

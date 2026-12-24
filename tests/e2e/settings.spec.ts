@@ -66,7 +66,7 @@ test.describe('Configuración', () => {
   })
 
   test('no elimina una sucursal con almacenes y sugiere desactivarla', async ({ page }) => {
-    await login(page)
+    await login(page, 'multi')
     await openSection(page, 'sucursales')
     const section = page.getByRole('region', { name: 'Sucursales' })
     await section.getByRole('button', { name: 'Eliminar Sucursal Demo QA' }).first().click()
@@ -76,7 +76,7 @@ test.describe('Configuración', () => {
   })
 
   test('crea un almacén asociado a una sucursal', async ({ page }) => {
-    await login(page)
+    await login(page, 'multi')
     await openSection(page, 'almacenes')
     const section = page.getByRole('region', { name: 'Almacenes' })
     await section.getByRole('button', { name: 'Agregar' }).click()

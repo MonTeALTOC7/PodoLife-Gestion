@@ -9,6 +9,7 @@ import { queryKeys, useCatalogAction, useReminderSettings, useSettings } from '@
 import type { ReminderSettings } from '@/types/domain'
 import { offsetLabel } from '../agenda/status-style'
 import { TEMPLATE_PLACEHOLDERS, fillTemplate } from '../agenda/whatsapp'
+import { useSite } from '@/features/site'
 
 const UNITS = [
   { value: 1440, label: 'días' },
@@ -31,6 +32,7 @@ export function RemindersSection() {
 }
 
 function RemindersForm({ initial }: { initial: ReminderSettings }) {
+  const { multiBranch } = useSite()
   const clinic = useSettings()
   const save = useCatalogAction((g, v: ReminderSettings) => g.agenda.updateReminderSettings(v), {
     success: 'Recordatorios guardados',
@@ -130,7 +132,9 @@ function RemindersForm({ initial }: { initial: ReminderSettings }) {
         value={template}
         onChange={(e) => setTemplate(e.target.value)}
         maxLength={1000}
-        hint={`Marcadores: ${TEMPLATE_PLACEHOLDERS.map((p) => `{${p}}`).join(' ')}`}
+        hint={`Marcadores: ${TEMPLATE_PLACEHOLDERS.filter((p) => multiBranch || p !== 'sucursal')
+          .map((p) => `{${p}}`)
+          .join(' ')}`}
       />
       <div className="rounded-xl bg-ink-50 p-4 text-sm text-ink-800 ring-1 ring-line">
         <p className="mb-1 text-xs font-semibold tracking-wide text-ink-500 uppercase">Vista previa</p>

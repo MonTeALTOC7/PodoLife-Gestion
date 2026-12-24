@@ -15,7 +15,7 @@ test('caja: abre, registra un gasto en efectivo y cierra con diferencia', async 
   await pre.getByLabel('Descripción').fill('Sin caja')
   await pre.getByLabel('Medio de pago').selectOption({ label: 'Efectivo (demo)' })
   await pre.getByRole('button', { name: 'Guardar gasto' }).click()
-  await expect(pre.getByRole('alert')).toContainText('caja de la sucursal está cerrada')
+  await expect(pre.getByRole('alert')).toContainText('La caja está cerrada')
   await pre.getByRole('button', { name: 'Cancelar' }).click()
 
   await page.goto('/caja')
@@ -65,7 +65,7 @@ test('caja: abre, registra un gasto en efectivo y cierra con diferencia', async 
 })
 
 test('compras: al crédito con proveedor nuevo, abono y saldo', async ({ page }) => {
-  await login(page)
+  await login(page, 'multi')
   await openCash(page, '500')
   await page.goto('/compras')
   await page.getByRole('button', { name: 'Registrar compra' }).first().click()

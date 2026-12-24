@@ -25,6 +25,7 @@ import { CashHint } from './CashAvailability'
 import { cashShortage, useCashAvailable } from './cash-funds'
 import { MoneyField, PaymentMethodFields, VoidDialog } from './shared'
 import { useSearchParams } from 'react-router'
+import { useSite } from '@/features/site'
 
 /** Compras de productos e insumos: entran al almacén con su costo; el saldo no pagado queda por pagar. */
 export function ComprasPage() {
@@ -501,12 +502,13 @@ function PayDialog({ purchase, onClose }: { purchase: Purchase | null; onClose: 
 }
 
 function DetailDialog({ purchase, onClose }: { purchase: Purchase | null; onClose: () => void }) {
+  const { multiWarehouse } = useSite()
   return (
     <Dialog open={purchase !== null} onClose={onClose} title={purchase ? `Compra ${purchase.number}` : 'Compra'}>
       {purchase && (
         <div className="flex flex-col gap-3 text-sm">
           <p>
-            {purchase.supplierName} · {purchase.warehouseName} ·{' '}
+            {purchase.supplierName} · {multiWarehouse && `${purchase.warehouseName} · `}
             {formatDateKey(purchase.businessDate, { day: 'numeric', month: 'long', year: 'numeric' })}
           </p>
           {purchase.status === 'anulada' && (

@@ -13,10 +13,12 @@ import { formatCurrency, formatDateKey, formatDateTime } from '@/lib/format'
 import type { Kardex } from '@/types/domain'
 import { movementLabel } from './labels'
 import type { ItemStock } from './stock'
+import { useSite } from '@/features/site'
 
 const qty = (v: string | number) => Number(v).toLocaleString('es-NI', { maximumFractionDigits: 3 })
 
 function KardexTable({ data }: { data: Kardex }) {
+  const { multiWarehouse } = useSite()
   return (
     <table className="w-full text-sm">
       <thead>
@@ -48,7 +50,7 @@ function KardexTable({ data }: { data: Kardex }) {
                   {r.saleNumber ? ` · Venta ${r.saleNumber}` : ''}
                   {r.reason ? ` · ${r.reason}` : ''}
                   {r.reference ? ` · Ref. ${r.reference}` : ''}
-                  {` · ${r.warehouseName}`}
+                  {multiWarehouse ? ` · ${r.warehouseName}` : ''}
                 </span>
               </td>
               <td className="num py-2 pr-2 text-right tabular-nums">{n > 0 ? qty(n) : ''}</td>
