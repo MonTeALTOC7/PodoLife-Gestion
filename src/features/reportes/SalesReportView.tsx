@@ -202,12 +202,16 @@ export function SalesReportView({ from, to, branchId }: { from: string; to: stri
                     columns: toExcelColumns(itemCols),
                     rows: data.byItem,
                   }),
-                  sheet({
-                    name: 'Por sucursal',
-                    title: head,
-                    columns: toExcelColumns(branchCols),
-                    rows: data.byBranch,
-                  }),
+                  ...(data.byBranch.length > 1
+                    ? [
+                        sheet({
+                          name: 'Por sucursal',
+                          title: head,
+                          columns: toExcelColumns(branchCols),
+                          rows: data.byBranch,
+                        }),
+                      ]
+                    : []),
                 ]
               }}
             />

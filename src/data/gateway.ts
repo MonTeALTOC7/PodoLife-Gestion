@@ -2,6 +2,9 @@ import type { Access, AppUser, AssignUserInput, CreateUserInput, PatientNote, Pa
 import type {
   Advance,
   AdvanceInput,
+  AttendanceSheetRow,
+  AttendanceStatus,
+  ManagementReport,
   CashAlert,
   CashCountInput,
   CashCountResult,
@@ -11,6 +14,9 @@ import type {
   CashSummary,
   Expense,
   ExpenseInput,
+  ExpenseObligation,
+  ExpenseObligationInput,
+  ObligationPaymentInput,
   PayrollInput,
   PayrollPaymentInput,
   PayrollPreviewRow,
@@ -252,6 +258,11 @@ export interface OperationsGateway {
   expenses(query: { from: string; to: string }): Promise<Expense[]>
   recordExpense(input: ExpenseInput): Promise<string>
   voidExpense(id: string, reason: string): Promise<void>
+  /** Obligaciones pendientes de pago. */
+  expenseObligations(): Promise<ExpenseObligation[]>
+  createExpenseObligation(input: ExpenseObligationInput): Promise<string>
+  payExpenseObligation(input: ObligationPaymentInput): Promise<string>
+  voidExpenseObligation(id: string, reason: string): Promise<void>
   purchases(query: { from: string; to: string }): Promise<Purchase[]>
   recordPurchase(input: PurchaseInput): Promise<string>
   payPurchase(input: PurchasePaymentInput): Promise<string>
@@ -283,6 +294,15 @@ export interface OperationsGateway {
   voidPayroll(id: string, reason: string): Promise<void>
   payrollRuns(): Promise<PayrollRun[]>
   payPayroll(input: PayrollPaymentInput): Promise<string>
+  attendanceSheet(query: { periodStart: string; periodEnd: string }): Promise<AttendanceSheetRow[]>
+  /** `status` null retira la anotación del día. */
+  saveAttendance(input: {
+    staffId: string
+    date: string
+    status: AttendanceStatus | null
+    note?: string | null
+  }): Promise<void>
+  managementReport(query: { from: string; to: string }): Promise<ManagementReport>
 }
 
 export interface DataGateway {

@@ -2,6 +2,7 @@ import { useAuth } from '@/auth/AuthContext'
 import { useCallback, useMemo, useState } from 'react'
 import { Outlet, useNavigate } from 'react-router'
 import { useIdleSignOut } from '@/auth/useIdleSignOut'
+import { useSettings } from '@/data/queries'
 import { MODULES, canOpenModule } from '@/navigation/modules'
 import { CommandPalette } from './CommandPalette'
 import { MobileDrawer, MobileTabBar } from './MobileNav'
@@ -29,6 +30,8 @@ function readCollapsed(): boolean {
 
 export function AppShell() {
   const { can } = useAuth()
+  // Los datos de la clínica encabezan cualquier documento: se cargan antes de la primera impresión.
+  useSettings()
   const navigate = useNavigate()
   const [collapsed, setCollapsed] = useState(readCollapsed)
   const [paletteOpen, setPaletteOpen] = useState(false)

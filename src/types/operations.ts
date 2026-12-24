@@ -53,6 +53,39 @@ export interface ExpenseInput {
   supplierId?: string | null
 }
 
+/** Categoría de gasto para enterar lo retenido en planilla: no vuelve a contar como gasto. */
+export const WITHHOLDING_CATEGORY = 'Retenciones de planilla (INSS/IR)'
+
+/** Gasto reconocido y todavía sin pagar: no mueve dinero hasta que se paga. */
+export interface ExpenseObligation {
+  id: string
+  number: string
+  businessDate: string
+  dueDate: string | null
+  category: string
+  description: string
+  amount: string
+  status: 'pendiente' | 'pagada' | 'anulada'
+}
+
+export interface ExpenseObligationInput {
+  requestId: string
+  businessDate?: string
+  dueDate?: string | null
+  category: string
+  description: string
+  amount: number
+  supplierId?: string | null
+}
+
+export interface ObligationPaymentInput {
+  requestId: string
+  obligationId: string
+  paymentMethodId: string
+  branchId: string
+  reference?: string | null
+}
+
 export interface PurchaseLine {
   lineNo: number
   itemId: string
@@ -201,7 +234,8 @@ export interface CashCountAttempt {
 export interface CashAlert {
   sessionId: string
   number: string
-  kind: 'faltante' | 'sobrante'
+  /** «inconsistencia»: el saldo calculado era negativo; no es dinero que sobra. */
+  kind: 'faltante' | 'sobrante' | 'inconsistencia'
   amount: string
   status: 'pendiente' | 'autorizada' | 'resuelta'
   createdAt: string
@@ -233,12 +267,22 @@ export interface CashSessionDetail {
   audit: CashAuditEvent[] | null
 }
 
+/** Origen o destino de un movimiento manual de efectivo. */
+export type CashMovementCategory =
+  | 'aporte_propietario'
+  | 'traslado_entrada'
+  | 'otro_ingreso'
+  | 'retiro_propietario'
+  | 'traslado_salida'
+  | 'otro_egreso'
+
 export interface CashMovementInput {
   requestId: string
   sessionId: string
   kind: 'ingreso' | 'egreso'
   amount: number
   reason: string
+  category?: CashMovementCategory | null
 }
 
 export interface Advance {
@@ -278,6 +322,59 @@ export interface PayrollPreviewRow {
   commissions: string
   advancesPending: string
   alreadyPaid: boolean
+  attendance: AttendanceCounts
+}
+
+export type AttendanceStatus =
+  | 'trabajado'
+  | 'falta'
+  | 'permiso_con_goce'
+  | 'permiso_sin_goce'
+  | 'incapacidad'
+  | 'vacaciones'
+  | 'feriado'
+  | 'descanso'
+
+/** Días programados según horario y anotaciones vigentes del período, por tipo. */
+export type AttendanceCounts = { scheduled: number } & Partial<Record<AttendanceStatus, number>>
+
+export interface AttendanceSheetRow {
+  staffId: string
+  staffName: string
+  /** Fechas programadas según el horario semanal. */
+  scheduled: string[]
+  /** Períodos con planilla aprobada: no admiten cambios. */
+  locked: { from: string; to: string }[]
+  entries: { date: string; status: AttendanceStatus; note: string | null }[]
+}
+
+export type PayrollFrequency = 'semanal' | 'quincenal' | 'mensual' | 'personalizado'
+
+/** Reporte gerencial: dinero que se movió, resultado generado y saldos pendientes. */
+export interface ManagementReport {
+  flows: { concept: string; method: string; kind: string; amount: string }[]
+  results: {
+    sales: string
+    productCost: string
+    suppliesCost: string
+    expenses: string
+    salaries: string
+    commissions: string
+    purchases: string
+    /** Salidas de inventario sin costo registrado: el resultado queda incompleto. */
+    linesWithoutCost: number
+  }
+  pending: {
+    payables: string
+    salaries: string
+    advances: string
+    commissions: string
+    uncollectedVisits: number
+    /** Gastos reconocidos sin pagar. */
+    obligations: string
+    /** INSS/IR retenidos y todavía no enterados. */
+    withholdings: string
+  }
 }
 
 export interface PayrollLineInput {
@@ -285,15 +382,20 @@ export interface PayrollLineInput {
   days: number
   extras?: number
   extrasNote?: string | null
+  bonus?: number
+  bonusNote?: string | null
   otherDeductions?: number
   otherDeductionsNote?: string | null
   advanceDeduction?: number
+  inss?: number
+  ir?: number
 }
 
 export interface PayrollInput {
   requestId: string
   periodStart: string
   periodEnd: string
+  frequency?: PayrollFrequency
   notes?: string | null
   lines: PayrollLineInput[]
 }
@@ -313,7 +415,13 @@ export interface PayrollLine {
   commissionsAmount: string
   extrasAmount: string
   extrasNote: string | null
+  bonusAmount: string
+  bonusNote: string | null
+  /** Asistencia al aprobar; null en planillas anteriores. */
+  attendance: AttendanceCounts | null
   advancesAmount: string
+  inssAmount: string
+  irAmount: string
   otherDeductions: string
   otherDeductionsNote: string | null
   grossAmount: string
@@ -328,6 +436,7 @@ export interface PayrollRun {
   number: string
   periodStart: string
   periodEnd: string
+  frequency: PayrollFrequency | null
   status: 'aprobada' | 'anulada'
   grossTotal: string
   deductionsTotal: string

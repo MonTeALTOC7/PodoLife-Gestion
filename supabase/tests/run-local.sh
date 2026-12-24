@@ -101,6 +101,21 @@ else
   status=1
 fi
 
+# Limpieza selectiva de datos de prueba, en otra base desechable.
+"${PSQL[@]}" -c "create database limpieza"
+LIM=("$PG_BIN/psql" -h "$WORK" -p "$PORT" -U postgres -d limpieza -q -X)
+grep -v "^create role " "$ROOT/supabase/tests/shim_supabase.sql" | "${LIM[@]}" -v ON_ERROR_STOP=1
+for f in "$ROOT"/supabase/migrations/*.sql; do "${LIM[@]}" -v ON_ERROR_STOP=1 -f "$f"; done
+mkdir -p "$WORK/limpieza" && chmod 777 "$WORK/limpieza"
+if "${RUN_AS[@]}" env PATH="$PG_BIN:$PATH" PGOPTIONS="$PGOPTIONS" \
+  LIMPIEZA_URL="host=$WORK port=$PORT user=postgres dbname=limpieza" \
+  bash "$ROOT/supabase/tests/limpieza_test.sh" "$WORK/limpieza" "${LIM[@]}"; then
+  echo "✓ limpieza selectiva"
+else
+  echo "✗ limpieza selectiva"
+  status=1
+fi
+
 # Actualización de la nube: base con solo las migraciones ya aplicadas en producción y un catálogo
 # cargado; se aplican las pendientes y cada tabla existente debe quedar idéntica (misma huella).
 if command -v node >/dev/null 2>&1; then
@@ -181,6 +196,66 @@ begin
     'el cierre histórico con faltante se conserva tal cual';
   assert (select count(*) from public.patients) = 1, 'pacientes conservados';
   raise notice 'tablas intactas tras controles y roles: %', n;
+end $$;
+SQL
+  # Tercera actualización: operación del día en curso (caja en negativo como CJ-000002, conteo con alerta,
+  # gasto, adelanto y planilla aprobada con pago parcial) antes de fondos, asistencia y reportes. Se
+  # comparan todas las tablas en las columnas que ya existían.
+  "${UPG[@]}" <<'SQL' || ok=0
+insert into public.payment_methods (id, code, name, kind) values
+  ('73000000-0000-4000-8000-000000000001', 'QA-UP-EF', 'Efectivo UP', 'efectivo'),
+  ('73000000-0000-4000-8000-000000000002', 'QA-UP-TR', 'Transferencia UP', 'transferencia');
+insert into public.staff_members (id, full_name, role_title) values ('74000000-0000-4000-8000-000000000001', 'Persona UP', 'Apoyo');
+insert into public.staff_compensation (staff_id, valid_from, monthly_base_salary, salary_day_divisor)
+values ('74000000-0000-4000-8000-000000000001', public.clinic_today(), 9000, 30);
+set role authenticated;
+set request.jwt.claim.sub = '00000000-0000-4000-8000-0000000000a1';
+select public.open_cash_session('71000000-0000-4000-8000-000000000001', 0) as caja \gset
+select public.record_cash_movement(gen_random_uuid(), :'caja', 'ingreso', 880, 'Ingreso histórico') is not null as m1,
+       public.record_cash_movement(gen_random_uuid(), :'caja', 'egreso', 900, 'Egreso histórico') is not null as m2 \gset
+select public.submit_cash_count(gen_random_uuid(), :'caja', 0) is not null as conteo \gset
+select public.record_expense(gen_random_uuid(), jsonb_build_object('branch_id', '71000000-0000-4000-8000-000000000001',
+  'category', 'Servicios', 'description', 'Gasto histórico', 'amount', 75,
+  'payment_method_id', '73000000-0000-4000-8000-000000000002')) is not null as gasto \gset
+select public.record_advance(gen_random_uuid(), jsonb_build_object('branch_id', '71000000-0000-4000-8000-000000000001',
+  'staff_id', '74000000-0000-4000-8000-000000000001', 'amount', 100,
+  'payment_method_id', '73000000-0000-4000-8000-000000000002')) is not null as adelanto \gset
+select public.approve_payroll(gen_random_uuid(), jsonb_build_object('period_start', public.clinic_today(), 'period_end', public.clinic_today(),
+  'lines', jsonb_build_array(jsonb_build_object('staff_id', '74000000-0000-4000-8000-000000000001', 'days', 1,
+    'extras', 40, 'extras_note', 'Horas extras', 'advance_deduction', 60)))) as planilla \gset
+select public.record_payroll_payment(gen_random_uuid(), l.id, '73000000-0000-4000-8000-000000000002', 200,
+  '71000000-0000-4000-8000-000000000001') is not null as pago from public.payroll_lines l where l.run_id = :'planilla' \gset
+reset role;
+create function verif.huella(p_tabla text, p_columnas text[]) returns text language plpgsql as $$
+declare v text;
+begin
+  execute format('select md5(coalesce(string_agg(f, %L order by f), %L)) from (
+      select (select jsonb_object_agg(e.key, e.value) from jsonb_each(to_jsonb(t)) e where e.key = any (%L::text[]))::text as f
+        from public.%I t) x', '|', '', p_columnas, p_tabla) into v;
+  return v;
+end $$;
+create table verif.huellas3 as
+  select c.tabla, c.columnas, verif.huella(c.tabla, c.columnas) as huella,
+         (xpath('/row/n/text()', query_to_xml(format('select count(*) as n from public.%I', c.tabla), false, true, '')))[1]::text::int as filas
+    from (select r.relname::text as tabla, array_agg(a.attname::text) as columnas
+            from pg_class r join pg_attribute a on a.attrelid = r.oid and a.attnum > 0 and not a.attisdropped
+           where r.relnamespace = 'public'::regnamespace and r.relkind = 'r' group by 1) c;
+SQL
+  for f in "$ROOT"/supabase/migrations/20261226*.sql; do "${UPG[@]}" -f "$f" || ok=0; done
+  "${UPG[@]}" <<'SQL' || ok=0
+do $$
+declare
+  r record;
+begin
+  for r in select * from verif.huellas3 loop
+    assert verif.huella(r.tabla, r.columnas) = r.huella, 'la tabla ' || r.tabla || ' cambió al aplicar fondos y asistencia';
+    assert (xpath('/row/n/text()', query_to_xml(format('select count(*) as n from public.%I', r.tabla), false, true, '')))[1]::text::int = r.filas,
+      'la tabla ' || r.tabla || ' cambió de filas';
+  end loop;
+  assert (select count(*) from verif.huellas3 where filas > 0 and tabla in ('cash_sessions', 'cash_movements', 'cash_count_attempts',
+    'cash_alerts', 'expenses', 'payroll_advances', 'payroll_runs', 'payroll_lines', 'payroll_payments')) = 9, 'historial sembrado';
+  assert (select kind from public.cash_alerts) = 'sobrante', 'la alerta histórica no se reclasifica';
+  assert (select net_amount from public.payroll_lines) = 280, 'la planilla aprobada no cambia';
 end $$;
 SQL
   if [ "$ok" = 1 ]; then

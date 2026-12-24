@@ -468,9 +468,7 @@ function AppointmentForm({
               <Clock className="size-3.5" aria-hidden /> Horarios libres del técnico ese día
             </p>
             {slots.length === 0 ? (
-              <p className="text-xs text-ink-500">
-                Sin horarios libres en su jornada para esta sucursal (revise jornadas en Personal).
-              </p>
+              <p className="text-xs text-ink-500">Sin horarios libres en su jornada (revise jornadas en Personal).</p>
             ) : (
               <div className="flex flex-wrap gap-1.5" role="group" aria-label="Horarios libres">
                 {slots.map((iso) => {

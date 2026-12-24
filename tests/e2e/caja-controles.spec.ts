@@ -7,6 +7,7 @@ async function addIncome(page: Page, amount: string) {
   await page.getByRole('button', { name: 'Ingreso', exact: true }).click()
   const d = page.getByRole('dialog', { name: 'Ingreso de efectivo' })
   await d.getByLabel('Monto').fill(amount)
+  await d.getByLabel('Origen del dinero').selectOption({ label: 'Otro ingreso que no es venta' })
   await d.getByLabel('Motivo').fill('Cobros del día')
   await d.getByRole('button', { name: 'Guardar' }).click()
   await expect(d).toBeHidden()

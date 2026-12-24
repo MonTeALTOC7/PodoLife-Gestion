@@ -9,7 +9,11 @@ import type { Permission } from '@/types/access'
 import type {
   Advance,
   CashAlert,
+  AttendanceSheetRow,
+  AttendanceStatus,
   CashAuditEvent,
+  CashMovementCategory,
+  ManagementReport,
   CashCountAttempt,
   CashCountResult,
   CashFlowSource,
@@ -18,14 +22,17 @@ import type {
   CashSummary,
   Denomination,
   Expense,
+  ExpenseObligation,
   PayrollLine,
   PayrollPreviewRow,
   PayrollRun,
   Purchase,
   Supplier,
 } from '@/types/operations'
+import { WITHHOLDING_CATEGORY } from '@/types/operations'
 import { AppError } from './errors'
 import type { OperationsGateway } from './gateway'
+import { clinicDateKey } from '@/lib/format'
 import { stable, type QaCommission, type QaSale } from './qa-commerce'
 
 interface QaExpense extends Omit<Expense, 'branchName' | 'paymentMethodName' | 'supplierName' | 'amount'> {
@@ -34,6 +41,14 @@ interface QaExpense extends Omit<Expense, 'branchName' | 'paymentMethodName' | '
   voidSessionId: string | null
   fingerprint: string
   requestId: string
+}
+interface QaObligation extends Omit<ExpenseObligation, 'amount'> {
+  amount: number
+  supplierId: string | null
+  expenseId: string | null
+  voidReason: string | null
+  requestId: string
+  fingerprint: string
 }
 interface QaPurchasePayment {
   id: string
@@ -91,7 +106,7 @@ interface QaAttempt extends CashCountAttempt {
 }
 interface QaAlert {
   sessionId: string
-  kind: 'faltante' | 'sobrante'
+  kind: CashAlert['kind']
   amount: number
   status: CashAlert['status']
   detail: string | null
@@ -103,8 +118,15 @@ interface QaCashMovement {
   kind: 'ingreso' | 'egreso'
   amount: number
   reason: string
+  category?: CashMovementCategory | null
   requestId: string
   createdAt: string
+}
+interface QaAttendance {
+  staffId: string
+  date: string
+  status: AttendanceStatus | null
+  note: string | null
 }
 interface QaAdvance {
   id: string
@@ -160,6 +182,8 @@ export interface QaOperationsState {
   runs: QaRun[]
   /** Comisión liquidada → línea de planilla. */
   settled: Record<string, string>
+  attendance?: QaAttendance[]
+  obligations?: QaObligation[]
 }
 
 export function emptyOperations(): QaOperationsState {
@@ -173,6 +197,7 @@ export function emptyOperations(): QaOperationsState {
     advances: [],
     runs: [],
     settled: {},
+    attendance: [],
   }
 }
 
@@ -184,7 +209,14 @@ export interface OperationsHost {
   paymentMethods: PaymentMethod[]
   salary: (staffId: string, on: string) => { monthly: number | null; divisor: number } | null
   ops: QaOperationsState
-  commerce: { post(input: InventoryDocumentInput): string; sales(): QaSale[]; commissions(): QaCommission[] }
+  commerce: {
+    post(input: InventoryDocumentInput): string
+    sales(): QaSale[]
+    commissions(): QaCommission[]
+    consumption(from: string, to: string): { quantity: number; unitCost: number | null }[]
+  }
+  schedules: () => { staffId: string; weekday: number }[]
+  appointments: () => { id: string; status: string }[]
   /** Instantánea y restauración del estado comercial (inventario) para las transacciones. */
   snapshotCommerce(): () => void
 }
@@ -209,7 +241,7 @@ export function createQaOperations(
     /** Identificadores de los administradores activos (réplica de `_independent_authorizers`). */
     admins: () => string[]
   },
-): OperationsGateway {
+): OperationsGateway & { guardFunds<T>(fn: () => T): T } {
   const o = () => host().ops
   const attempts = () => (o().attempts ??= [])
   const alerts = () => (o().alerts ??= [])
@@ -224,7 +256,7 @@ export function createQaOperations(
     const snapshot = structuredClone(o())
     const restoreCommerce = host().snapshotCommerce()
     try {
-      const result = fn()
+      const result = guardFunds(fn)
       io.persist()
       return result
     } catch (error) {
@@ -232,6 +264,48 @@ export function createQaOperations(
       restoreCommerce()
       throw error
     }
+  }
+  /** Réplica de la guardia de fondos: ningún egreso deja el efectivo de una caja en negativo. */
+  function guardFunds<T>(fn: () => T): T {
+    const open = () => o().sessions.filter((s) => s.status === 'abierta')
+    const before = new Map(open().map((s) => [s.id, Number(summary(s).expectedCash)]))
+    const result = fn()
+    for (const s of open()) {
+      const was = before.get(s.id)
+      const is = Number(summary(s).expectedCash)
+      if (was !== undefined && is < was && is < 0) {
+        fail(
+          `No hay efectivo suficiente en la caja: disponible C$ ${money(was)}, se necesita C$ ${money(was - is)}. Déjelo pendiente o páguelo con otro medio.`,
+        )
+      }
+    }
+    return result
+  }
+  const attendance = () => (o().attendance ??= [])
+  const currentAttendance = (staffId: string, from: string, to: string) => {
+    const latest = new Map<string, QaAttendance>()
+    for (const a of attendance()) if (a.staffId === staffId && a.date >= from && a.date <= to) latest.set(a.date, a)
+    return [...latest.values()].filter((a) => a.status !== null).sort((a, b) => a.date.localeCompare(b.date))
+  }
+  const scheduledDates = (staff: StaffMember, from: string, to: string) => {
+    const weekdays = new Set(
+      host()
+        .schedules()
+        .filter((s) => s.staffId === staff.id)
+        .map((s) => s.weekday),
+    )
+    const out: string[] = []
+    for (let t = Date.parse(from); t <= Date.parse(to); t += 86_400_000) {
+      const day = new Date(t).toISOString().slice(0, 10)
+      if (staff.hireDate && day < staff.hireDate) continue
+      if (weekdays.has(new Date(t).getUTCDay() || 7)) out.push(day)
+    }
+    return out
+  }
+  const attendanceCounts = (staff: StaffMember, from: string, to: string) => {
+    const counts: PayrollPreviewRow['attendance'] = { scheduled: scheduledDates(staff, from, to).length }
+    for (const a of currentAttendance(staff.id, from, to)) counts[a.status!] = (counts[a.status!] ?? 0) + 1
+    return counts
   }
   function nextNumber(series: string, prefix: string) {
     const n = (o().counters[series] ?? 0) + 1
@@ -251,8 +325,7 @@ export function createQaOperations(
   /** El efectivo exige caja abierta; los demás medios se ligan a la caja si la hay. */
   const cashLink = (branchId: string, methodId: string) => {
     const session = openSession(branchId)?.id ?? null
-    if (!session && methodKind(methodId) === 'efectivo')
-      fail('La caja de la sucursal está cerrada: ábrala para registrar efectivo.')
+    if (!session && methodKind(methodId) === 'efectivo') fail('La caja está cerrada: ábrala para registrar efectivo.')
     return session
   }
   const branch = (id: string) => {
@@ -398,7 +471,11 @@ export function createQaOperations(
     const [y, m] = start.split('-').map(Number) as [number, number]
     const monthEnd = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10)
     const hire = staff.hireDate ?? null
-    if (start.endsWith('-01') && end === monthEnd && (!hire || hire <= start)) return divisor
+    const whole = !hire || hire <= start
+    if (start.endsWith('-01') && end === monthEnd && whole) return divisor
+    // Quincena natural (1–15 o 16–fin): la mitad del divisor.
+    const half = (start.endsWith('-01') && end.endsWith('-15')) || (start.endsWith('-16') && end === monthEnd)
+    if (half && start.slice(0, 7) === end.slice(0, 7) && whole) return round2(divisor / 2)
     const from = hire && hire > start ? hire : start
     const to = end
     const days = Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000) + 1
@@ -415,7 +492,7 @@ export function createQaOperations(
     return io.admins().length > 1 ? 'requiere_otro' : 'unico_administrador'
   }
 
-  return {
+  const gateway: OperationsGateway = {
     async suppliers() {
       await io.guard()
       return [...o().suppliers].sort((a, b) => a.name.localeCompare(b.name))
@@ -517,6 +594,93 @@ export function createQaOperations(
         e!.status = 'anulado'
         e!.voidReason = reason.trim()
         e!.voidSessionId = e!.sessionId ? cashLink(e!.branchId, e!.paymentMethodId) : null
+        for (const ob of obligations())
+          if (ob.expenseId === e!.id) Object.assign(ob, { status: 'pendiente', expenseId: null })
+      })
+    },
+
+    async expenseObligations() {
+      await io.guard()
+      need('finance.read')
+      return obligations()
+        .filter((x) => x.status === 'pendiente')
+        .sort((a, b) => a.businessDate.localeCompare(b.businessDate))
+        .map((x) => ({
+          id: x.id,
+          number: x.number,
+          businessDate: x.businessDate,
+          dueDate: x.dueDate,
+          category: x.category,
+          description: x.description,
+          amount: money(x.amount),
+          status: x.status,
+        }))
+    },
+    async createExpenseObligation(input) {
+      await io.guard()
+      need('finance.write')
+      return tx(() => {
+        const fp = stable({ ...input, requestId: undefined })
+        const existing = idempotent(obligations(), input.requestId, fp)
+        if (existing) return existing
+        const date = input.businessDate ?? io.today()
+        notFuture(date)
+        if (input.dueDate && input.dueDate < date) fail('El vencimiento no puede ser anterior a la fecha del gasto.')
+        if (!input.category.trim() || !input.description.trim()) fail('Indique la categoría y describa el gasto.')
+        if (!isMoney(input.amount) || input.amount <= 0) fail('Indique un monto válido.')
+        const id = io.newId()
+        obligations().push({
+          id,
+          number: nextNumber('obligacion', 'OB'),
+          businessDate: date,
+          dueDate: input.dueDate ?? null,
+          category: input.category.trim(),
+          description: input.description.trim(),
+          amount: input.amount,
+          status: 'pendiente',
+          supplierId: input.supplierId ?? null,
+          expenseId: null,
+          voidReason: null,
+          requestId: input.requestId,
+          fingerprint: fp,
+        })
+        return id
+      })
+    },
+    async payExpenseObligation(input) {
+      await io.guard()
+      const ob = obligations().find((x) => x.id === input.obligationId)
+      if (!ob) fail('No se encontró la obligación.')
+      const paid = o().expenses.find((e) => e.id === ob!.expenseId)
+      if (paid && paid.requestId === input.requestId) return paid.id
+      if (ob!.status !== 'pendiente') fail('La obligación ya no está pendiente.')
+      const id = await gateway.recordExpense({
+        requestId: input.requestId,
+        branchId: input.branchId,
+        businessDate: io.today(),
+        category: ob!.category,
+        description: `${ob!.description} (${ob!.number})`,
+        amount: ob!.amount,
+        paymentMethodId: input.paymentMethodId,
+        reference: input.reference ?? null,
+        supplierId: ob!.supplierId,
+      })
+      return tx(() => {
+        const target = obligations().find((x) => x.id === input.obligationId)!
+        Object.assign(target, { status: 'pagada', expenseId: id })
+        return id
+      })
+    },
+    async voidExpenseObligation(obligationId, reason) {
+      await io.guard()
+      need('finance.write')
+      tx(() => {
+        const ob = obligations().find((x) => x.id === obligationId)
+        if (!ob) fail('No se encontró la obligación.')
+        if (ob!.status === 'anulada') return
+        if (ob!.status === 'pagada') fail('La obligación ya se pagó: anule primero el gasto.')
+        if (reason.trim().length < 5) fail('Indique el motivo de la anulación (mínimo 5 caracteres).')
+        Object.assign(ob!, { status: 'anulada', voidReason: reason.trim() })
       })
     },
 
@@ -749,7 +913,7 @@ export function createQaOperations(
       return tx(() => {
         branch(branchId)
         if (!isMoney(openingCash) || openingCash < 0) fail('Indique el efectivo inicial (puede ser 0).')
-        if (openSession(branchId)) fail('Ya hay una caja abierta en esta sucursal.', 'conflict')
+        if (openSession(branchId)) fail('Ya hay una caja abierta.', 'conflict')
         const id = io.newId()
         o().sessions.push({
           id,
@@ -773,8 +937,17 @@ export function createQaOperations(
       await io.guard()
       need('cash.operate')
       return tx(() => {
+        if (input.category === 'aporte_propietario' || input.category === 'retiro_propietario') need('cash.authorize')
         const existing = o().movements.find((m) => m.requestId === input.requestId)
-        if (existing) return existing.id
+        if (existing) {
+          if (
+            existing.sessionId !== input.sessionId ||
+            existing.kind !== input.kind ||
+            existing.amount !== input.amount
+          )
+            fail('El identificador ya se usó para otro movimiento.', 'conflict')
+          return existing.id
+        }
         const s = o().sessions.find((x) => x.id === input.sessionId)
         if (!s || s.status !== 'abierta') fail('La caja no está abierta.')
         if (!isMoney(input.amount) || input.amount <= 0) fail('Indique un monto válido.')
@@ -840,7 +1013,7 @@ export function createQaOperations(
         const alert = alerts().find((a) => a.sessionId === s!.id)
         let status: CashCountResult['status']
         if (diff !== 0) {
-          const kind = diff < 0 ? 'faltante' : 'sobrante'
+          const kind = expected < 0 ? 'inconsistencia' : diff < 0 ? 'faltante' : 'sobrante'
           if (!alert) {
             alerts().push({
               sessionId: s!.id,
@@ -1104,6 +1277,7 @@ export function createQaOperations(
                 .reduce((sum, a) => sum + advanceBalance(a), 0),
             ),
             alreadyPaid: overlaps(s.id, periodStart, periodEnd),
+            attendance: attendanceCounts(s, periodStart, periodEnd),
           }
         })
     },
@@ -1123,6 +1297,7 @@ export function createQaOperations(
           number: nextNumber('planilla', 'PL'),
           periodStart: start,
           periodEnd: end,
+          frequency: input.frequency ?? null,
           status: 'aprobada',
           grossTotal: '0.00',
           deductionsTotal: '0.00',
@@ -1147,9 +1322,15 @@ export function createQaOperations(
             fail(`Días de ${staff!.fullName} fuera de rango (0 a ${comp!.divisor}).`)
           }
           const extras = l.extras ?? 0
+          const bonus = l.bonus ?? 0
           const other = l.otherDeductions ?? 0
+          const inss = l.inss ?? 0
+          const ir = l.ir ?? 0
           const adv = l.advanceDeduction ?? 0
-          if (![extras, other, adv].every((n) => isMoney(n) && n >= 0))
+          if (bonus > 0 && !l.bonusNote?.trim()) {
+            fail(`Revise los importes de ${staff!.fullName}: los bonos requieren concepto.`)
+          }
+          if (![extras, bonus, other, adv, inss, ir].every((n) => isMoney(n) && n >= 0))
             fail(`Importes inválidos para ${staff!.fullName}.`)
           if ((extras > 0 && !l.extrasNote?.trim()) || (other > 0 && !l.otherDeductionsNote?.trim())) {
             fail(`Revise los importes de ${staff!.fullName}: los extras y otras deducciones requieren concepto.`)
@@ -1169,8 +1350,8 @@ export function createQaOperations(
             )
           }
           const ordinary = round2((comp!.monthly! / comp!.divisor) * l.days)
-          const lineGross = round2(ordinary + commissionsTotal + extras)
-          const net = round2(lineGross - adv - other)
+          const lineGross = round2(ordinary + commissionsTotal + extras + bonus)
+          const net = round2(lineGross - adv - other - inss - ir)
           if (net < 0) fail(`El neto de ${staff!.fullName} sería negativo: reduzca las deducciones.`)
           const lineId = io.newId()
           let left = adv
@@ -1198,11 +1379,16 @@ export function createQaOperations(
             commissionsAmount: money(commissionsTotal),
             extrasAmount: money(extras),
             extrasNote: l.extrasNote?.trim() || null,
+            bonusAmount: money(bonus),
+            bonusNote: l.bonusNote?.trim() || null,
+            attendance: attendanceCounts(staff!, start, end),
             advancesAmount: money(adv),
+            inssAmount: money(inss),
+            irAmount: money(ir),
             otherDeductions: money(other),
             otherDeductionsNote: l.otherDeductionsNote?.trim() || null,
             grossAmount: money(lineGross),
-            deductionsAmount: money(adv + other),
+            deductionsAmount: money(adv + other + inss + ir),
             netAmount: money(net),
             voided: false,
             advanceDeductions: deductions,
@@ -1210,7 +1396,7 @@ export function createQaOperations(
           })
           for (const c of commissions) o().settled[c.id] = lineId
           gross += lineGross
-          ded += adv + other
+          ded += adv + other + inss + ir
         }
         run.grossTotal = money(gross)
         run.deductionsTotal = money(ded)
@@ -1256,6 +1442,43 @@ export function createQaOperations(
           })),
         }))
     },
+    async attendanceSheet({ periodStart, periodEnd }) {
+      await io.guard()
+      return host()
+        .staff.filter((s) => s.isActive && (!s.hireDate || s.hireDate <= periodEnd))
+        .sort((a, b) => a.fullName.localeCompare(b.fullName))
+        .map(
+          (s): AttendanceSheetRow => ({
+            staffId: s.id,
+            staffName: s.fullName,
+            scheduled: scheduledDates(s, periodStart, periodEnd),
+            locked: o()
+              .runs.flatMap((r) => r.lines)
+              .filter(
+                (l) => l.staffId === s.id && !l.voided && l.periodStart <= periodEnd && l.periodEnd >= periodStart,
+              )
+              .map((l) => ({ from: l.periodStart, to: l.periodEnd })),
+            entries: currentAttendance(s.id, periodStart, periodEnd).map((a) => ({
+              date: a.date,
+              status: a.status!,
+              note: a.note,
+            })),
+          }),
+        )
+    },
+    async saveAttendance({ staffId, date, status, note }) {
+      await io.guard()
+      tx(() => {
+        if (date > io.today()) fail('La asistencia se anota para hoy o fechas anteriores.')
+        if (overlaps(staffId, date, date)) fail('Ese día pertenece a una planilla aprobada: no se modifica.')
+        attendance().push({ staffId, date, status, note: note?.trim() || null })
+      })
+    },
+    async managementReport({ from, to }) {
+      await io.guard()
+      need('finance.read')
+      return managementReport(from, to)
+    },
     async payPayroll(input) {
       await io.guard()
       return tx(() => {
@@ -1264,7 +1487,11 @@ export function createQaOperations(
           .find((l) => l.id === input.lineId)
         if (!line) fail('No se encontró el comprobante.')
         const existing = line!.payments.find((p) => p.requestId === input.requestId)
-        if (existing) return existing.id
+        if (existing) {
+          if (existing.amount !== input.amount || existing.paymentMethodId !== input.paymentMethodId)
+            fail('El identificador ya se usó para otro pago.', 'conflict')
+          return existing.id
+        }
         if (line!.voided) fail('La planilla está anulada.')
         branch(input.branchId)
         method(input.paymentMethodId, input.reference)
@@ -1286,6 +1513,134 @@ export function createQaOperations(
         return id
       })
     },
+  }
+  return Object.assign(gateway, { guardFunds })
+
+  function managementReport(from: string, to: string): ManagementReport {
+    const within = (at: string | null | undefined) => {
+      if (!at) return false
+      const day = at.length > 10 ? clinicDateKey(new Date(at)) : at
+      return day >= from && day <= to
+    }
+    const flows = new Map<string, { concept: string; method: string; kind: string; amount: number }>()
+    const add = (concept: string, methodId: string | null, amount: number) => {
+      const key = `${concept}|${methodName(methodId)}`
+      const row = flows.get(key) ?? { concept, method: methodName(methodId), kind: methodKind(methodId), amount: 0 }
+      row.amount = round2(row.amount + amount)
+      flows.set(key, row)
+    }
+    const sales = host().commerce.sales()
+    for (const s of sales) {
+      for (const p of s.payments) {
+        if (within(s.businessDate)) add('venta', p.paymentMethodId, p.amount)
+        if (s.status === 'anulada' && within(s.voidedAt)) add('anulacion_venta', p.paymentMethodId, -p.amount)
+      }
+    }
+    for (const e of o().expenses) {
+      if (within(e.createdAt)) add('gasto', e.paymentMethodId, -e.amount)
+      if (e.status === 'anulado' && within(e.businessDate)) add('anulacion_gasto', e.paymentMethodId, e.amount)
+    }
+    for (const pu of o().purchases) {
+      for (const p of pu.payments) {
+        if (within(p.paidOn))
+          add(p.entryType === 'pago' ? 'pago_compra' : 'reversa_compra', p.paymentMethodId, -p.amount)
+      }
+    }
+    for (const a of o().advances) {
+      if (within(a.createdAt)) add('adelanto', a.paymentMethodId, -a.amount)
+      if (a.status === 'anulado' && within(a.voidedAt)) add('anulacion_adelanto', a.paymentMethodId, a.amount)
+    }
+    const lines = o()
+      .runs.flatMap((r) => r.lines)
+      .filter((l) => !l.voided)
+    for (const l of o().runs.flatMap((r) => r.lines)) {
+      for (const p of l.payments) if (within(p.paidOn)) add('pago_planilla', p.paymentMethodId, -p.amount)
+    }
+    for (const m of o().movements) {
+      if (within(m.createdAt))
+        add(m.category ?? `${m.kind}_sin_clasificar`, null, m.kind === 'ingreso' ? m.amount : -m.amount)
+    }
+    const total = (values: number[]) => money(values.reduce((a, b) => a + b, 0))
+    const sold = sales.filter((s) => s.status === 'confirmada' && within(s.businessDate))
+    const products = sold.flatMap((s) => s.lines).filter((l) => l.kind === 'producto')
+    const used = host().commerce.consumption(from, to)
+    const wages = lines.filter((l) => within(l.periodEnd))
+    return {
+      flows: [...flows.values()]
+        .sort((a, b) => a.concept.localeCompare(b.concept) || a.method.localeCompare(b.method))
+        .map((f) => ({ ...f, amount: money(f.amount) })),
+      results: {
+        sales: total(sold.map((s) => s.total)),
+        productCost: total(products.map((l) => l.costTotal ?? 0)),
+        suppliesCost: total(used.map((m) => -m.quantity * (m.unitCost ?? 0))),
+        expenses: total(
+          o()
+            .expenses.filter(
+              (e) => e.status === 'registrado' && within(e.businessDate) && e.category !== WITHHOLDING_CATEGORY,
+            )
+            .map((e) => e.amount),
+        ),
+        salaries: total(
+          wages.map((l) => Number(l.ordinaryAmount) + Number(l.extrasAmount) + Number(l.bonusAmount ?? 0)),
+        ),
+        commissions: total(
+          host()
+            .commerce.commissions()
+            .filter((c) => within(c.businessDate))
+            .map((c) => c.amount),
+        ),
+        purchases: total(
+          o()
+            .purchases.filter((p) => p.status === 'registrada' && within(p.businessDate))
+            .map((p) => p.total),
+        ),
+        linesWithoutCost:
+          products.filter((l) => l.costTotal === null).length + used.filter((m) => m.unitCost === null).length,
+      },
+      pending: {
+        payables: total(
+          o()
+            .purchases.filter((p) => p.status === 'registrada')
+            .map((p) => Math.max(0, p.total - p.payments.reduce((s, x) => s + x.amount, 0))),
+        ),
+        salaries: total(lines.map((l) => Number(l.netAmount) - l.payments.reduce((s, p) => s + p.amount, 0))),
+        advances: total(
+          o()
+            .advances.filter((a) => a.status === 'registrado')
+            .map(advanceBalance),
+        ),
+        commissions: total(
+          host()
+            .commerce.commissions()
+            .filter((c) => !o().settled[c.id])
+            .map((c) => c.amount),
+        ),
+        uncollectedVisits: host()
+          .appointments()
+          .filter(
+            (a) =>
+              a.status === 'finalizada' && !sales.some((s) => s.appointmentId === a.id && s.status === 'confirmada'),
+          ).length,
+        obligations: total(
+          obligations()
+            .filter((x) => x.status === 'pendiente')
+            .map((x) => x.amount),
+        ),
+        withholdings: money(
+          Math.max(
+            0,
+            lines.reduce((s, l) => s + Number(l.inssAmount ?? 0) + Number(l.irAmount ?? 0), 0) -
+              o()
+                .expenses.filter((e) => e.status === 'registrado' && e.category === WITHHOLDING_CATEGORY)
+                .reduce((s, e) => s + e.amount, 0),
+          ),
+        ),
+      },
+    }
+  }
+
+  function obligations() {
+    return (o().obligations ??= [])
   }
 
   function pay(

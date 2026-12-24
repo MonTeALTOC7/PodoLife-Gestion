@@ -12,6 +12,7 @@ import type { MovementRow, RotationRow } from '@/types/domain'
 import { ReportActions } from './ReportActions'
 import { periodLabel, toExcelColumns, type ReportColumn } from './report-format'
 import { ReportTable } from './ReportTable'
+import { useSite } from '@/features/site'
 
 type Sub = 'existencias' | 'movimientos' | 'rotacion'
 
@@ -107,6 +108,8 @@ const rotationCols: ReportColumn<RotationRow>[] = [
 
 export function InventoryReportView({ from, to, branchId }: { from: string; to: string; branchId: string | null }) {
   const [sub, setSub] = useState<Sub>('existencias')
+  const { multiWarehouse } = useSite()
+  const moveColumns = movementCols.filter((c) => multiWarehouse || c.header !== 'Almacén')
   const stock = useStock()
   const movements = useMovements({ from, to })
   const rotation = useRotation({ from, to, branchId })
@@ -205,7 +208,7 @@ export function InventoryReportView({ from, to, branchId }: { from: string; to: 
                 {moveTiles}
                 <ReportTable
                   caption="Entradas, salidas, ventas y transferencias"
-                  columns={movementCols}
+                  columns={moveColumns}
                   rows={moves}
                   getKey={(r) => String(r.id)}
                   totals={moveTotals}
@@ -216,7 +219,7 @@ export function InventoryReportView({ from, to, branchId }: { from: string; to: 
               sheet({
                 name: 'Movimientos',
                 title: head('Movimientos de inventario'),
-                columns: toExcelColumns(movementCols),
+                columns: toExcelColumns(moveColumns),
                 rows: moves,
               }),
             ]}
@@ -277,7 +280,7 @@ export function InventoryReportView({ from, to, branchId }: { from: string; to: 
               {moveTiles}
               <ReportTable
                 caption="Entradas, salidas, ventas y transferencias"
-                columns={movementCols}
+                columns={moveColumns}
                 rows={moves}
                 getKey={(r) => String(r.id)}
                 totals={moveTotals}

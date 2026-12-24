@@ -10,6 +10,7 @@ test('ficha integral: datos, citas, cobros, notas clínicas de solo adición y s
   await expect(page.getByLabel('Pagos y saldo')).toBeVisible()
 
   const notes = page.getByRole('region', { name: 'Notas clínicas' })
+  await notes.getByRole('button', { name: 'Agregar nota' }).click()
   await notes.getByLabel('Tipo').selectOption('recomendacion')
   await notes.getByLabel('Nota').fill('Usar calzado cerrado y secar bien entre los dedos')
   await notes.getByRole('button', { name: 'Guardar nota' }).click()

@@ -195,11 +195,23 @@ export function stable(value: unknown): string {
 
 export function createQaCommerce(
   host: () => CommerceHost,
-  io: { guard: () => Promise<void>; persist: () => void; today: () => string; newId: () => string },
+  io: {
+    guard: () => Promise<void>
+    persist: () => void
+    today: () => string
+    newId: () => string
+    /** Guardia de fondos de caja (una anulación devuelve efectivo). */
+    guardFunds: <T>(fn: () => T) => T
+  },
 ): CommerceGateway & {
   seed(input: InventoryDocumentInput): void
   /** Para la réplica de las fases 4 y 5 (compras, caja y planilla), dentro de su propia transacción. */
-  internals: { post(input: InventoryDocumentInput): string; sales(): QaSale[]; commissions(): QaCommission[] }
+  internals: {
+    post(input: InventoryDocumentInput): string
+    sales(): QaSale[]
+    commissions(): QaCommission[]
+    consumption(from: string, to: string): { quantity: number; unitCost: number | null }[]
+  }
 } {
   const c = () => host().commerce
 
@@ -554,7 +566,7 @@ export function createQaCommerce(
       if (!method || !method.isActive) fail(`Pago ${n}: seleccione un medio de pago activo.`)
       if (!(p.amount > 0) || round2(p.amount) !== p.amount) fail(`Pago ${n}: importe inválido.`)
       if (method!.kind === 'efectivo' && h.hasOpenCash && !h.hasOpenCash(sale.branchId))
-        fail('La caja de la sucursal está cerrada: ábrala para cobrar en efectivo.')
+        fail('La caja está cerrada: ábrala para cobrar en efectivo.')
       const tendered = p.tendered ?? null
       if (tendered !== null && (method!.kind !== 'efectivo' || tendered < p.amount))
         fail(`Pago ${n}: el efectivo recibido solo aplica a efectivo y no puede ser menor que el importe.`)
@@ -584,7 +596,7 @@ export function createQaCommerce(
       (p) => h.paymentMethods.find((m) => m.id === p.paymentMethodId)?.kind === 'efectivo',
     )
     if (cash && h.hasOpenCash && !h.hasOpenCash(sale.branchId))
-      fail('La caja de la sucursal está cerrada: ábrala para devolver el efectivo.')
+      fail('La caja está cerrada: ábrala para devolver el efectivo.')
     const out = c().documents.find((d) => d.saleId === id && d.kind === 'venta')
     if (out) {
       const doc = newDocument({
@@ -640,6 +652,14 @@ export function createQaCommerce(
       post: (input) => postInventory(input),
       sales: () => c().sales,
       commissions: () => c().commissions,
+      consumption: (from, to) => {
+        const ids = new Set(
+          c()
+            .documents.filter((d) => d.kind === 'consumo' || d.kind === 'merma')
+            .map((d) => d.id),
+        )
+        return c().movements.filter((m) => ids.has(m.documentId) && m.businessDate >= from && m.businessDate <= to)
+      },
     },
     async stock(filter = {}) {
       await io.guard()
@@ -768,7 +788,7 @@ export function createQaCommerce(
     },
     async voidSale(id, reason) {
       await io.guard()
-      tx(() => voidSale(id, reason))
+      tx(() => io.guardFunds(() => voidSale(id, reason)))
     },
     async sales(query) {
       await io.guard()

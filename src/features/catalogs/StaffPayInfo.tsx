@@ -1,8 +1,9 @@
 import { Percent, Wallet } from 'lucide-react'
 import { Link } from 'react-router'
 import { Spinner } from '@/components/ui/Spinner'
-import { useCommissionRules } from '@/data/queries'
-import { clinicDateKey, formatDateKey } from '@/lib/format'
+import { useAuth } from '@/auth/AuthContext'
+import { useCommissionRules, usePayrollRuns } from '@/data/queries'
+import { clinicDateKey, formatCurrency, formatDateKey } from '@/lib/format'
 import type { CommissionTarget } from '@/types/domain'
 import { rulesForStaff } from './staff-rules'
 import { percentFromRate } from './schemas'
@@ -54,14 +55,54 @@ export function StaffPayInfo({ staffId }: { staffId: string }) {
       <Link to="/configuracion/comisiones" className={linkClass}>
         Administrar comisiones y sus vigencias
       </Link>
+      <PaymentHistory staffId={staffId} />
       <div className="flex gap-2 border-t border-line pt-3 text-xs text-ink-600">
         <Wallet className="mt-0.5 size-3.5 shrink-0 text-teal-700" aria-hidden />
         <p>
-          Extras, otras deducciones y adelantos se registran al preparar cada planilla, con su concepto. Las deducciones
-          legales (INSS, IR) no se calculan automáticamente. Cambiar el salario crea una nueva vigencia y no modifica
-          planillas ya aprobadas.
+          Horas extras, bonos, adelantos, INSS, IR y otras deducciones se anotan al preparar cada planilla; INSS e IR no
+          se calculan. Cambiar el salario crea una nueva vigencia y no modifica planillas ya aprobadas.
         </p>
       </div>
     </section>
+  )
+}
+
+/** Comprobantes salariales de la persona, con lo pagado y lo pendiente. */
+function PaymentHistory({ staffId }: { staffId: string }) {
+  const { can } = useAuth()
+  const runs = usePayrollRuns()
+  if (!can('payroll.read') || !runs.data) return null
+  const day = (d: string) => formatDateKey(d, { day: 'numeric', month: 'short', year: 'numeric' })
+  const lines = runs.data
+    .filter((r) => r.status === 'aprobada')
+    .flatMap((r) => r.lines.filter((l) => l.staffId === staffId))
+    .sort((a, b) => b.periodEnd.localeCompare(a.periodEnd))
+  return (
+    <div className="border-t border-line pt-3">
+      <h4 className="text-sm font-semibold text-ink-800">Historial de pagos</h4>
+      {lines.length === 0 ? (
+        <p className="text-sm text-ink-600">Aún no tiene planillas aprobadas.</p>
+      ) : (
+        <ul className="max-h-56 divide-y divide-line overflow-y-auto text-sm" aria-label="Historial de pagos">
+          {lines.map((l) => {
+            const pending = Math.round((Number(l.netAmount) - Number(l.paid)) * 100) / 100
+            return (
+              <li key={l.id} className="flex flex-wrap justify-between gap-x-3 py-1.5">
+                <span>
+                  {l.slipNumber} · {day(l.periodStart)} – {day(l.periodEnd)}
+                </span>
+                <span className="tabular-nums">
+                  Neto {formatCurrency(l.netAmount)}
+                  {pending > 0 ? ` · pendiente ${formatCurrency(pending)}` : ' · pagado'}
+                </span>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+      <Link to="/planilla" className={linkClass}>
+        Ir a planilla y comprobantes
+      </Link>
+    </div>
   )
 }

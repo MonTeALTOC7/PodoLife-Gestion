@@ -36,6 +36,7 @@ import { followUpHref } from './follow-up'
 import { NextAppointmentOffer } from './NextAppointmentOffer'
 import { CHANNEL_LABELS } from './status-style'
 import { appointmentVars, fillTemplate, whatsappLink } from './whatsapp'
+import { useSite } from '@/features/site'
 
 const EVENT_LABELS: Record<AppointmentEvent['event'], string> = {
   creada: 'Cita creada',
@@ -106,6 +107,7 @@ function DetailBody({
   justFinished: boolean
   onFinished: () => void
 }) {
+  const { multiBranch } = useSite()
   const g = useGateway()
   const qc = useQueryClient()
   const toast = useToast()
@@ -247,7 +249,7 @@ function DetailBody({
         </Info>
         <Info label="Teléfono">{a.patientPhone ?? <span className="text-ink-400">—</span>}</Info>
         <Info label="Técnico">{a.staffName}</Info>
-        <Info label="Sucursal">{a.branchName}</Info>
+        {multiBranch && <Info label="Sucursal">{a.branchName}</Info>}
         <Info label="Duración">{durationMinutes(a.startsAt, a.endsAt)} min</Info>
         <Info label="Canal">{CHANNEL_LABELS[a.channel]}</Info>
         {a.notes && (

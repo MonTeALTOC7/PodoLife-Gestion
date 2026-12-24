@@ -392,6 +392,11 @@ export function useExpenses(query: { from: string; to: string }) {
   return useQuery({ queryKey: ops('expenses', query), queryFn: () => g.operations.expenses(query) })
 }
 
+export function useExpenseObligations() {
+  const g = useGateway()
+  return useQuery({ queryKey: ops('obligations'), queryFn: () => g.operations.expenseObligations() })
+}
+
 export function usePurchases(query: { from: string; to: string }) {
   const g = useGateway()
   return useQuery({ queryKey: ops('purchases', query), queryFn: () => g.operations.purchases(query) })
@@ -442,6 +447,23 @@ export function usePayrollPreview(query: { periodStart: string; periodEnd: strin
     queryKey: ops('payroll', 'preview', query),
     queryFn: () => g.operations.payrollPreview(query!),
     enabled: Boolean(query),
+  })
+}
+
+export function useAttendanceSheet(query: { periodStart: string; periodEnd: string }) {
+  const g = useGateway()
+  return useQuery({
+    queryKey: ops('payroll', 'attendance', query),
+    queryFn: () => g.operations.attendanceSheet(query),
+  })
+}
+
+export function useManagementReport(query: { from: string; to: string }, enabled = true) {
+  const g = useGateway()
+  return useQuery({
+    queryKey: ops('report', 'management', query),
+    queryFn: () => g.operations.managementReport(query),
+    enabled,
   })
 }
 

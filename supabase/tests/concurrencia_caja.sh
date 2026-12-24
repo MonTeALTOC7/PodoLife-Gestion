@@ -89,4 +89,11 @@ check "el reintento simultáneo de un movimiento no falla" "$(as_admin "select p
 wait $HOLDER
 check "y se registra una sola vez" "$(q "select count(*) from public.cash_movements where client_request_id = '$id';")" "1"
 
+c2=$(q "select id from public.cash_sessions where branch_id = '$BRANCH' and status = 'abierta';")
+disp=$(q "select s.opening_cash + coalesce((select sum(amount) from public.cash_flows f where f.session_id = s.id), 0) from public.cash_sessions s where s.id = '$c2';")
+hold "select public.record_cash_movement(gen_random_uuid(), '$c2', 'egreso', $disp, 'Primer retiro total')"
+check "dos egresos simultáneos: el segundo no encuentra fondos" "$(as_admin "select public.record_cash_movement(gen_random_uuid(), '$c2', 'egreso', 1, 'Segundo retiro')")" "No hay efectivo suficiente"
+wait $HOLDER
+check "la caja no queda en negativo" "$(q "select s.opening_cash + coalesce((select sum(amount) from public.cash_flows f where f.session_id = s.id), 0) from public.cash_sessions s where s.id = '$c2';")" "0.00"
+
 [[ $failures == 0 ]]

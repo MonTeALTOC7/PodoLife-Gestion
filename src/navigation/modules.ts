@@ -260,15 +260,8 @@ export const MODULES: readonly AppModule[] = [
     section: 'configuracion',
     phase: 1,
     hotkey: 'x',
-    summary: 'Datos de la clínica, sucursal, almacén, medios de pago y datos iniciales.',
-    features: [
-      'Datos de la clínica',
-      'Sucursales',
-      'Almacenes',
-      'Medios de pago',
-      'Administrador',
-      'Carga inicial y respaldo',
-    ],
+    summary: 'Datos de la clínica, medios de pago, comisiones, usuarios y datos iniciales.',
+    features: ['Datos de la clínica', 'Medios de pago', 'Administrador', 'Carga inicial y respaldo'],
   },
 ]
 

@@ -7,8 +7,8 @@ export const QA_PASSWORD = 'qa-podolife'
 export const isPhone = (info: TestInfo) => info.project.name === 'telefono'
 export const isDesktop = (info: TestInfo) => info.project.name === 'escritorio'
 
-/** Ingresa con la cuenta de QA. `scenario` reinicia los datos ficticios (demo | vacio | error). */
-export async function login(page: Page, scenario: 'demo' | 'vacio' | 'error' = 'demo', email = QA_EMAIL) {
+/** Ingresa con la cuenta de QA. `scenario` reinicia los datos ficticios (demo | multi | vacio | error). */
+export async function login(page: Page, scenario: 'demo' | 'multi' | 'vacio' | 'error' = 'demo', email = QA_EMAIL) {
   await page.goto(`/?qa=${scenario}`)
   await expect(page.getByRole('heading', { name: 'Ingresar' })).toBeVisible()
   await page.getByLabel('Correo electrónico').fill(email)
