@@ -23,6 +23,7 @@ on:
         options:
           - verificar
           - aplicar-migraciones
+          - publicar-funciones
           - configurar-auth
           - crear-admin
           - carga-inicial
@@ -125,6 +126,12 @@ jobs:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
         run: npx supabase db push --remote --yes
+
+      - name: Publicar la función de alta de usuarios
+        if: inputs.accion == 'publicar-funciones'
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: npx supabase functions deploy admin-usuarios --project-ref "$PROJECT_REF"
 
       - name: Configurar autenticación (registro público desactivado, URL del sitio)
         if: inputs.accion == 'configurar-auth'

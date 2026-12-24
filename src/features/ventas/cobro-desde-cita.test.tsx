@@ -12,7 +12,7 @@ vi.mock('virtual:pwa-register/react', () => ({
 
 /** Pasarela de demostración en la que se puede hacer fallar la lectura de citas o de ventas. */
 function failingGateway() {
-  const g = createQaGateway()
+  const g = createQaGateway({ assumeAdmin: true })
   const fail = { appointments: false, sales: false, pending: false }
   const appointments = g.agenda.appointments.bind(g.agenda)
   const sales = g.commerce.sales.bind(g.commerce)
@@ -30,7 +30,7 @@ function failingGateway() {
   return { g, fail }
 }
 
-async function start(path: string, gateway = createQaGateway()) {
+async function start(path: string, gateway = createQaGateway({ assumeAdmin: true })) {
   window.history.replaceState(null, '', path)
   const user = userEvent.setup()
   render(<App gateway={gateway} />)
@@ -47,7 +47,7 @@ async function start(path: string, gateway = createQaGateway()) {
  */
 function withOldAttention() {
   window.history.replaceState(null, '', '/?qa=demo')
-  createQaGateway()
+  createQaGateway({ assumeAdmin: true })
   const key = Object.keys(sessionStorage).find((k) => k.startsWith('podolife-qa-state'))!
   const state = JSON.parse(sessionStorage.getItem(key)!)
   const base = state.agenda.appointments.find((a: { id: string }) => a.id === 'qa-c1')
@@ -55,7 +55,7 @@ function withOldAttention() {
   state.agenda.appointments.push({ ...base, id: 'qa-old', startsAt: shift(base.startsAt), endsAt: shift(base.endsAt) })
   sessionStorage.setItem(key, JSON.stringify(state))
   window.history.replaceState(null, '', '/')
-  return createQaGateway()
+  return createQaGateway({ assumeAdmin: true })
 }
 
 const search = () => new URLSearchParams(window.location.search)
@@ -122,7 +122,7 @@ describe('Ventas: cobro posterior de una atención de un día anterior', () => {
   })
 
   it('una atención ya cobrada no se vuelve a cargar', async () => {
-    const g = createQaGateway()
+    const g = createQaGateway({ assumeAdmin: true })
     await g.operations.openCash({ branchId: 'qa-b1', openingCash: 0 })
     await g.commerce.confirmSale({
       requestId: crypto.randomUUID(),
@@ -147,7 +147,7 @@ describe('Ventas: precio de una atención atrasada', () => {
   const yesterday = formatDateKey(addDays(today, -1), { day: 'numeric', month: 'short' })
 
   it('si el precio cambió, sugiere la tarifa del día de la atención y muestra ambas', async () => {
-    const g = createQaGateway()
+    const g = createQaGateway({ assumeAdmin: true })
     await g.catalog.setServicePrice('qa-sv1', 150, today)
     const user = await start('/ventas?qa=demo&cita=qa-c1', g)
     expect(await screen.findByText(`Cobro de la atención del ${yesterday}`)).toBeInTheDocument()
@@ -204,7 +204,7 @@ describe('Expediente: cobros pendientes de cualquier antigüedad', () => {
   })
 
   it('sin atenciones por cobrar no muestra la sección', async () => {
-    const g = createQaGateway()
+    const g = createQaGateway({ assumeAdmin: true })
     await g.operations.openCash({ branchId: 'qa-b1', openingCash: 0 })
     await g.commerce.confirmSale({
       requestId: crypto.randomUUID(),

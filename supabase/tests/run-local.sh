@@ -89,6 +89,18 @@ SQL
   fi
 fi
 
+# Concurrencia real (dos conexiones) en una base exclusiva, porque sus datos quedan confirmados.
+"${PSQL[@]}" -c "create database concurrencia"
+CON=("$PG_BIN/psql" -h "$WORK" -p "$PORT" -U postgres -d concurrencia -q -X)
+grep -v "^create role " "$ROOT/supabase/tests/shim_supabase.sql" | "${CON[@]}" -v ON_ERROR_STOP=1
+for f in "$ROOT"/supabase/migrations/*.sql; do "${CON[@]}" -v ON_ERROR_STOP=1 -f "$f"; done
+if bash "$ROOT/supabase/tests/concurrencia_caja.sh" "${CON[@]}"; then
+  echo "✓ concurrencia de caja"
+else
+  echo "✗ concurrencia de caja"
+  status=1
+fi
+
 # Actualización de la nube: base con solo las migraciones ya aplicadas en producción y un catálogo
 # cargado; se aplican las pendientes y cada tabla existente debe quedar idéntica (misma huella).
 if command -v node >/dev/null 2>&1; then
@@ -128,6 +140,47 @@ begin
   end loop;
   assert (select count(*) from public.items) > 0, 'catálogo cargado';
   raise notice 'tablas existentes intactas: %', n;
+end $$;
+SQL
+  # Segunda actualización: con una caja ya cerrada (cierre histórico con faltante) y pacientes, se aplican
+  # las migraciones de controles y roles; ninguna fila existente cambia (cash_sessions: columnas originales).
+  "${UPG[@]}" <<'SQL' || ok=0
+insert into auth.users (id, email) values ('00000000-0000-4000-8000-0000000000a1', 'admin@ejemplo.test');
+insert into public.app_admins (user_id) values ('00000000-0000-4000-8000-0000000000a1');
+insert into public.branches (id, code, name) values ('71000000-0000-4000-8000-000000000001', 'QA-UP', 'Sucursal UP');
+insert into public.patients (full_name) values ('Paciente histórico');
+set role authenticated;
+set request.jwt.claim.sub = '00000000-0000-4000-8000-0000000000a1';
+select public.close_cash_session(public.open_cash_session('71000000-0000-4000-8000-000000000001', 1000), 900) is not null as cerrada \gset
+reset role;
+create table verif.huellas2 as
+  select c.relname as tabla,
+         (xpath('/row/h/text()', query_to_xml(format(
+           'select md5(coalesce(string_agg(to_jsonb(t)::text, %L order by to_jsonb(t)::text), %L)) as h from public.%I t', '|', '', c.relname),
+           false, true, '')))[1]::text as huella
+    from pg_class c join pg_namespace n on n.oid = c.relnamespace
+   where n.nspname = 'public' and c.relkind = 'r';
+SQL
+  for f in "$ROOT"/supabase/migrations/2026122[45]*.sql; do "${UPG[@]}" -f "$f" || ok=0; done
+  "${UPG[@]}" <<'SQL' || ok=0
+do $$
+declare
+  r record;
+  v text;
+  n int := 0;
+begin
+  for r in select * from verif.huellas2 loop
+    execute format('select md5(coalesce(string_agg((to_jsonb(t) - %L::text[])::text, %L order by (to_jsonb(t) - %L::text[])::text), %L)) from public.%I t',
+      case when r.tabla = 'cash_sessions' then '{close_kind,authorized_by,authorized_at,exception_note,final_denominations,self_authorized}' else '{}' end,
+      '|', case when r.tabla = 'cash_sessions' then '{close_kind,authorized_by,authorized_at,exception_note,final_denominations,self_authorized}' else '{}' end, '', r.tabla)
+      into v;
+    assert v = r.huella, 'la tabla ' || r.tabla || ' cambió al aplicar los controles y roles';
+    n := n + 1;
+  end loop;
+  assert (select difference from public.cash_sessions) = -100 and (select close_kind from public.cash_sessions) is null,
+    'el cierre histórico con faltante se conserva tal cual';
+  assert (select count(*) from public.patients) = 1, 'pacientes conservados';
+  raise notice 'tablas intactas tras controles y roles: %', n;
 end $$;
 SQL
   if [ "$ok" = 1 ]; then

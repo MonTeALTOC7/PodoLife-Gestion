@@ -49,7 +49,8 @@ do $$
 declare
   v_id uuid;
   v_ver integer;
-  v_start timestamptz := date_trunc('minute', now()) + interval '30 hours';
+  -- Hora fija de la clínica (a 34–58 h): «ahora + 30 h» cruzaba la medianoche según la hora de ejecución.
+  v_start timestamptz := ((now() at time zone 'America/Managua')::date + 2 + time '10:00') at time zone 'America/Managua';
 begin
   v_id := public.schedule_appointment('40000000-0000-4000-8000-000000000001', '30000000-0000-4000-8000-000000000001',
     '20000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000001', v_start);

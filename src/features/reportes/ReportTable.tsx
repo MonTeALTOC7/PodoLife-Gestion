@@ -17,7 +17,11 @@ export function ReportTable<T>({
   getKey: (row: T, index: number) => string
   empty?: string
 }) {
-  const align = (c: ReportColumn<T>) => (c.type === 'money' || c.type === 'number' ? 'num text-right tabular-nums' : '')
+  const align = (c: ReportColumn<T>) =>
+    cn(
+      (c.type === 'money' || c.type === 'number') && 'num text-right tabular-nums',
+      c.nowrap && 'print:whitespace-nowrap',
+    )
   return (
     <section className="min-w-0">
       <h3 className="mb-2 text-sm font-semibold text-ink-900 print:mb-1 print:text-teal-800">{caption}</h3>

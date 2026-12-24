@@ -119,7 +119,8 @@ begin
   -- Conciliación de caja: 500 de fondo + 580 + 580 en efectivo.
   assert (public.cash_session_summary(v_cash) ->> 'expected_cash')::numeric = 1660,
     'efectivo esperado: ' || (public.cash_session_summary(v_cash) ->> 'expected_cash');
-  perform public.close_cash_session(v_cash, 1660);
+  perform public.submit_cash_count(gen_random_uuid(), v_cash, 1660);
+  perform public.close_cash_session(v_cash);
   assert (select difference from public.cash_sessions where id = v_cash) = 0, 'caja cuadrada';
 end $$;
 

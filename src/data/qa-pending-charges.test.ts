@@ -34,7 +34,7 @@ const charge = (appointmentId: string, over: Partial<SaleInput> = {}): SaleInput
 
 describe('pendientes de cobro de días anteriores', () => {
   it('lista solo atenciones finalizadas anteriores a hoy y sin venta confirmada', async () => {
-    const g = createQaGateway()
+    const g = createQaGateway({ assumeAdmin: true })
     const { rows, total } = await g.agenda.pendingCharges(range())
     expect(rows.map((a) => a.id)).toEqual(['qa-c1'])
     expect(total).toBe(1)
@@ -43,7 +43,7 @@ describe('pendientes de cobro de días anteriores', () => {
   })
 
   it('respeta el límite de filas y entrega el total exacto', async () => {
-    const g = createQaGateway()
+    const g = createQaGateway({ assumeAdmin: true })
     const limited = await g.agenda.pendingCharges({ ...range(), limit: 0 })
     expect(limited).toMatchObject({ rows: [], total: 1 })
     // Fuera del rango consultado no se lista nada.
@@ -52,7 +52,7 @@ describe('pendientes de cobro de días anteriores', () => {
   })
 
   it('cobro al día siguiente: venta con fecha del cobro, cita intacta y caja conciliada', async () => {
-    const g = createQaGateway()
+    const g = createQaGateway({ assumeAdmin: true })
     const before = await g.agenda.appointment('qa-c1')
     expect(before.startsAt.slice(0, 10) <= addDays(today, -1)).toBe(true)
     const session = await g.operations.openCash({ branchId: 'qa-b1', openingCash: 500 })
@@ -75,7 +75,7 @@ describe('pendientes de cobro de días anteriores', () => {
   })
 
   it('no permite cobrar dos veces la misma atención; anulada, vuelve a quedar pendiente', async () => {
-    const g = createQaGateway()
+    const g = createQaGateway({ assumeAdmin: true })
     await g.operations.openCash({ branchId: 'qa-b1', openingCash: 0 })
     const input = charge('qa-c1')
     const id = await g.commerce.confirmSale(input)
@@ -90,7 +90,7 @@ describe('pendientes de cobro de días anteriores', () => {
   })
 
   it('rechaza el cobro de citas canceladas o sin asistencia de días anteriores', async () => {
-    const g = createQaGateway()
+    const g = createQaGateway({ assumeAdmin: true })
     await g.operations.openCash({ branchId: 'qa-b1', openingCash: 0 })
     for (const id of ['qa-c2', 'qa-c3'])
       await expect(g.commerce.confirmSale(charge(id))).rejects.toMatchObject({ kind: 'invalid' })

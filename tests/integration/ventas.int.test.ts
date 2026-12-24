@@ -357,7 +357,8 @@ describe('seguridad y fases anteriores', () => {
     })
     const outsider = createSupabaseGateway(config)
     await outsider.auth.signIn(outsiderCreds.email, outsiderCreds.password)
-    expect(await outsider.commerce.stock()).toEqual([])
+    // Sin perfil, la consulta de existencias se rechaza de forma explícita (antes devolvía una lista vacía).
+    expect(await kindOf(outsider.commerce.stock())).toBe('forbidden')
     expect(await kindOf(outsider.commerce.confirmSale(productSale(1)))).toBe('forbidden')
     expect(
       await kindOf(

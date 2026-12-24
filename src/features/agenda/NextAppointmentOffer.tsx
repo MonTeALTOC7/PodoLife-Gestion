@@ -1,3 +1,4 @@
+import { useAuth } from '@/auth/AuthContext'
 import { CalendarCheck, CalendarPlus } from 'lucide-react'
 import { Link } from 'react-router'
 import { usePatientAppointments } from '@/data/queries'
@@ -22,6 +23,7 @@ export function NextAppointmentOffer({
   /** Datos a precargar cuando la cita de origen no está en el historial. */
   fallback?: Omit<FollowUpSource, 'patientId'>
 }) {
+  const canWrite = useAuth().can('agenda.write')
   const history = usePatientAppointments(patientId)
   const now = useNow(60_000)
   if (!history.isSuccess) return null
@@ -42,6 +44,7 @@ export function NextAppointmentOffer({
       </p>
     )
   }
+  if (!canWrite) return null
   const source = list.find((a) => a.id === fromAppointmentId)
   const href = followUpHref({
     patientId,

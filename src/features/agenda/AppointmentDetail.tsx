@@ -1,3 +1,4 @@
+import { useAuth } from '@/auth/AuthContext'
 import { useQueryClient } from '@tanstack/react-query'
 import {
   AlertTriangle,
@@ -120,7 +121,9 @@ function DetailBody({
   const today = clinicDateKey()
   const day = clinicParts(a.startsAt).dateKey
   // Hoy: cobrable antes o después de atender. Días anteriores: solo la atención finalizada.
-  const canCharge = chargeableOn(a, today)
+  const { can } = useAuth()
+  const canWrite = can('agenda.write')
+  const canCharge = can('sales.write') && chargeableOn(a, today)
   const sale = useAppointmentSaleId(canCharge || a.status === 'finalizada' ? a.id : null)
   const charged = sale.isSuccess && sale.data !== null
   // La venta queda vinculada a la cita, al paciente y al técnico; se registra en la fecha del cobro.
@@ -325,7 +328,7 @@ function DetailBody({
                 {x.label}
               </Button>
             ))}
-            {open && (
+            {open && canWrite && (
               <Button
                 variant="secondary"
                 icon={<CalendarClock className="size-4" />}
@@ -335,7 +338,7 @@ function DetailBody({
                 Reprogramar
               </Button>
             )}
-            {a.status === 'finalizada' && !afterFinish && (
+            {a.status === 'finalizada' && !afterFinish && canWrite && (
               <Button
                 variant="secondary"
                 icon={<CalendarPlus className="size-4" />}
@@ -345,7 +348,7 @@ function DetailBody({
                 Cita de seguimiento
               </Button>
             )}
-            {editable && (
+            {editable && canWrite && (
               <Button variant="ghost" disabled={busy !== null} onClick={() => setPending('editar')}>
                 Editar canal y notas
               </Button>

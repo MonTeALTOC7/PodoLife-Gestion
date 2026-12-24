@@ -1,8 +1,12 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type {
   Advance,
+  CashAlert,
+  CashCountResult,
   CashSession,
+  CashSessionDetail,
   CashSummary,
+  Denomination,
   Expense,
   PayrollLine,
   PayrollPreviewRow,
@@ -41,6 +45,12 @@ const summaryFromJson = (j: Row): CashSummary => ({
   cashIn: num(j.cash_in),
   cashOut: num(j.cash_out),
   expectedCash: num(j.expected_cash),
+  byKind: ((j.by_kind as Row[]) ?? []).map((k) => ({
+    kind: String(k.kind),
+    in: num(k.in),
+    out: num(k.out),
+    net: num(k.net),
+  })),
   byMethod: ((j.by_method as Row[]) ?? []).map((m) => ({
     method: String(m.method),
     kind: String(m.kind),
@@ -267,7 +277,7 @@ export function createSupabaseOperations(client: SupabaseClient): OperationsGate
           .from('cash_sessions')
           .select(
             'id, number, branch_id, status, opened_at, opening_cash, closed_at, expected_cash, counted_cash, ' +
-              'difference, notes, summary, branches(name)',
+              'difference, notes, summary, close_kind, branches(name)',
           )
           .order('opened_at', { ascending: false })
           .limit(60),
@@ -288,6 +298,7 @@ export function createSupabaseOperations(client: SupabaseClient): OperationsGate
             difference: str(r.difference),
             notes: str(r.notes),
             summary: r.summary ? summaryFromJson(r.summary as Row) : null,
+            closeKind: (str(r.close_kind) as CashSession['closeKind']) ?? null,
           }),
         )
         .sort((a, b) => Number(b.status === 'abierta') - Number(a.status === 'abierta'))
@@ -311,12 +322,89 @@ export function createSupabaseOperations(client: SupabaseClient): OperationsGate
         }),
       )
     },
-    async closeCash({ sessionId, countedCash, notes }) {
+    async submitCashCount(input) {
+      const r = await run<Row>(
+        client.rpc('submit_cash_count', {
+          p_request_id: input.requestId,
+          p_session_id: input.sessionId,
+          p_counted_cash: input.countedCash,
+          p_denominations: input.denominations ?? null,
+          p_justification: input.justification ?? null,
+        }),
+      )
+      return {
+        attemptNo: Number(r.attempt_no),
+        expectedCash: num(r.expected_cash),
+        countedCash: num(r.counted_cash),
+        difference: num(r.difference),
+        status: r.status as CashCountResult['status'],
+      }
+    },
+    async closeCash({ sessionId, notes }) {
+      await run(client.rpc('close_cash_session', { p_session_id: sessionId, p_notes: notes ?? null }))
+    },
+    async authorizeCashException({ sessionId, note, singleAdmin }) {
       await run(
-        client.rpc('close_cash_session', {
+        client.rpc('authorize_cash_exception_close', {
           p_session_id: sessionId,
-          p_counted_cash: countedCash,
-          p_notes: notes ?? null,
+          p_authorization_note: note,
+          p_single_admin: singleAdmin === true,
+        }),
+      )
+    },
+    async cashDetail(sessionId) {
+      const j = await run<Row>(client.rpc('cash_session_detail', { p_session_id: sessionId }))
+      const dens = (v: unknown) => (Array.isArray(v) ? (v as Denomination[]) : null)
+      const alert = j.alert as Row | null
+      return {
+        openedBy: str(j.opened_by),
+        closedBy: str(j.closed_by),
+        authorizedBy: str(j.authorized_by),
+        authorizedAt: str(j.authorized_at),
+        closeKind: (str(j.close_kind) as CashSessionDetail['closeKind']) ?? null,
+        exceptionNote: str(j.exception_note),
+        finalDenominations: dens(j.final_denominations),
+        selfAuthorized: j.self_authorized === true,
+        authorizationMode: (str(j.authorization_mode) as CashSessionDetail['authorizationMode']) ?? null,
+        attempts: ((j.attempts as Row[]) ?? []).map((a) => ({
+          attemptNo: Number(a.attempt_no),
+          countedCash: num(a.counted_cash),
+          expectedCash: num(a.expected_cash),
+          difference: num(a.difference),
+          denominations: dens(a.denominations),
+          justification: str(a.justification),
+          countedBy: str(a.counted_by),
+          countedAt: String(a.counted_at),
+        })),
+        alert: alert
+          ? {
+              kind: alert.kind as CashAlert['kind'],
+              amount: num(alert.amount),
+              status: alert.status as CashAlert['status'],
+              createdAt: String(alert.created_at),
+            }
+          : null,
+        audit: Array.isArray(j.audit)
+          ? (j.audit as Row[]).map((e) => ({
+              event: String(e.event),
+              at: String(e.at),
+              actor: str(e.actor),
+              detail: (e.detail as Record<string, unknown>) ?? {},
+            }))
+          : null,
+      }
+    },
+    async cashAlerts() {
+      const rows = await run<Row[]>(client.rpc('pending_cash_alerts'))
+      return rows.map(
+        (a): CashAlert => ({
+          sessionId: String(a.session_id),
+          number: String(a.number),
+          kind: a.kind as CashAlert['kind'],
+          amount: num(a.amount),
+          status: a.status as CashAlert['status'],
+          createdAt: String(a.created_at),
+          detail: str(a.detail),
         }),
       )
     },

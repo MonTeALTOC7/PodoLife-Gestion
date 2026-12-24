@@ -139,6 +139,8 @@ export interface CashSummary {
   cashOut: string
   expectedCash: string
   byMethod: { method: string; kind: string; in: string; out: string; net: string }[]
+  /** Totales por tipo de medio (efectivo, tarjeta, transferencia…). */
+  byKind: { kind: string; in: string; out: string; net: string }[]
   bySource: { source: CashFlowSource; count: number; amount: string }[]
 }
 
@@ -157,6 +159,78 @@ export interface CashSession {
   notes: string | null
   /** Resumen congelado al cerrar (null mientras está abierta). */
   summary: CashSummary | null
+  /** Cómo se cerró: «normal» (cuadrada) o «excepcional» (con diferencia autorizada). Null en cierres históricos. */
+  closeKind: 'normal' | 'excepcional' | null
+}
+
+/** Billete o moneda del conteo por denominaciones. */
+export interface Denomination {
+  value: number
+  qty: number
+}
+
+export type CashCountStatus = 'cuadra' | 'reconteo_requerido' | 'pendiente_autorizacion'
+
+export interface CashCountInput {
+  requestId: string
+  sessionId: string
+  countedCash: number
+  denominations?: Denomination[] | null
+  justification?: string | null
+}
+
+export interface CashCountResult {
+  attemptNo: number
+  expectedCash: string
+  countedCash: string
+  difference: string
+  status: CashCountStatus
+}
+
+export interface CashCountAttempt {
+  attemptNo: number
+  countedCash: string
+  expectedCash: string
+  difference: string
+  denominations: Denomination[] | null
+  justification: string | null
+  countedBy: string | null
+  countedAt: string
+}
+
+export interface CashAlert {
+  sessionId: string
+  number: string
+  kind: 'faltante' | 'sobrante'
+  amount: string
+  status: 'pendiente' | 'autorizada' | 'resuelta'
+  createdAt: string
+  detail: string | null
+}
+
+export interface CashAuditEvent {
+  event: string
+  at: string
+  actor: string | null
+  detail: Record<string, unknown>
+}
+
+/** Conteos, responsables, autorización y bitácora de una caja. La alerta y la bitácora solo las ve un administrador. */
+export interface CashSessionDetail {
+  openedBy: string | null
+  closedBy: string | null
+  authorizedBy: string | null
+  authorizedAt: string | null
+  closeKind: 'normal' | 'excepcional' | null
+  exceptionNote: string | null
+  finalDenominations: Denomination[] | null
+  /** Autorizó quien participó en el arqueo por no haber otro administrador (procedimiento excepcional). */
+  selfAuthorized: boolean
+  /** Cómo puede autorizar quien consulta una caja abierta; null si no autoriza o ya cerró. */
+  authorizationMode: 'independiente' | 'requiere_otro' | 'unico_administrador' | null
+  attempts: CashCountAttempt[]
+  alert: Pick<CashAlert, 'kind' | 'amount' | 'status' | 'createdAt'> | null
+  audit: CashAuditEvent[] | null
 }
 
 export interface CashMovementInput {

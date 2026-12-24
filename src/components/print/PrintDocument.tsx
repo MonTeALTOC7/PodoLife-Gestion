@@ -3,6 +3,7 @@ import { BrandLogo } from '@/components/BrandLogo'
 import { cn } from '@/lib/cn'
 import { useSettings } from '@/data/queries'
 import { formatDateTime } from '@/lib/format'
+import { fitAmountStyle } from './fit-amount'
 import { useInPrintArea } from './print-context'
 
 export interface DocumentMeta {
@@ -83,7 +84,7 @@ export function PrintDocument({
           </p>
         </header>
       ) : (
-        <header className="flex items-start justify-between gap-6 border-b-2 border-teal-700 pb-3">
+        <header className="flex flex-col gap-3 border-b-2 border-teal-700 pb-3 sm:flex-row sm:items-start sm:justify-between sm:gap-6 print:flex-row print:items-start print:justify-between print:gap-6">
           <div className="flex min-w-0 items-start gap-3">
             <BrandLogo className="h-16 w-auto shrink-0" />
             <div className="min-w-0 pt-1">
@@ -92,7 +93,7 @@ export function PrintDocument({
               {contact && <p className="text-xs text-ink-600">{contact}</p>}
             </div>
           </div>
-          <div className="shrink-0 text-right">
+          <div className="sm:shrink-0 sm:text-right print:shrink-0 print:text-right">
             <p className="font-display text-lg leading-tight font-bold text-teal-800">{title}</p>
             {number && <p className="font-display text-base font-bold tabular-nums">N.º {number}</p>}
             {period && <p className="text-xs text-ink-700">{period}</p>}
@@ -142,18 +143,34 @@ export function PrintDocument({
 /** Indicadores destacados de un documento (totales del período). */
 export function DocumentKpis({
   items,
+  columns = 4,
 }: {
   items: { label: string; value: ReactNode; hint?: ReactNode; strong?: boolean }[]
+  /** Columnas en pantalla ancha y en papel (3 para seis cifras, 4 por defecto). */
+  columns?: 3 | 4
 }) {
   return (
-    <div className="doc-kpis grid grid-cols-2 gap-2 sm:grid-cols-4 print:grid-cols-4">
+    <div
+      className={cn(
+        'doc-kpis grid grid-cols-2 gap-2',
+        columns === 3 ? 'sm:grid-cols-3 print:grid-cols-3' : 'sm:grid-cols-4 print:grid-cols-4',
+      )}
+    >
       {items.map((k) => (
         <div
           key={k.label}
-          className={cn('rounded-md border px-3 py-2', k.strong ? 'border-2 border-teal-700' : 'border-ink-300')}
+          className={cn(
+            'min-w-0 rounded-md border px-3 py-2 [container-type:inline-size]',
+            k.strong ? 'border-2 border-teal-700' : 'border-ink-300',
+          )}
         >
-          <p className="text-[0.6875rem] font-semibold tracking-wide text-ink-600 uppercase">{k.label}</p>
-          <p className="font-display text-lg leading-tight font-bold tabular-nums">{k.value}</p>
+          <p className="text-[0.6875rem] leading-tight font-semibold tracking-wide text-ink-600 uppercase">{k.label}</p>
+          <p
+            className="doc-kpi-value mt-0.5 font-display leading-tight font-bold whitespace-nowrap tabular-nums"
+            style={fitAmountStyle(k.value)}
+          >
+            {k.value}
+          </p>
           {k.hint && <p className="text-[0.6875rem] text-ink-500">{k.hint}</p>}
         </div>
       ))}

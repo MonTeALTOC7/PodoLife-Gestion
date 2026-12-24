@@ -29,18 +29,18 @@ const supplierCols: ReportColumn<Supplier>[] = [
   { header: 'Monto', value: (r) => r.amount, type: 'money' },
 ]
 const payableCols: ReportColumn<Payable>[] = [
-  { header: 'Compra', value: (r) => r.number },
+  { header: 'Compra', value: (r) => r.number, nowrap: true },
   { header: 'Proveedor', value: (r) => r.supplier, width: 26 },
-  { header: 'Fecha', value: (r) => r.date, render: (r) => shortDate(r.date), width: 14 },
+  { header: 'Fecha', value: (r) => r.date, render: (r) => shortDate(r.date), width: 14, nowrap: true },
   { header: 'Días', value: (r) => r.days, type: 'number' },
   { header: 'Total', value: (r) => r.total, type: 'money' },
   { header: 'Saldo', value: (r) => r.balance, type: 'money' },
 ]
 const purchaseCols: ReportColumn<Purchase>[] = [
-  { header: 'Fecha', value: (r) => r.businessDate, render: (r) => shortDate(r.businessDate), width: 14 },
-  { header: 'Compra', value: (r) => r.number },
+  { header: 'Fecha', value: (r) => r.businessDate, render: (r) => shortDate(r.businessDate), width: 14, nowrap: true },
+  { header: 'Compra', value: (r) => r.number, nowrap: true },
   { header: 'Proveedor', value: (r) => r.supplierName, width: 26 },
-  { header: 'Factura', value: (r) => r.invoiceRef ?? '' },
+  { header: 'Factura', value: (r) => r.invoiceRef ?? '', nowrap: true },
   {
     header: 'Estado',
     value: (r) => (r.status === 'anulada' ? 'Anulada' : Number(r.balance) > 0 ? 'Al crédito' : 'Pagada'),
@@ -50,8 +50,8 @@ const purchaseCols: ReportColumn<Purchase>[] = [
   { header: 'Saldo', value: (r) => (r.status === 'anulada' ? 0 : r.balance), type: 'money' },
 ]
 const expenseCols: ReportColumn<Expense>[] = [
-  { header: 'Fecha', value: (r) => r.businessDate, render: (r) => shortDate(r.businessDate), width: 14 },
-  { header: 'Gasto', value: (r) => r.number },
+  { header: 'Fecha', value: (r) => r.businessDate, render: (r) => shortDate(r.businessDate), width: 14, nowrap: true },
+  { header: 'Gasto', value: (r) => r.number, nowrap: true },
   { header: 'Categoría', value: (r) => r.category, width: 20 },
   { header: 'Descripción', value: (r) => r.description, width: 30 },
   { header: 'Proveedor', value: (r) => r.supplierName ?? '' },

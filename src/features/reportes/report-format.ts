@@ -10,6 +10,8 @@ export interface ReportColumn<T> {
   /** Presentación en pantalla (por defecto, el valor formateado). */
   render?: (row: T) => ReactNode
   width?: number
+  /** Fechas y números de documento: no se parten en la impresión. */
+  nowrap?: boolean
 }
 
 export const formatQty = (v: string | number | null) =>

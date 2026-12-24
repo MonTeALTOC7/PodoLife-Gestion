@@ -60,11 +60,33 @@ const stockCols: ReportColumn<ItemStock>[] = [
 ]
 
 const movementCols: ReportColumn<MovementRow>[] = [
-  { header: 'Fecha', value: (r) => formatDateTime(r.createdAt), width: 18 },
+  {
+    header: 'Fecha',
+    value: (r) => formatDateTime(r.createdAt),
+    // Día y hora en dos líneas fijas: la columna no se estira ni se parte en cinco.
+    render: (r) => {
+      const [day, ...time] = formatDateTime(r.createdAt).split(', ')
+      return (
+        <>
+          <span className="block">{day}</span>
+          <span className="block text-ink-500">{time.join(', ')}</span>
+        </>
+      )
+    },
+    width: 18,
+    nowrap: true,
+  },
   {
     header: 'Documento',
     value: (r) => (r.saleNumber ? `${r.documentNumber} · ${r.saleNumber}` : r.documentNumber),
+    render: (r) => (
+      <>
+        <span className="block">{r.documentNumber}</span>
+        {r.saleNumber && <span className="block text-ink-500">{r.saleNumber}</span>}
+      </>
+    ),
     width: 18,
+    nowrap: true,
   },
   { header: 'Movimiento', value: (r) => movementLabel(r.kind, r.subtype), width: 20 },
   { header: 'Artículo', value: (r) => r.itemName, width: 28 },

@@ -168,6 +168,10 @@ export const usePatientAppointments = (id: string) => {
   const g = useGateway()
   return useQuery({ queryKey: queryKeys.patientAppointments(id), queryFn: () => g.patients.appointments(id) })
 }
+export const usePatientNotes = (id: string, enabled: boolean) => {
+  const g = useGateway()
+  return useQuery({ queryKey: ['patients', id, 'notes'] as const, queryFn: () => g.patients.notes(id), enabled })
+}
 export const useAppointments = (range: InstantRange) => {
   const g = useGateway()
   return useQuery({
@@ -278,9 +282,10 @@ export const useStock = () => {
   return useQuery({ queryKey: queryKeys.stock, queryFn: () => g.commerce.stock() })
 }
 
-export const useSales = (query: SalesQuery) => {
+export const useSales = (query: SalesQuery, enabled = true) => {
   const g = useGateway()
   return useQuery({
+    enabled,
     queryKey: [...queryKeys.sales, 'list', query] as const,
     queryFn: () => g.commerce.sales(query),
     placeholderData: keepPreviousData,
@@ -411,6 +416,21 @@ export function useCashSummary(sessionId: string | null) {
   })
 }
 
+export function useCashDetail(sessionId: string | null) {
+  const g = useGateway()
+  return useQuery({
+    queryKey: ops('cash', 'detail', sessionId),
+    queryFn: () => g.operations.cashDetail(sessionId!),
+    enabled: Boolean(sessionId),
+  })
+}
+
+/** Alertas de caja pendientes: solo se consultan con permiso de autorización (`enabled`). */
+export function useCashAlerts(enabled: boolean) {
+  const g = useGateway()
+  return useQuery({ queryKey: ops('cash', 'alerts'), queryFn: () => g.operations.cashAlerts(), enabled })
+}
+
 export function useAdvances() {
   const g = useGateway()
   return useQuery({ queryKey: ops('advances'), queryFn: () => g.operations.advances() })
@@ -428,4 +448,9 @@ export function usePayrollPreview(query: { periodStart: string; periodEnd: strin
 export function usePayrollRuns() {
   const g = useGateway()
   return useQuery({ queryKey: ops('payroll', 'runs'), queryFn: () => g.operations.payrollRuns() })
+}
+
+export function useAppUsers() {
+  const g = useGateway()
+  return useQuery({ queryKey: ['users'] as const, queryFn: () => g.users.list() })
 }

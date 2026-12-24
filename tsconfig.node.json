@@ -26,6 +26,7 @@
     "eslint.config.js",
     "scripts/**/*.ts",
     "netlify/**/*.ts",
+    "supabase/functions/**/*.ts",
     "tests/**/*.ts"
   ]
 }

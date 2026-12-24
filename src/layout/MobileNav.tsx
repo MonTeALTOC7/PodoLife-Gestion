@@ -5,18 +5,19 @@ import { useAuth } from '@/auth/AuthContext'
 import { BrandLogo } from '@/components/BrandLogo'
 import { IconButton } from '@/components/ui/Button'
 import { cn } from '@/lib/cn'
-import { MOBILE_TABS } from '@/navigation/modules'
+import { allowedMobileTabs } from '@/navigation/modules'
 import { ModuleNavList } from './Sidebar'
 
 /** Barra inferior del teléfono: Inicio, Agenda, Cobrar, Pacientes y «Más». */
 export function MobileTabBar({ onMore }: { onMore: () => void }) {
-  const primary = MOBILE_TABS
+  const { can } = useAuth()
+  const primary = allowedMobileTabs(can)
   return (
     <nav
       aria-label="Navegación principal"
       className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-surface/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden"
     >
-      <ul className="grid grid-cols-5">
+      <ul className="grid" style={{ gridTemplateColumns: `repeat(${primary.length + 1}, minmax(0, 1fr))` }}>
         {primary.map((m) => {
           const Icon = m.icon
           return (

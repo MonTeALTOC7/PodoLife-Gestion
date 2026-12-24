@@ -8,6 +8,7 @@ import { appointmentIssues, transitionBlocker } from '@/features/agenda/availabi
 import { patientMatches } from '@/features/patients/search'
 import { addMinutes, clinicInstant } from '@/lib/clinic-time'
 import { addDays } from '@/lib/format'
+import type { Permission, PatientNote } from '@/types/access'
 import type {
   Appointment,
   AppointmentChannel,
@@ -66,6 +67,8 @@ export interface QaAgendaState {
   timeOff: TimeOff[]
   reminders: QaReminder[]
   reminderSettings: ReminderSettings
+  /** Notas clínicas (solo se agregan). Opcional: estados guardados antes de V0.2 no la traen. */
+  notes?: PatientNote[]
 }
 
 export const DEFAULT_REMINDER_SETTINGS: ReminderSettings = {
@@ -223,7 +226,16 @@ function validatePatient(input: PatientInput, today: string): PatientInput {
 
 export function createQaPatientsAndAgenda(
   host: () => Host,
-  io: { guard: () => Promise<void>; persist: () => void; today: () => string; clinicName: () => string },
+  io: {
+    guard: () => Promise<void>
+    persist: () => void
+    today: () => string
+    clinicName: () => string
+    actor?: () => { id: string; name: string }
+    can?: (permission: Permission) => boolean
+    /** Ficha a la que está limitada la sesión (técnico); undefined = sin límite. Réplica de la RLS. */
+    scope?: () => string | null | undefined
+  },
 ): { patients: PatientsGateway; agenda: AgendaGateway } {
   const ag = () => host().agenda
 
@@ -308,8 +320,24 @@ export function createQaPatientsAndAgenda(
     return warnings.length > 0
   }
 
+  const mine = (a: { staffId: string }) => {
+    const staffId = io.scope?.()
+    return staffId === undefined || a.staffId === staffId
+  }
+  const assigned = (patientId: string) =>
+    io.scope?.() === undefined ||
+    ag().appointments.some((a) => a.patientId === patientId && a.status !== 'cancelada' && mine(a))
+  const visiblePatients = () => ag().patients.filter((p) => assigned(p.id))
+
+  /** Réplica del permiso que exigen las RPC y la RLS para escribir. */
+  const need = (permission: Permission) => {
+    // Sin sesión (pruebas unitarias del repositorio) no hay perfil que aplicar.
+    if (io.actor?.().id && io.can && !io.can(permission)) {
+      throw new AppError('forbidden', 'Su usuario no tiene permiso para esta operación.')
+    }
+  }
   function lock(id: string, version: number): QaAppointment {
-    const appt = ag().appointments.find((a) => a.id === id)
+    const appt = ag().appointments.find((a) => a.id === id && mine(a))
     if (!appt) throw new AppError('not_found', 'No se encontró la cita.')
     if (appt.version !== version) {
       throw new AppError(
@@ -323,11 +351,11 @@ export function createQaPatientsAndAgenda(
   const patients: PatientsGateway = {
     async list() {
       await io.guard()
-      return [...ag().patients].sort((a, b) => a.fullName.localeCompare(b.fullName, 'es'))
+      return visiblePatients().sort((a, b) => a.fullName.localeCompare(b.fullName, 'es'))
     },
     async search({ text, status, offset, limit }) {
       await io.guard()
-      const all = [...ag().patients]
+      const all = visiblePatients()
         .filter((p) => (status === 'todos' ? true : p.isActive === (status === 'activos')))
         .filter((p) => patientMatches(p, text))
         .sort((a, b) => a.fullName.localeCompare(b.fullName, 'es') || a.id.localeCompare(b.id))
@@ -335,7 +363,7 @@ export function createQaPatientsAndAgenda(
     },
     async counts() {
       await io.guard()
-      const list = ag().patients
+      const list = visiblePatients()
       return {
         active: list.filter((p) => p.isActive).length,
         whatsapp: list.filter((p) => p.isActive && p.whatsappConsent).length,
@@ -345,12 +373,13 @@ export function createQaPatientsAndAgenda(
     },
     async get(id) {
       await io.guard()
-      const p = ag().patients.find((x) => x.id === id)
+      const p = visiblePatients().find((x) => x.id === id)
       if (!p) throw new AppError('not_found', 'No se encontró el registro solicitado.')
       return { ...p }
     },
     async save(id, input) {
       await io.guard()
+      need('patients.write')
       const clean = validatePatient(input, io.today())
       const a = ag()
       if (clean.nationalId && a.patients.some((p) => p.nationalId === clean.nationalId && p.id !== id)) {
@@ -376,9 +405,54 @@ export function createQaPatientsAndAgenda(
     async appointments(patientId) {
       await io.guard()
       return ag()
-        .appointments.filter((x) => x.patientId === patientId)
+        .appointments.filter((x) => x.patientId === patientId && mine(x))
         .sort((x, y) => y.startsAt.localeCompare(x.startsAt))
         .map(hydrate)
+    },
+    async notes(patientId) {
+      await io.guard()
+      if (io.can && !io.can('clinical.read')) {
+        throw new AppError('forbidden', 'Su usuario no tiene permiso para esta operación.')
+      }
+      return (ag().notes ?? [])
+        .filter((n) => n.patientId === patientId && assigned(patientId))
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    },
+    async addNote(input) {
+      await io.guard()
+      if (io.can && !io.can('clinical.write')) {
+        throw new AppError('forbidden', 'Su usuario no tiene permiso para esta operación.')
+      }
+      const body = input.body.trim()
+      if (body.length < 3 || body.length > 4000)
+        throw new AppError('invalid', 'Escriba la nota (de 3 a 4000 caracteres).')
+      if (!assigned(input.patientId)) {
+        throw new AppError('forbidden', 'Su usuario no tiene permiso para esta operación.')
+      }
+      if (
+        input.appointmentId &&
+        !ag().appointments.some((a) => a.id === input.appointmentId && a.patientId === input.patientId && mine(a))
+      ) {
+        throw new AppError('invalid', 'La cita vinculada no corresponde a este paciente.')
+      }
+      const list = (ag().notes ??= [])
+      if (input.correctsId && !list.some((n) => n.id === input.correctsId && n.patientId === input.patientId)) {
+        throw new AppError('invalid', 'La nota que se corrige no pertenece a este paciente.')
+      }
+      const id = `qa-nota-${list.length + 1}-${Date.now().toString(36)}`
+      list.push({
+        id,
+        patientId: input.patientId,
+        appointmentId: input.appointmentId ?? null,
+        kind: input.kind,
+        body,
+        followUpOn: input.followUpOn ?? null,
+        correctsId: input.correctsId ?? null,
+        authorName: io.actor?.().name ?? 'Usuario',
+        createdAt: new Date().toISOString(),
+      })
+      io.persist()
+      return id
     },
   }
 
@@ -386,13 +460,13 @@ export function createQaPatientsAndAgenda(
     async appointments(range) {
       await io.guard()
       return ag()
-        .appointments.filter((x) => x.startsAt < range.to && x.endsAt > range.from)
+        .appointments.filter((x) => x.startsAt < range.to && x.endsAt > range.from && mine(x))
         .sort((x, y) => x.startsAt.localeCompare(y.startsAt))
         .map(hydrate)
     },
     async appointment(id) {
       await io.guard()
-      const appt = ag().appointments.find((x) => x.id === id)
+      const appt = ag().appointments.find((x) => x.id === id && mine(x))
       if (!appt) throw new AppError('not_found', 'No se encontró la cita.')
       return hydrate(appt)
     },
@@ -401,7 +475,8 @@ export function createQaPatientsAndAgenda(
       const charged = host().chargedAppointmentIds?.() ?? new Set<string>()
       const all = ag()
         .appointments.filter(
-          (x) => x.status === 'finalizada' && x.startsAt >= from && x.startsAt < before && !charged.has(x.id),
+          (x) =>
+            x.status === 'finalizada' && x.startsAt >= from && x.startsAt < before && !charged.has(x.id) && mine(x),
         )
         .sort((x, y) => y.startsAt.localeCompare(x.startsAt) || x.id.localeCompare(y.id))
       return { rows: all.slice(0, limit).map(hydrate), total: all.length }
@@ -416,6 +491,7 @@ export function createQaPatientsAndAgenda(
     },
     async schedule(input) {
       await io.guard()
+      need('agenda.write')
       const a = ag()
       const existing = a.appointments.find((x) => x.requestId === input.requestId)
       if (existing) {
@@ -488,6 +564,7 @@ export function createQaPatientsAndAgenda(
     },
     async reschedule(id, version, input) {
       await io.guard()
+      need('agenda.write')
       const appt = lock(id, version)
       if (!ACTIVE_FOR_REMINDERS.includes(appt.status)) {
         throw new AppError('invalid', 'Solo se reprograman citas programadas o confirmadas.')
@@ -562,6 +639,7 @@ export function createQaPatientsAndAgenda(
     },
     async updateDetails(id, version, channel, notes) {
       await io.guard()
+      need('agenda.write')
       const appt = lock(id, version)
       if (!ACTIVE_FOR_REMINDERS.includes(appt.status) && appt.status !== 'en_atencion') {
         throw new AppError('invalid', 'La cita está cerrada y no se modifica.')
@@ -575,9 +653,12 @@ export function createQaPatientsAndAgenda(
     },
     async schedules() {
       await io.guard()
-      return [...ag().schedules].sort(
-        (x, y) => x.staffId.localeCompare(y.staffId) || x.weekday - y.weekday || x.startTime.localeCompare(y.startTime),
-      )
+      return ag()
+        .schedules.filter(mine)
+        .sort(
+          (x, y) =>
+            x.staffId.localeCompare(y.staffId) || x.weekday - y.weekday || x.startTime.localeCompare(y.startTime),
+        )
     },
     async saveSchedule(id, input) {
       await io.guard()
@@ -624,7 +705,7 @@ export function createQaPatientsAndAgenda(
     async timeOff(range) {
       await io.guard()
       return ag()
-        .timeOff.filter((t) => !range || (t.startsAt < range.to && t.endsAt > range.from))
+        .timeOff.filter((t) => mine(t) && (!range || (t.startsAt < range.to && t.endsAt > range.from)))
         .sort((x, y) => x.startsAt.localeCompare(y.startsAt))
     },
     async saveTimeOff(id, input) {
@@ -657,7 +738,7 @@ export function createQaPatientsAndAgenda(
         .sort((x, y) => x.dueAt.localeCompare(y.dueAt))
         .flatMap((r) => {
           const appt = a.appointments.find((x) => x.id === r.appointmentId)
-          return appt
+          return appt && mine(appt)
             ? [
                 {
                   id: r.id,
@@ -675,6 +756,7 @@ export function createQaPatientsAndAgenda(
     },
     async setReminderStatus(id, status, channel) {
       await io.guard()
+      need('agenda.write')
       const r = ag().reminders.find((x) => x.id === id)
       if (!r) throw new AppError('not_found', 'No se encontró el registro solicitado.')
       if (r.status !== 'pendiente') throw new AppError('conflict', 'El recordatorio ya fue atendido o anulado.')
