@@ -43,8 +43,8 @@ export function UsersSection() {
         toast.success(
           done,
           v.active
-            ? 'Recuperó el acceso a los datos. Si no puede ingresar, revise su cuenta en Supabase Auth.'
-            : 'Ya no puede ver datos. El inicio de sesión no se pudo bloquear; revíselo en Supabase Auth.',
+            ? 'Recuperó el acceso a los datos. Si no puede ingresar, avise a soporte.'
+            : 'Ya no puede ver ni cambiar datos. Avise a soporte para bloquear también su inicio de sesión.',
         )
     },
     onError: (e) => toast.error('No se pudo cambiar el usuario', toAppError(e).message),
@@ -56,7 +56,7 @@ export function UsersSection() {
         <CardHeader
           icon={<Users className="size-4" />}
           title="Usuarios y perfiles"
-          description="Tres perfiles: administrador, recepción/caja y técnico. Los permisos los aplica la base de datos."
+          description="Cada persona ve solo lo que corresponde a su perfil: administración, recepción y caja, o técnico clínico."
           actions={
             <Button icon={<UserPlus className="size-4" />} onClick={() => setEditing('nuevo')}>
               Nuevo usuario
