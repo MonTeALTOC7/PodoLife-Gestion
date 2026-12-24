@@ -225,4 +225,78 @@ begin
   assert pg_temp.expected(v_cash) = 0;
 end $$;
 
+-- ───────────── Saldo negativo: el arqueo lo señala como inconsistencia, no como sobrante.
+reset role;
+set local session_replication_role = replica;
+insert into public.cash_movements (session_id, kind, amount, reason, client_request_id)
+  select v, 'egreso', 20, 'Registro anterior al control', gen_random_uuid() from ids where k = 'cash';
+set local session_replication_role = origin;
+set local role authenticated;
+do $$
+declare v_cash uuid := (select v from ids where k = 'cash'); v_r jsonb;
+begin
+  assert pg_temp.expected(v_cash) = -20;
+  v_r := public.submit_cash_count(gen_random_uuid(), v_cash, 0);
+  assert (v_r ->> 'difference')::numeric = 20, v_r::text;
+  assert (select kind from public.cash_alerts where session_id = v_cash) = 'inconsistencia';
+end $$;
+
+-- ───────────── Gasto pendiente: no mueve dinero hasta pagarlo; anular el gasto lo reabre.
+do $$
+declare
+  v_req uuid := gen_random_uuid();
+  v_pay uuid := gen_random_uuid();
+  v_ob uuid;
+  v_exp uuid;
+  v_data jsonb := jsonb_build_object('category', 'Servicios básicos', 'description', 'Recibo ficticio', 'amount', 300);
+  v_cash uuid := (select v from ids where k = 'cash');
+  v_today date := public.clinic_today();
+begin
+  v_ob := public.create_expense_obligation(v_req, v_data);
+  assert public.create_expense_obligation(v_req, v_data) = v_ob;
+  assert (select count(*) from public.expenses) = 0, 'no hay gasto todavía';
+  assert (public.report_management(v_today, v_today) -> 'pending' ->> 'obligations')::numeric = 300;
+  -- En efectivo no alcanza: sigue pendiente. Por transferencia sí.
+  perform pg_temp.sin_fondos(format('select public.pay_expense_obligation(gen_random_uuid(), %L, ''c3000000-0000-4000-8000-000000000001'', ''c1000000-0000-4000-8000-000000000001'')', v_ob));
+  assert (select status from public.expense_obligations where id = v_ob) = 'pendiente';
+  v_exp := public.pay_expense_obligation(v_pay, v_ob, 'c3000000-0000-4000-8000-000000000002',
+    'c1000000-0000-4000-8000-000000000001', 'TR-9');
+  assert public.pay_expense_obligation(v_pay, v_ob, 'c3000000-0000-4000-8000-000000000002',
+    'c1000000-0000-4000-8000-000000000001', 'TR-9') = v_exp, 'reintento sin duplicar';
+  begin perform public.pay_expense_obligation(gen_random_uuid(), v_ob, 'c3000000-0000-4000-8000-000000000002',
+      'c1000000-0000-4000-8000-000000000001', 'TR-10'); raise exception 'pagó dos veces';
+  exception when raise_exception then assert sqlerrm like '%ya no está pendiente%', sqlerrm; end;
+  assert (select count(*) from public.expenses) = 1;
+  assert (public.report_management(v_today, v_today) -> 'results' ->> 'expenses')::numeric = 300;
+  perform public.void_expense(v_exp, 'Pago registrado por error');
+  assert (select status from public.expense_obligations where id = v_ob) = 'pendiente';
+  perform public.void_expense_obligation(v_ob, 'Recibo duplicado');
+  begin delete from public.expense_obligations where id = v_ob; exception when others then null; end;
+  assert (select status from public.expense_obligations where id = v_ob) = 'anulada';
+end $$;
+
+-- ───────────── INSS e IR manuales: restan del neto y enterarlos no duplica el gasto.
+do $$
+declare
+  v_start date := public.clinic_today() - 14;
+  v_end date := public.clinic_today() - 7;
+  v_today date := public.clinic_today();
+  v_run uuid;
+  v_line public.payroll_lines;
+  v_rep jsonb;
+begin
+  v_run := public.approve_payroll(gen_random_uuid(), jsonb_build_object('period_start', v_start, 'period_end', v_end,
+    'lines', jsonb_build_array(jsonb_build_object('staff_id', 'c4000000-0000-4000-8000-000000000001', 'days', 6,
+      'inss', 126, 'ir', 40))));
+  select * into v_line from public.payroll_lines where run_id = v_run;
+  assert v_line.ordinary_amount = 1800 and v_line.net_amount = 1634 and v_line.deductions_amount = 166, to_jsonb(v_line)::text;
+  v_rep := public.report_management(v_today, v_today);
+  assert (v_rep -> 'pending' ->> 'withholdings')::numeric = 166, v_rep::text;
+  perform public.record_expense(gen_random_uuid(), jsonb_build_object('branch_id', 'c1000000-0000-4000-8000-000000000001',
+    'category', 'Retenciones de planilla (INSS/IR)', 'description', 'Entero ficticio', 'amount', 166,
+    'payment_method_id', 'c3000000-0000-4000-8000-000000000002', 'reference', 'TR-11'));
+  v_rep := public.report_management(v_today, v_today);
+  assert (v_rep -> 'pending' ->> 'withholdings')::numeric = 0 and (v_rep -> 'results' ->> 'expenses')::numeric = 0, v_rep::text;
+end $$;
+
 rollback;

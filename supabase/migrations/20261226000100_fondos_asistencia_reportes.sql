@@ -9,7 +9,9 @@
 --   «sin clasificar».
 -- - Asistencia: registro que solo agrega; vale la última anotación de cada día.
 -- - Planilla: frecuencia del período, bonos y resumen de asistencia. No se automatizan INSS, IR ni
---   otras deducciones legales, ni se descuentan faltas por sí solas.
+--   otras deducciones legales, ni se descuentan faltas por sí solas. INSS e IR se anotan a mano.
+-- - Gastos pendientes de pago: se registran como obligación y se vuelven gasto al pagarse.
+-- - Una caja cuyo saldo calculado es negativo genera una alerta de inconsistencia, no de sobrante.
 -- Compatible con la aplicación publicada: las firmas nuevas solo agregan parámetros opcionales.
 -- =============================================================================
 
@@ -401,11 +403,14 @@ alter table public.payroll_runs
 alter table public.payroll_lines
   add column bonus_amount numeric(12, 2) not null default 0 check (bonus_amount >= 0),
   add column bonus_note text check (bonus_note is null or length(bonus_note) <= 200),
-  add column attendance jsonb;
+  add column attendance jsonb,
+  -- INSS e IR: importes escritos a mano; no hay reglas confirmadas para calcularlos.
+  add column inss_amount numeric(12, 2) not null default 0 check (inss_amount >= 0),
+  add column ir_amount numeric(12, 2) not null default 0 check (ir_amount >= 0);
 alter table public.payroll_lines drop constraint payroll_lines_math;
 alter table public.payroll_lines add constraint payroll_lines_math check (
   gross_amount = ordinary_amount + commissions_amount + extras_amount + bonus_amount
-  and deductions_amount = advances_amount + other_deductions
+  and deductions_amount = advances_amount + other_deductions + inss_amount + ir_amount
   and net_amount = gross_amount - deductions_amount
 );
 alter table public.payroll_lines add constraint payroll_lines_bonus_note check (
@@ -515,6 +520,8 @@ declare
   v_extras numeric;
   v_bonus numeric;
   v_other numeric;
+  v_inss numeric;
+  v_ir numeric;
   v_adv numeric;
   v_adv_pending numeric;
   v_left numeric;
@@ -578,9 +585,12 @@ begin
     v_bonus := coalesce(nullif(v_line ->> 'bonus', '')::numeric, 0);
     v_other := coalesce(nullif(v_line ->> 'other_deductions', '')::numeric, 0);
     v_adv := coalesce(nullif(v_line ->> 'advance_deduction', '')::numeric, 0);
-    if v_extras < 0 or v_bonus < 0 or v_other < 0 or v_adv < 0
+    v_inss := coalesce(nullif(v_line ->> 'inss', '')::numeric, 0);
+    v_ir := coalesce(nullif(v_line ->> 'ir', '')::numeric, 0);
+    if v_extras < 0 or v_bonus < 0 or v_other < 0 or v_adv < 0 or v_inss < 0 or v_ir < 0
        or v_extras <> round(v_extras, 2) or v_bonus <> round(v_bonus, 2)
-       or v_other <> round(v_other, 2) or v_adv <> round(v_adv, 2) then
+       or v_other <> round(v_other, 2) or v_adv <> round(v_adv, 2)
+       or v_inss <> round(v_inss, 2) or v_ir <> round(v_ir, 2) then
       raise exception 'Importes inválidos para %.', v_staff.full_name using errcode = 'P0001';
     end if;
 
@@ -598,7 +608,7 @@ begin
     end if;
 
     v_gross := v_ordinary + v_commissions + v_extras + v_bonus;
-    v_net := v_gross - v_adv - v_other;
+    v_net := v_gross - v_adv - v_other - v_inss - v_ir;
     if v_net < 0 then
       raise exception 'El neto de % sería negativo: reduzca las deducciones.', v_staff.full_name using errcode = 'P0001';
     end if;
@@ -608,13 +618,13 @@ begin
                                         compensation_id, monthly_base_salary, salary_day_divisor, days, ordinary_amount,
                                         commissions_amount, extras_amount, extras_note, advances_amount, other_deductions,
                                         other_deductions_note, gross_amount, deductions_amount, net_amount,
-                                        bonus_amount, bonus_note, attendance)
+                                        bonus_amount, bonus_note, attendance, inss_amount, ir_amount)
       values (v_run, public._next_document_number('comprobante_salarial', 'CS'), v_staff.id, v_staff.full_name,
               v_staff.role_title, v_start, v_end, v_comp.id, v_comp.monthly_base_salary, v_comp.salary_day_divisor,
               v_days, v_ordinary, v_commissions, v_extras, nullif(trim(v_line ->> 'extras_note'), ''), v_adv, v_other,
-              nullif(trim(v_line ->> 'other_deductions_note'), ''), v_gross, v_adv + v_other, v_net,
+              nullif(trim(v_line ->> 'other_deductions_note'), ''), v_gross, v_adv + v_other + v_inss + v_ir, v_net,
               v_bonus, nullif(trim(v_line ->> 'bonus_note'), ''),
-              public._attendance_counts(v_staff.id, v_start, v_end))
+              public._attendance_counts(v_staff.id, v_start, v_end), v_inss, v_ir)
       returning id into v_line_id;
     exception
       when exclusion_violation then
@@ -644,7 +654,7 @@ begin
     end loop;
 
     v_gross_total := v_gross_total + v_gross;
-    v_ded_total := v_ded_total + v_adv + v_other;
+    v_ded_total := v_ded_total + v_adv + v_other + v_inss + v_ir;
     v_net_total := v_net_total + v_net;
   end loop;
 
@@ -736,8 +746,10 @@ begin
         'sales', coalesce((select sum(total) from sold), 0),
         'product_cost', coalesce((select round(sum(cost_total), 2) from sold_lines), 0),
         'supplies_cost', coalesce((select round(sum(-quantity * unit_cost), 2) from used), 0),
+        -- Enterar lo retenido no es un gasto nuevo: el salario completo ya está en «salaries».
         'expenses', coalesce((select sum(amount) from public.expenses
-                               where status = 'registrado' and business_date between p_from and p_to), 0),
+                               where status = 'registrado' and business_date between p_from and p_to
+                                 and category <> public._withholding_category()), 0),
         'salaries', coalesce((select sum(ordinary_amount + extras_amount + bonus_amount) from wages), 0),
         'commissions', coalesce((select sum(amount) from public.commission_entries
                                   where business_date between p_from and p_to), 0),
@@ -751,6 +763,11 @@ begin
         'advances', coalesce((select sum(public._advance_balance(id)) from public.payroll_advances
                                where status = 'registrado'), 0),
         'commissions', coalesce((select sum(amount) from public.commission_entries where payroll_settlement_id is null), 0),
+        'obligations', coalesce((select sum(amount) from public.expense_obligations where status = 'pendiente'), 0),
+        'withholdings', greatest(0,
+            coalesce((select sum(inss_amount + ir_amount) from public.payroll_lines where not voided), 0)
+            - coalesce((select sum(amount) from public.expenses
+                         where status = 'registrado' and category = public._withholding_category()), 0)),
         'uncollected_visits', (select count(*) from public.appointments ap
                                 where ap.status = 'finalizada'
                                   and not exists (select 1 from public.sales s
@@ -760,9 +777,228 @@ end;
 $$;
 
 -- ---------------------------------------------------------------------------
+-- Gastos pendientes de pago. La obligación no mueve dinero: al pagarla se registra el gasto normal
+-- (con sus controles de caja y fondos) y queda enlazada. Si ese gasto se anula, vuelve a pendiente.
+-- ---------------------------------------------------------------------------
+create or replace function public._withholding_category()
+returns text
+language sql
+immutable
+set search_path = ''
+as $$ select 'Retenciones de planilla (INSS/IR)'::text $$;
+
+create table public.expense_obligations (
+  id                  uuid primary key default gen_random_uuid(),
+  number              text not null unique,
+  business_date       date not null,
+  due_date            date,
+  category            text not null check (length(trim(category)) between 1 and 80),
+  description         text not null check (length(trim(description)) between 1 and 300),
+  amount              numeric(12, 2) not null check (amount > 0),
+  supplier_id         uuid references public.suppliers (id) on delete restrict,
+  status              text not null default 'pendiente' check (status in ('pendiente', 'pagada', 'anulada')),
+  expense_id          uuid references public.expenses (id) on delete restrict,
+  void_reason         text,
+  voided_at           timestamptz,
+  client_request_id   uuid not null unique,
+  request_fingerprint jsonb not null,
+  created_by          uuid default auth.uid() references auth.users (id) on delete set null,
+  created_at          timestamptz not null default now(),
+  constraint expense_obligations_paid check ((status = 'pagada') = (expense_id is not null)),
+  constraint expense_obligations_void check (
+    (status = 'anulada') = (voided_at is not null and length(trim(coalesce(void_reason, ''))) >= 5))
+);
+create index expense_obligations_pending_idx on public.expense_obligations (status, business_date);
+
+create or replace function public.guard_obligation()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  if tg_op = 'DELETE' then
+    raise exception 'Las obligaciones no se eliminan: anúlelas.' using errcode = 'P0001';
+  end if;
+  if (to_jsonb(new) - '{status,expense_id,void_reason,voided_at,created_by}'::text[])
+     is distinct from (to_jsonb(old) - '{status,expense_id,void_reason,voided_at,created_by}'::text[]) then
+    raise exception 'Una obligación registrada no se modifica.' using errcode = 'P0001';
+  end if;
+  return new;
+end;
+$$;
+create trigger expense_obligations_guard before update or delete on public.expense_obligations
+  for each row execute function public.guard_obligation();
+
+alter table public.expense_obligations enable row level security;
+create policy expense_obligations_read on public.expense_obligations
+  for select to authenticated using (public.has_permission('finance.read'));
+revoke all on public.expense_obligations from anon, authenticated;
+grant select on public.expense_obligations to authenticated;
+grant all on public.expense_obligations to service_role;
+
+create or replace function public.create_expense_obligation(p_request_id uuid, p jsonb)
+returns uuid
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_existing public.expense_obligations;
+  v_date date := coalesce(nullif(p ->> 'business_date', '')::date, public.clinic_today());
+  v_due date := nullif(p ->> 'due_date', '')::date;
+  v_amount numeric := nullif(p ->> 'amount', '')::numeric;
+  v_id uuid;
+begin
+  if not public.is_admin() then
+    raise exception 'Su usuario no tiene permiso para esta operación.' using errcode = '42501';
+  end if;
+  if p_request_id is null or p is null then
+    raise exception 'Solicitud incompleta.' using errcode = 'P0001';
+  end if;
+  perform pg_advisory_xact_lock(hashtextextended('obligacion:' || p_request_id::text, 0));
+  select * into v_existing from public.expense_obligations where client_request_id = p_request_id;
+  if v_existing.id is not null then
+    if v_existing.request_fingerprint is distinct from p then
+      raise exception 'El identificador ya se usó para otra obligación.' using errcode = 'P0001', hint = 'solicitud_distinta';
+    end if;
+    return v_existing.id;
+  end if;
+  if v_date > public.clinic_today() then
+    raise exception 'La fecha del gasto no puede ser futura.' using errcode = 'P0001';
+  end if;
+  if v_due is not null and v_due < v_date then
+    raise exception 'El vencimiento no puede ser anterior a la fecha del gasto.' using errcode = 'P0001';
+  end if;
+  if length(coalesce(trim(p ->> 'category'), '')) = 0 or length(coalesce(trim(p ->> 'description'), '')) = 0 then
+    raise exception 'Indique la categoría y describa el gasto.' using errcode = 'P0001';
+  end if;
+  if v_amount is null or v_amount <= 0 or v_amount <> round(v_amount, 2) then
+    raise exception 'Indique un monto válido.' using errcode = 'P0001';
+  end if;
+  insert into public.expense_obligations (number, business_date, due_date, category, description, amount, supplier_id,
+                                          client_request_id, request_fingerprint)
+  values (public._next_document_number('obligacion', 'OB'), v_date, v_due, trim(p ->> 'category'),
+          trim(p ->> 'description'), v_amount, nullif(p ->> 'supplier_id', '')::uuid, p_request_id, p)
+  returning id into v_id;
+  return v_id;
+end;
+$$;
+
+create or replace function public.pay_expense_obligation(
+  p_request_id uuid, p_id uuid, p_payment_method_id uuid, p_branch_id uuid, p_reference text default null
+)
+returns uuid
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v public.expense_obligations;
+  v_expense uuid;
+begin
+  if not public.is_admin() then
+    raise exception 'Su usuario no tiene permiso para esta operación.' using errcode = '42501';
+  end if;
+  select * into v from public.expense_obligations where id = p_id for update;
+  if v.id is null then
+    raise exception 'No se encontró la obligación.' using errcode = 'P0002';
+  end if;
+  if v.status = 'pagada'
+     and exists (select 1 from public.expenses e where e.id = v.expense_id and e.client_request_id = p_request_id) then
+    return v.expense_id;
+  end if;
+  if v.status <> 'pendiente' then
+    raise exception 'La obligación ya no está pendiente.' using errcode = 'P0001';
+  end if;
+  -- El gasto se fecha el día en que se paga.
+  v_expense := public.record_expense(p_request_id, jsonb_build_object(
+    'branch_id', p_branch_id, 'category', v.category, 'description', v.description || ' (' || v.number || ')',
+    'amount', v.amount, 'payment_method_id', p_payment_method_id, 'reference', nullif(trim(p_reference), ''),
+    'supplier_id', v.supplier_id, 'business_date', public.clinic_today()));
+  update public.expense_obligations set status = 'pagada', expense_id = v_expense where id = v.id;
+  return v_expense;
+end;
+$$;
+
+create or replace function public.void_expense_obligation(p_id uuid, p_reason text)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v public.expense_obligations;
+begin
+  if not public.is_admin() then
+    raise exception 'Su usuario no tiene permiso para esta operación.' using errcode = '42501';
+  end if;
+  select * into v from public.expense_obligations where id = p_id for update;
+  if v.id is null then
+    raise exception 'No se encontró la obligación.' using errcode = 'P0002';
+  end if;
+  if v.status = 'anulada' then
+    return;
+  end if;
+  if v.status = 'pagada' then
+    raise exception 'La obligación ya se pagó: anule primero el gasto.' using errcode = 'P0001';
+  end if;
+  if length(coalesce(trim(p_reason), '')) < 5 then
+    raise exception 'Indique el motivo de la anulación (mínimo 5 caracteres).' using errcode = 'P0001';
+  end if;
+  update public.expense_obligations set status = 'anulada', void_reason = trim(p_reason), voided_at = now()
+   where id = v.id;
+end;
+$$;
+
+create or replace function public.reopen_obligation()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if new.status = 'anulado' and old.status is distinct from 'anulado' then
+    update public.expense_obligations set status = 'pendiente', expense_id = null where expense_id = new.id;
+  end if;
+  return new;
+end;
+$$;
+create trigger expenses_reopen_obligation after update on public.expenses
+  for each row execute function public.reopen_obligation();
+
+-- ---------------------------------------------------------------------------
+-- Caja con saldo calculado negativo (historial anterior al control): es una inconsistencia de
+-- registros, no dinero que sobra.
+-- ---------------------------------------------------------------------------
+alter table public.cash_alerts drop constraint cash_alerts_kind_check;
+alter table public.cash_alerts add constraint cash_alerts_kind_check
+  check (kind in ('faltante', 'sobrante', 'inconsistencia'));
+
+create or replace function public.classify_cash_alert()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if coalesce((select expected_cash from public.cash_count_attempts
+                where session_id = new.session_id order by attempt_no desc limit 1), 0) < 0 then
+    new.kind := 'inconsistencia';
+  end if;
+  return new;
+end;
+$$;
+create trigger cash_alerts_classify before insert or update on public.cash_alerts
+  for each row execute function public.classify_cash_alert();
+
+-- ---------------------------------------------------------------------------
 -- Privilegios y sincronización.
 -- ---------------------------------------------------------------------------
 revoke execute on function public._assert_cash_funds(uuid, numeric, uuid) from public, anon, authenticated;
+revoke execute on function public.guard_obligation() from public, anon, authenticated;
+revoke execute on function public.reopen_obligation() from public, anon, authenticated;
+revoke execute on function public.classify_cash_alert() from public, anon, authenticated;
+revoke execute on function public._withholding_category() from public, anon, authenticated;
 revoke execute on function public.guard_cash_funds() from public, anon, authenticated;
 revoke execute on function public._scheduled_dates(uuid, date, date) from public, anon, authenticated;
 revoke execute on function public._attendance_counts(uuid, date, date) from public, anon, authenticated;
@@ -776,13 +1012,16 @@ begin
     'public.save_attendance(uuid, date, text, text)',
     'public.attendance_sheet(date, date)',
     'public.payroll_preview(date, date)',
-    'public.report_management(date, date)'
+    'public.report_management(date, date)',
+    'public.create_expense_obligation(uuid, jsonb)',
+    'public.pay_expense_obligation(uuid, uuid, uuid, uuid, text)',
+    'public.void_expense_obligation(uuid, text)'
   ] loop
     execute format('revoke execute on function %s from public, anon', f);
     execute format('grant execute on function %s to authenticated, service_role', f);
   end loop;
   if exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
-    alter publication supabase_realtime add table public.staff_attendance;
+    alter publication supabase_realtime add table public.staff_attendance, public.expense_obligations;
   end if;
 end;
 $$;

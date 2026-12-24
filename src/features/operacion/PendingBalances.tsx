@@ -13,7 +13,7 @@ export function PendingBalances() {
     { to: '/ventas', label: 'Atenciones por cobrar', value: String(pending.uncollectedVisits) },
     { to: '/compras', label: 'Por pagar a proveedores', value: formatCurrency(pending.payables) },
     { to: '/planilla', label: 'Salarios por pagar', value: formatCurrency(pending.salaries) },
-    { to: '/planilla', label: 'Adelantos por descontar', value: formatCurrency(pending.advances) },
+    { to: '/gastos', label: 'Gastos pendientes de pago', value: formatCurrency(pending.obligations) },
   ]
   return (
     <Card className="grid grid-cols-2 gap-px overflow-hidden bg-line p-0 lg:grid-cols-4">

@@ -22,12 +22,14 @@ import type {
   CashSummary,
   Denomination,
   Expense,
+  ExpenseObligation,
   PayrollLine,
   PayrollPreviewRow,
   PayrollRun,
   Purchase,
   Supplier,
 } from '@/types/operations'
+import { WITHHOLDING_CATEGORY } from '@/types/operations'
 import { AppError } from './errors'
 import type { OperationsGateway } from './gateway'
 import { clinicDateKey } from '@/lib/format'
@@ -39,6 +41,14 @@ interface QaExpense extends Omit<Expense, 'branchName' | 'paymentMethodName' | '
   voidSessionId: string | null
   fingerprint: string
   requestId: string
+}
+interface QaObligation extends Omit<ExpenseObligation, 'amount'> {
+  amount: number
+  supplierId: string | null
+  expenseId: string | null
+  voidReason: string | null
+  requestId: string
+  fingerprint: string
 }
 interface QaPurchasePayment {
   id: string
@@ -96,7 +106,7 @@ interface QaAttempt extends CashCountAttempt {
 }
 interface QaAlert {
   sessionId: string
-  kind: 'faltante' | 'sobrante'
+  kind: CashAlert['kind']
   amount: number
   status: CashAlert['status']
   detail: string | null
@@ -173,6 +183,7 @@ export interface QaOperationsState {
   /** Comisión liquidada → línea de planilla. */
   settled: Record<string, string>
   attendance?: QaAttendance[]
+  obligations?: QaObligation[]
 }
 
 export function emptyOperations(): QaOperationsState {
@@ -583,6 +594,93 @@ export function createQaOperations(
         e!.status = 'anulado'
         e!.voidReason = reason.trim()
         e!.voidSessionId = e!.sessionId ? cashLink(e!.branchId, e!.paymentMethodId) : null
+        for (const ob of obligations())
+          if (ob.expenseId === e!.id) Object.assign(ob, { status: 'pendiente', expenseId: null })
+      })
+    },
+
+    async expenseObligations() {
+      await io.guard()
+      need('finance.read')
+      return obligations()
+        .filter((x) => x.status === 'pendiente')
+        .sort((a, b) => a.businessDate.localeCompare(b.businessDate))
+        .map((x) => ({
+          id: x.id,
+          number: x.number,
+          businessDate: x.businessDate,
+          dueDate: x.dueDate,
+          category: x.category,
+          description: x.description,
+          amount: money(x.amount),
+          status: x.status,
+        }))
+    },
+    async createExpenseObligation(input) {
+      await io.guard()
+      need('finance.write')
+      return tx(() => {
+        const fp = stable({ ...input, requestId: undefined })
+        const existing = idempotent(obligations(), input.requestId, fp)
+        if (existing) return existing
+        const date = input.businessDate ?? io.today()
+        notFuture(date)
+        if (input.dueDate && input.dueDate < date) fail('El vencimiento no puede ser anterior a la fecha del gasto.')
+        if (!input.category.trim() || !input.description.trim()) fail('Indique la categoría y describa el gasto.')
+        if (!isMoney(input.amount) || input.amount <= 0) fail('Indique un monto válido.')
+        const id = io.newId()
+        obligations().push({
+          id,
+          number: nextNumber('obligacion', 'OB'),
+          businessDate: date,
+          dueDate: input.dueDate ?? null,
+          category: input.category.trim(),
+          description: input.description.trim(),
+          amount: input.amount,
+          status: 'pendiente',
+          supplierId: input.supplierId ?? null,
+          expenseId: null,
+          voidReason: null,
+          requestId: input.requestId,
+          fingerprint: fp,
+        })
+        return id
+      })
+    },
+    async payExpenseObligation(input) {
+      await io.guard()
+      const ob = obligations().find((x) => x.id === input.obligationId)
+      if (!ob) fail('No se encontró la obligación.')
+      const paid = o().expenses.find((e) => e.id === ob!.expenseId)
+      if (paid && paid.requestId === input.requestId) return paid.id
+      if (ob!.status !== 'pendiente') fail('La obligación ya no está pendiente.')
+      const id = await gateway.recordExpense({
+        requestId: input.requestId,
+        branchId: input.branchId,
+        businessDate: io.today(),
+        category: ob!.category,
+        description: `${ob!.description} (${ob!.number})`,
+        amount: ob!.amount,
+        paymentMethodId: input.paymentMethodId,
+        reference: input.reference ?? null,
+        supplierId: ob!.supplierId,
+      })
+      return tx(() => {
+        const target = obligations().find((x) => x.id === input.obligationId)!
+        Object.assign(target, { status: 'pagada', expenseId: id })
+        return id
+      })
+    },
+    async voidExpenseObligation(obligationId, reason) {
+      await io.guard()
+      need('finance.write')
+      tx(() => {
+        const ob = obligations().find((x) => x.id === obligationId)
+        if (!ob) fail('No se encontró la obligación.')
+        if (ob!.status === 'anulada') return
+        if (ob!.status === 'pagada') fail('La obligación ya se pagó: anule primero el gasto.')
+        if (reason.trim().length < 5) fail('Indique el motivo de la anulación (mínimo 5 caracteres).')
+        Object.assign(ob!, { status: 'anulada', voidReason: reason.trim() })
       })
     },
 
@@ -915,7 +1013,7 @@ export function createQaOperations(
         const alert = alerts().find((a) => a.sessionId === s!.id)
         let status: CashCountResult['status']
         if (diff !== 0) {
-          const kind = diff < 0 ? 'faltante' : 'sobrante'
+          const kind = expected < 0 ? 'inconsistencia' : diff < 0 ? 'faltante' : 'sobrante'
           if (!alert) {
             alerts().push({
               sessionId: s!.id,
@@ -1226,11 +1324,13 @@ export function createQaOperations(
           const extras = l.extras ?? 0
           const bonus = l.bonus ?? 0
           const other = l.otherDeductions ?? 0
+          const inss = l.inss ?? 0
+          const ir = l.ir ?? 0
           const adv = l.advanceDeduction ?? 0
           if (bonus > 0 && !l.bonusNote?.trim()) {
             fail(`Revise los importes de ${staff!.fullName}: los bonos requieren concepto.`)
           }
-          if (![extras, bonus, other, adv].every((n) => isMoney(n) && n >= 0))
+          if (![extras, bonus, other, adv, inss, ir].every((n) => isMoney(n) && n >= 0))
             fail(`Importes inválidos para ${staff!.fullName}.`)
           if ((extras > 0 && !l.extrasNote?.trim()) || (other > 0 && !l.otherDeductionsNote?.trim())) {
             fail(`Revise los importes de ${staff!.fullName}: los extras y otras deducciones requieren concepto.`)
@@ -1251,7 +1351,7 @@ export function createQaOperations(
           }
           const ordinary = round2((comp!.monthly! / comp!.divisor) * l.days)
           const lineGross = round2(ordinary + commissionsTotal + extras + bonus)
-          const net = round2(lineGross - adv - other)
+          const net = round2(lineGross - adv - other - inss - ir)
           if (net < 0) fail(`El neto de ${staff!.fullName} sería negativo: reduzca las deducciones.`)
           const lineId = io.newId()
           let left = adv
@@ -1283,10 +1383,12 @@ export function createQaOperations(
             bonusNote: l.bonusNote?.trim() || null,
             attendance: attendanceCounts(staff!, start, end),
             advancesAmount: money(adv),
+            inssAmount: money(inss),
+            irAmount: money(ir),
             otherDeductions: money(other),
             otherDeductionsNote: l.otherDeductionsNote?.trim() || null,
             grossAmount: money(lineGross),
-            deductionsAmount: money(adv + other),
+            deductionsAmount: money(adv + other + inss + ir),
             netAmount: money(net),
             voided: false,
             advanceDeductions: deductions,
@@ -1294,7 +1396,7 @@ export function createQaOperations(
           })
           for (const c of commissions) o().settled[c.id] = lineId
           gross += lineGross
-          ded += adv + other
+          ded += adv + other + inss + ir
         }
         run.grossTotal = money(gross)
         run.deductionsTotal = money(ded)
@@ -1473,7 +1575,9 @@ export function createQaOperations(
         suppliesCost: total(used.map((m) => -m.quantity * (m.unitCost ?? 0))),
         expenses: total(
           o()
-            .expenses.filter((e) => e.status === 'registrado' && within(e.businessDate))
+            .expenses.filter(
+              (e) => e.status === 'registrado' && within(e.businessDate) && e.category !== WITHHOLDING_CATEGORY,
+            )
             .map((e) => e.amount),
         ),
         salaries: total(
@@ -1517,8 +1621,26 @@ export function createQaOperations(
             (a) =>
               a.status === 'finalizada' && !sales.some((s) => s.appointmentId === a.id && s.status === 'confirmada'),
           ).length,
+        obligations: total(
+          obligations()
+            .filter((x) => x.status === 'pendiente')
+            .map((x) => x.amount),
+        ),
+        withholdings: money(
+          Math.max(
+            0,
+            lines.reduce((s, l) => s + Number(l.inssAmount ?? 0) + Number(l.irAmount ?? 0), 0) -
+              o()
+                .expenses.filter((e) => e.status === 'registrado' && e.category === WITHHOLDING_CATEGORY)
+                .reduce((s, e) => s + e.amount, 0),
+          ),
+        ),
       },
     }
+  }
+
+  function obligations() {
+    return (o().obligations ??= [])
   }
 
   function pay(

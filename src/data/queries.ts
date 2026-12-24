@@ -392,6 +392,11 @@ export function useExpenses(query: { from: string; to: string }) {
   return useQuery({ queryKey: ops('expenses', query), queryFn: () => g.operations.expenses(query) })
 }
 
+export function useExpenseObligations() {
+  const g = useGateway()
+  return useQuery({ queryKey: ops('obligations'), queryFn: () => g.operations.expenseObligations() })
+}
+
 export function usePurchases(query: { from: string; to: string }) {
   const g = useGateway()
   return useQuery({ queryKey: ops('purchases', query), queryFn: () => g.operations.purchases(query) })

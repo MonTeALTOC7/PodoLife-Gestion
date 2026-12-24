@@ -9,6 +9,7 @@ import type {
   CashSummary,
   Denomination,
   Expense,
+  ExpenseObligation,
   PayrollLine,
   PayrollPreviewRow,
   PayrollRun,
@@ -149,6 +150,58 @@ export function createSupabaseOperations(client: SupabaseClient): OperationsGate
     },
     async voidExpense(id, reason) {
       await run(client.rpc('void_expense', { p_id: id, p_reason: reason }))
+    },
+
+    async expenseObligations() {
+      const rows = await run<Row[]>(
+        client
+          .from('expense_obligations')
+          .select('id, number, business_date, due_date, category, description, amount, status')
+          .eq('status', 'pendiente')
+          .order('business_date')
+          .limit(500),
+      )
+      return rows.map(
+        (r): ExpenseObligation => ({
+          id: r.id as string,
+          number: r.number as string,
+          businessDate: r.business_date as string,
+          dueDate: str(r.due_date),
+          category: r.category as string,
+          description: r.description as string,
+          amount: num(r.amount),
+          status: r.status as ExpenseObligation['status'],
+        }),
+      )
+    },
+    async createExpenseObligation(input) {
+      return run<string>(
+        client.rpc('create_expense_obligation', {
+          p_request_id: input.requestId,
+          p: {
+            business_date: input.businessDate ?? null,
+            due_date: input.dueDate ?? null,
+            category: input.category,
+            description: input.description,
+            amount: input.amount,
+            supplier_id: input.supplierId ?? null,
+          },
+        }),
+      )
+    },
+    async payExpenseObligation(input) {
+      return run<string>(
+        client.rpc('pay_expense_obligation', {
+          p_request_id: input.requestId,
+          p_id: input.obligationId,
+          p_payment_method_id: input.paymentMethodId,
+          p_branch_id: input.branchId,
+          p_reference: input.reference ?? null,
+        }),
+      )
+    },
+    async voidExpenseObligation(id, reason) {
+      await run(client.rpc('void_expense_obligation', { p_id: id, p_reason: reason }))
     },
 
     async purchases({ from, to }) {
@@ -498,6 +551,8 @@ export function createSupabaseOperations(client: SupabaseClient): OperationsGate
               extras_note: l.extrasNote ?? null,
               bonus: l.bonus ?? 0,
               bonus_note: l.bonusNote ?? null,
+              inss: l.inss ?? 0,
+              ir: l.ir ?? 0,
               other_deductions: l.otherDeductions ?? 0,
               other_deductions_note: l.otherDeductionsNote ?? null,
               advance_deduction: l.advanceDeduction ?? 0,
@@ -558,6 +613,8 @@ export function createSupabaseOperations(client: SupabaseClient): OperationsGate
                 bonusNote: str(l.bonus_note),
                 attendance: (l.attendance as PayrollLine['attendance']) ?? null,
                 advancesAmount: num(l.advances_amount),
+                inssAmount: num(l.inss_amount ?? 0),
+                irAmount: num(l.ir_amount ?? 0),
                 otherDeductions: num(l.other_deductions),
                 otherDeductionsNote: str(l.other_deductions_note),
                 grossAmount: num(l.gross_amount),
@@ -621,6 +678,8 @@ export function createSupabaseOperations(client: SupabaseClient): OperationsGate
           advances: num(p.advances),
           commissions: num(p.commissions),
           uncollectedVisits: Number(p.uncollected_visits),
+          obligations: num(p.obligations),
+          withholdings: num(p.withholdings),
         },
       }
     },

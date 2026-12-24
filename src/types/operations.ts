@@ -53,6 +53,39 @@ export interface ExpenseInput {
   supplierId?: string | null
 }
 
+/** Categoría de gasto para enterar lo retenido en planilla: no vuelve a contar como gasto. */
+export const WITHHOLDING_CATEGORY = 'Retenciones de planilla (INSS/IR)'
+
+/** Gasto reconocido y todavía sin pagar: no mueve dinero hasta que se paga. */
+export interface ExpenseObligation {
+  id: string
+  number: string
+  businessDate: string
+  dueDate: string | null
+  category: string
+  description: string
+  amount: string
+  status: 'pendiente' | 'pagada' | 'anulada'
+}
+
+export interface ExpenseObligationInput {
+  requestId: string
+  businessDate?: string
+  dueDate?: string | null
+  category: string
+  description: string
+  amount: number
+  supplierId?: string | null
+}
+
+export interface ObligationPaymentInput {
+  requestId: string
+  obligationId: string
+  paymentMethodId: string
+  branchId: string
+  reference?: string | null
+}
+
 export interface PurchaseLine {
   lineNo: number
   itemId: string
@@ -201,7 +234,8 @@ export interface CashCountAttempt {
 export interface CashAlert {
   sessionId: string
   number: string
-  kind: 'faltante' | 'sobrante'
+  /** «inconsistencia»: el saldo calculado era negativo; no es dinero que sobra. */
+  kind: 'faltante' | 'sobrante' | 'inconsistencia'
   amount: string
   status: 'pendiente' | 'autorizada' | 'resuelta'
   createdAt: string
@@ -336,6 +370,10 @@ export interface ManagementReport {
     advances: string
     commissions: string
     uncollectedVisits: number
+    /** Gastos reconocidos sin pagar. */
+    obligations: string
+    /** INSS/IR retenidos y todavía no enterados. */
+    withholdings: string
   }
 }
 
@@ -349,6 +387,8 @@ export interface PayrollLineInput {
   otherDeductions?: number
   otherDeductionsNote?: string | null
   advanceDeduction?: number
+  inss?: number
+  ir?: number
 }
 
 export interface PayrollInput {
@@ -380,6 +420,8 @@ export interface PayrollLine {
   /** Asistencia al aprobar; null en planillas anteriores. */
   attendance: AttendanceCounts | null
   advancesAmount: string
+  inssAmount: string
+  irAmount: string
   otherDeductions: string
   otherDeductionsNote: string | null
   grossAmount: string

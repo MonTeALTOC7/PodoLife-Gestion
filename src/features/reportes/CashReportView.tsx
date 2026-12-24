@@ -22,7 +22,14 @@ const columns: ReportColumn<CashSession>[] = [
   { header: 'Diferencia', value: (r) => r.difference, type: 'money' },
   {
     header: 'Cierre tipo',
-    value: (r) => (r.closeKind === 'excepcional' ? 'Excepcional' : r.status === 'cerrada' ? 'Normal' : ''),
+    value: (r) =>
+      Number(r.expectedCash ?? 0) < 0
+        ? 'Inconsistencia'
+        : r.closeKind === 'excepcional'
+          ? 'Excepcional'
+          : r.status === 'cerrada'
+            ? 'Normal'
+            : '',
   },
 ]
 

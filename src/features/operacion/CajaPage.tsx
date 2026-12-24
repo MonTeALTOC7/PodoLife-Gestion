@@ -164,7 +164,13 @@ export function CajaPage() {
                     key: 'd',
                     header: 'Diferencia',
                     className: 'text-right',
-                    cell: (r) => <DifferenceBadge value={r.difference} exceptional={r.closeKind === 'excepcional'} />,
+                    cell: (r) => (
+                      <DifferenceBadge
+                        value={r.difference}
+                        expected={r.expectedCash}
+                        exceptional={r.closeKind === 'excepcional'}
+                      />
+                    ),
                   },
                 ]}
               />
@@ -178,19 +184,38 @@ export function CajaPage() {
   )
 }
 
-function DifferenceBadge({ value, exceptional }: { value: string | null; exceptional?: boolean }) {
+/**
+ * Cómo se llama una diferencia. Con un saldo calculado negativo se registró salir más dinero del que
+ * había: es un problema de registros, no efectivo que sobra al contarlo.
+ */
+function differenceLabel(difference: number, expectedCash: number) {
+  if (expectedCash < 0) return 'Inconsistencia'
+  return difference < 0 ? 'Faltante' : 'Sobrante'
+}
+
+function DifferenceBadge({
+  value,
+  expected,
+  exceptional,
+}: {
+  value: string | null
+  expected?: string | null
+  exceptional?: boolean
+}) {
   const n = Number(value ?? 0)
   if (n === 0) return <Badge tone="success">Cuadra</Badge>
+  const exp = Number(expected ?? 0)
   return (
     <span className="inline-flex flex-wrap items-center justify-end gap-1">
-      <Badge tone={n < 0 ? 'danger' : 'warning'}>
-        {n < 0 ? 'Faltante ' : 'Sobrante '}
-        {formatCurrency(Math.abs(n))}
+      <Badge tone={n < 0 || exp < 0 ? 'danger' : 'warning'}>
+        {differenceLabel(n, exp)} {formatCurrency(Math.abs(n))}
       </Badge>
       {exceptional && <Badge tone="brand">Cierre excepcional</Badge>}
     </span>
   )
 }
+
+const ALERT_LABEL = { faltante: 'Faltante', sobrante: 'Sobrante', inconsistencia: 'Inconsistencia de registros' }
 
 /** Alertas persistentes para quien autoriza: cajas con diferencia pendiente de resolver. */
 export function CashAlertsBanner({ onReview }: { onReview?: (sessionId: string) => void }) {
@@ -211,7 +236,7 @@ export function CashAlertsBanner({ onReview }: { onReview?: (sessionId: string) 
         {rows.map((a) => (
           <li key={a.sessionId} className="flex flex-wrap items-center justify-between gap-2 text-sm">
             <span>
-              <strong>{a.number}</strong> · {a.kind === 'faltante' ? 'Faltante' : 'Sobrante'}{' '}
+              <strong>{a.number}</strong> · {ALERT_LABEL[a.kind]}{' '}
               <strong className="tabular-nums">{formatCurrency(Math.abs(Number(a.amount)))}</strong>
               {a.detail ? <span className="text-ink-600"> · {a.detail}</span> : null}
             </span>
@@ -305,8 +330,15 @@ function SummaryView({ summary }: { summary: CashSummary }) {
     { label: 'Egresos en efectivo', value: summary.cashOut },
     { label: 'Efectivo disponible (esperado)', value: summary.expectedCash, strong: true },
   ]
+  const expected = Number(summary.expectedCash)
   return (
     <div className="flex flex-col gap-4 p-5">
+      {expected < 0 && (
+        <Alert tone="danger" title={`Inconsistencia financiera: el saldo calculado es ${formatCurrency(expected)}`}>
+          Hay salidas registradas por más dinero del que había en la caja. No es un sobrante: revise los movimientos. Si
+          entró dinero que no se anotó, regístrelo como ingreso indicando su origen real.
+        </Alert>
+      )}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         {tiles.map((t) => (
           <div
@@ -735,7 +767,7 @@ function CloseDialog({
         {pending && (
           <Alert
             tone="danger"
-            title={`${Number(last!.difference) < 0 ? 'Faltante' : 'Sobrante'} de ${formatCurrency(Math.abs(Number(last!.difference)))}: la caja no se puede cerrar de forma normal`}
+            title={`${differenceLabel(Number(last!.difference), expected)} de ${formatCurrency(Math.abs(Number(last!.difference)))}: la caja no se puede cerrar de forma normal`}
           >
             <p className="mt-1 text-sm">Justificación del responsable: «{last!.justification}»</p>
             <p className="mt-1 text-sm">
@@ -814,7 +846,7 @@ function CloseDialog({
             </label>
             {diff !== null && (
               <p className="text-sm">
-                Diferencia con lo esperado: <DifferenceBadge value={String(diff)} />
+                Diferencia con lo esperado: <DifferenceBadge value={String(diff)} expected={summary.expectedCash} />
               </p>
             )}
             {isRecount && diff !== null && diff !== 0 && (
@@ -865,7 +897,7 @@ function AttemptsList({ attempts }: { attempts: CashCountAttempt[] }) {
               <span className="font-medium">
                 Conteo {a.attemptNo}: <span className="tabular-nums">{formatCurrency(a.countedCash)}</span>
               </span>
-              <DifferenceBadge value={a.difference} />
+              <DifferenceBadge value={a.difference} expected={a.expectedCash} />
             </div>
             <p className="text-xs text-ink-600">
               {a.countedBy ?? '—'} · {formatDateTime(a.countedAt)}
@@ -940,7 +972,7 @@ function CashReport({ session }: { session: CashSession }) {
   const detail = useCashDetail(session.id)
   const info: CashSessionDetail | undefined = detail.data
   const difference = Number(session.difference ?? 0)
-  const kindLabel = difference === 0 ? 'Cuadrada' : difference < 0 ? 'Faltante' : 'Sobrante'
+  const kindLabel = difference === 0 ? 'Cuadrada' : differenceLabel(difference, Number(session.expectedCash ?? 0))
   return (
     <PrintDocument
       title="Arqueo de caja"

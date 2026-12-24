@@ -32,6 +32,8 @@ const pendingLines = (p: ManagementReport['pending']): Line[] => [
   { concept: 'Salarios por pagar', amount: p.salaries },
   { concept: 'Adelantos por descontar (a favor de la clínica)', amount: p.advances },
   { concept: 'Comisiones aún no liquidadas', amount: p.commissions },
+  { concept: 'Gastos pendientes de pago', amount: p.obligations },
+  { concept: 'INSS e IR retenidos por enterar', amount: p.withholdings },
 ]
 
 /** Resultado generado, dinero que se movió y saldos pendientes: tres cosas distintas. */
@@ -57,10 +59,12 @@ export function ManagementReportView({ from, to }: { from: string; to: string })
         ]
         const note = (
           <p className="text-xs text-ink-600">
-            El resultado operativo resta a las ventas el costo de lo vendido y de los insumos usados, los gastos, los
-            salarios de planillas cuyo período termina en estas fechas y las comisiones. Las compras no se restan: son
-            inventario hasta que se venden o se usan. No incluye impuestos, depreciación ni deducciones de ley. Aportes
-            y retiros del propietario mueven dinero, pero no son ingresos ni gastos.
+            El resultado operativo es una utilidad estimada, no contable ni fiscal: resta a las ventas el costo de lo
+            vendido y de los insumos usados, los gastos pagados, los salarios completos (antes de INSS e IR) de
+            planillas cuyo período termina en estas fechas y las comisiones. No incluye aportes patronales, impuestos ni
+            depreciación. Las compras no se restan: son inventario hasta que se venden o se usan. Aportes y retiros del
+            propietario mueven dinero, pero no son ingresos ni gastos; los gastos pendientes figuran en cuentas
+            pendientes.
           </p>
         )
         const warning = incomplete && (

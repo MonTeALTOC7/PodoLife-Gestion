@@ -14,6 +14,9 @@ import type {
   CashSummary,
   Expense,
   ExpenseInput,
+  ExpenseObligation,
+  ExpenseObligationInput,
+  ObligationPaymentInput,
   PayrollInput,
   PayrollPaymentInput,
   PayrollPreviewRow,
@@ -255,6 +258,11 @@ export interface OperationsGateway {
   expenses(query: { from: string; to: string }): Promise<Expense[]>
   recordExpense(input: ExpenseInput): Promise<string>
   voidExpense(id: string, reason: string): Promise<void>
+  /** Obligaciones pendientes de pago. */
+  expenseObligations(): Promise<ExpenseObligation[]>
+  createExpenseObligation(input: ExpenseObligationInput): Promise<string>
+  payExpenseObligation(input: ObligationPaymentInput): Promise<string>
+  voidExpenseObligation(id: string, reason: string): Promise<void>
   purchases(query: { from: string; to: string }): Promise<Purchase[]>
   recordPurchase(input: PurchaseInput): Promise<string>
   payPurchase(input: PurchasePaymentInput): Promise<string>
