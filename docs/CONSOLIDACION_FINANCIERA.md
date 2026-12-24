@@ -1,7 +1,7 @@
 # Consolidación financiera y operativa
 
 Cambios preparados para una sola publicación. **Nada de esto está aplicado en producción**: la migración
-`20261226000100_fondos_asistencia_reportes.sql`, la publicación del sitio y la carga de demostración
+`20261226000100_fondos_asistencia_reportes.sql`, la publicación del sitio y la carga de existencias de prueba
 requieren autorización.
 
 ## 1. Control de fondos
@@ -81,32 +81,24 @@ gasto. `concurrencia_caja.sh` comprueba que de dos retiros simultáneos solo ent
 - Costos y precios de productos que la clínica aún no confirmó.
 - Cuentas bancarias que se quieran distinguir.
 
-## 6. Datos de demostración (preparados, sin ejecutar)
+## 6. Existencias ficticias de prueba (preparadas, sin ejecutar)
 
-Mecanismo: flujo «Supabase en la nube», acciones `demo-inventario` (solo cuenta), `demo-aplicar` y
-`demo-retirar`. Aplicar y retirar exigen el identificador del proyecto y **respaldo verificado previo**.
-Código: `scripts/demo/`.
+Mecanismo: flujo «Supabase en la nube», acciones `existencias-revisar` (solo cuenta), `existencias-aplicar`
+y `existencias-retirar`. Aplicar y retirar exigen el identificador del proyecto y **respaldo cifrado previo**.
+Código: `scripts/existencias-prueba/`.
 
-| Se crea (todo con «Zona DEMO») | Cantidad |
-| --- | --- |
-| Sucursal / almacenes (vitrina y clínico) | 1 / 2 |
-| Colaboradora con salario ficticio C$9,000 | 1 |
-| Proveedor / paciente | 1 / 1 |
-| Compras al crédito (hasta 8 productos ×10 y 8 insumos ×20, costos ficticios) + abono C$100 | 2 |
-| Consumo de insumos | 1 |
-| Ventas (un servicio y, si hay producto con precio, un producto) | hasta 2 |
-| Gasto C$150, adelanto C$200, planilla de un día con bono C$50 y pago parcial C$100 | 1 de cada uno |
-| Caja: apertura C$2,000, arqueo cuadrado y cierre | 1 |
-
-- **Registros originales modificados: ninguno** (probado en `tests/integration/demo.int.test.ts`). Los
-  productos sin precio solo reciben existencias de demostración; un servicio sin tarifa se cobra a C$500
-  solo en esa venta.
-- Limpieza posterior: `demo-retirar` desactiva almacenes, sucursal, colaboradora y proveedor. El paciente y
-  los movimientos **permanecen**: ventas, gastos, caja, inventario y planilla son historial inmutable y
-  seguirán en los reportes generales. Borrarlos requeriría una intervención de base de datos con
-  autorización aparte.
-- Mientras la sucursal demo esté activa, las pantallas mostrarán el selector de sucursal.
-- Alternativa sin huella en producción: la demostración web con datos ficticios ya existente.
+- Solo productos e insumos activos **sin ningún movimiento**, en el almacén central existente. Si no se puede
+  identificar un único almacén central, se detiene sin escribir.
+- De 1 a 10 unidades por artículo (cantidad fija para cada artículo), **sin costos ni precios**. No crea
+  artículos, sucursales, almacenes, personas, ventas ni gastos. Los artículos por lote se omiten y se cuentan.
+- Un documento por artículo, referencia `PRUEBA-EXISTENCIAS`; repetir no duplica.
+- Cada ejecución guarda la relación exacta (identificadores, cantidades y número de documento) como archivo
+  adjunto del proceso, y puede reconstruirse desde el historial por la referencia.
+- `existencias-retirar` saca lo cargado (referencia `PRUEBA-RETIRO`) solo de los artículos sin otro movimiento.
+  Si hubo ventas, consumos o ingresos, el artículo se informa y se corrige con un ajuste por conteo físico.
+- Los movimientos **no se borran**: quedan en el kárdex. Después de la prueba, el primer conteo real de esos
+  artículos se registra como «ajuste por conteo físico» (no como apertura).
+- Probado en `tests/integration/existencias-prueba.int.test.ts` (base local). No se ejecutó en producción.
 
 ## 7. Función `admin-usuarios`
 

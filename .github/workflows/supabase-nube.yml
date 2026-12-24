@@ -6,8 +6,8 @@ name: Supabase en la nube (manual)
 # Secretos requeridos (Settings → Secrets and variables → Actions, entorno «supabase-nube»):
 #   SUPABASE_ACCESS_TOKEN     token personal de Supabase (gestión del proyecto)
 #   SUPABASE_DB_PASSWORD      contraseña de PostgreSQL del proyecto
-#   PODOLIFE_ADMIN_EMAIL      correo del administrador inicial          (crear-admin y demo-*)
-#   PODOLIFE_ADMIN_PASSWORD   contraseña del administrador inicial      (crear-admin y demo-*)
+#   PODOLIFE_ADMIN_EMAIL      correo del administrador inicial          (crear-admin y existencias-*)
+#   PODOLIFE_ADMIN_PASSWORD   contraseña del administrador inicial      (crear-admin y existencias-*)
 #   PODOLIFE_CARGA_DOCUMENTO_B64  documento normalizado y revisado (salida de --salida), en base64  (carga-inicial)
 #   PODOLIFE_FUENTE_XLSX_B64      alternativa: Excel aprobado en base64 (si cabe en el límite de 48 KB)
 # La clave secreta de servicio NO se guarda: se obtiene en cada ejecución por la API de gestión y se enmascara.
@@ -27,9 +27,9 @@ on:
           - configurar-auth
           - crear-admin
           - carga-inicial
-          - demo-inventario
-          - demo-aplicar
-          - demo-retirar
+          - existencias-revisar
+          - existencias-aplicar
+          - existencias-retirar
       confirmar:
         description: Para acciones que escriben, escriba el identificador del proyecto (ahovrulqrbrsrwsflqfs)
         required: false
@@ -51,11 +51,11 @@ env:
   SUPABASE_URL: https://ahovrulqrbrsrwsflqfs.supabase.co
 
 jobs:
-  # Antes de aplicar migraciones o de escribir datos de demostración se guarda un respaldo cifrado;
+  # Antes de aplicar migraciones o de escribir existencias de prueba se guarda un respaldo cifrado;
   # si falla, no se continúa.
   respaldo:
     if: >-
-      contains(fromJSON('["aplicar-migraciones","demo-aplicar","demo-retirar"]'), inputs.accion) &&
+      contains(fromJSON('["aplicar-migraciones","existencias-aplicar","existencias-retirar"]'), inputs.accion) &&
       inputs.confirmar == 'ahovrulqrbrsrwsflqfs'
     uses: ./.github/workflows/respaldo.yml
     secrets: inherit
@@ -68,7 +68,7 @@ jobs:
     needs: respaldo
     if: >-
       ${{ !cancelled() && (needs.respaldo.result == 'success' || (needs.respaldo.result == 'skipped' &&
-      !contains(fromJSON('["aplicar-migraciones","demo-aplicar","demo-retirar"]'), inputs.accion))) }}
+      !contains(fromJSON('["aplicar-migraciones","existencias-aplicar","existencias-retirar"]'), inputs.accion))) }}
     runs-on: ubuntu-24.04
     environment: supabase-nube
     timeout-minutes: 20
@@ -197,10 +197,10 @@ jobs:
           # El resumen final solo contiene conteos por entidad.
           sed -n '/^Plan de carga inicial/,/^Incidencias/p; /^Carga aplicada/,$p' "$dir/salida.log"
 
-      # Datos ficticios identificables («Zona DEMO»). Los movimientos no se pueden borrar después:
-      # ejecutar «demo-aplicar» solo con autorización expresa (ver docs/CONSOLIDACION_FINANCIERA.md).
-      - name: Datos de demostración (solo cantidades en el registro)
-        if: startsWith(inputs.accion, 'demo-')
+      # Existencias ficticias identificables (referencia «PRUEBA-EXISTENCIAS»). Los movimientos no se
+      # borran: «existencias-aplicar» solo con autorización expresa (ver docs/CONSOLIDACION_FINANCIERA.md).
+      - name: Existencias de prueba (solo cantidades en el registro)
+        if: startsWith(inputs.accion, 'existencias-')
         env:
           ACCION: ${{ inputs.accion }}
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
@@ -211,4 +211,14 @@ jobs:
             "https://api.supabase.com/v1/projects/$PROJECT_REF/api-keys")"
           key="$(printf '%s' "$keys" | jq -r '([.[] | select(.type == "publishable")][0].api_key) // ([.[] | select(.name == "anon")][0].api_key) // empty')"
           if [ -z "$key" ]; then echo "::error::No se obtuvo la clave publicable."; exit 1; fi
-          SUPABASE_PUBLISHABLE_KEY="$key" node scripts/demo/run.ts --destino nube --accion "${ACCION#demo-}"
+          SUPABASE_PUBLISHABLE_KEY="$key" node scripts/existencias-prueba/run.ts --destino nube \
+            --accion "${ACCION#existencias-}" --relacion "$RUNNER_TEMP/existencias-prueba.json"
+
+      # Solo identificadores internos, cantidades y números de documento: sin nombres ni montos.
+      - name: Guardar la relación de movimientos de prueba
+        if: startsWith(inputs.accion, 'existencias-')
+        uses: actions/upload-artifact@v4
+        with:
+          name: relacion-existencias-prueba
+          path: ${{ runner.temp }}/existencias-prueba.json
+          retention-days: 90

@@ -1,12 +1,15 @@
 /**
- * Ejecutor de la carga de demostración. Ingresa como la administradora (las operaciones exigen una
+ * Ejecutor de la carga de existencias de prueba. Ingresa como la administradora (las operaciones exigen una
  * persona autenticada) y solo admite la pila local o el proyecto oficial de Podo Life.
  *
- *   node scripts/demo/run.ts --destino local|nube [--accion inventario|aplicar|retirar]
+ *   node scripts/existencias-prueba/run.ts --destino local|nube [--accion revisar|aplicar|retirar]
+ *        [--relacion <archivo.json>]
  *
  * Variables: SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, PODOLIFE_ADMIN_EMAIL, PODOLIFE_ADMIN_PASSWORD.
- * Solo imprime cantidades: nunca nombres, montos ni claves.
+ * Solo imprime cantidades: nunca nombres, montos ni claves. La relación de lo cargado contiene
+ * identificadores internos, cantidades y números de documento.
  */
+import { writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { runnerImport } from 'vite'
@@ -15,12 +18,16 @@ import type * as Carga from './carga.ts'
 import { EXPECTED_PROJECT_REF, parseDestino } from '../supabase/target.ts'
 
 const { values } = parseArgs({
-  options: { destino: { type: 'string' }, accion: { type: 'string', default: 'inventario' } },
+  options: {
+    destino: { type: 'string' },
+    accion: { type: 'string', default: 'revisar' },
+    relacion: { type: 'string' },
+  },
 })
 const destino = parseDestino(values.destino)
 const action = values.accion
-if (action !== 'inventario' && action !== 'aplicar' && action !== 'retirar')
-  throw new Error('--accion debe ser inventario, aplicar o retirar.')
+if (action !== 'revisar' && action !== 'aplicar' && action !== 'retirar')
+  throw new Error('--accion debe ser revisar, aplicar o retirar.')
 
 const { SUPABASE_URL: url = '', SUPABASE_PUBLISHABLE_KEY: publishableKey = '' } = process.env
 const { PODOLIFE_ADMIN_EMAIL: email = '', PODOLIFE_ADMIN_PASSWORD: password = '' } = process.env
@@ -36,18 +43,19 @@ const load = async <T>(id: string) =>
   (await runnerImport<T>(id, { root, resolve: { alias: { '@': `${root}src` } }, configFile: false })).module
 
 const { createSupabaseGateway } = await load<typeof Gateway>('/src/data/supabase-gateway.ts')
-const demo = await load<typeof Carga>('/scripts/demo/carga.ts')
+const carga = await load<typeof Carga>('/scripts/existencias-prueba/carga.ts')
 
 const gateway = createSupabaseGateway({ url, publishableKey })
 await gateway.auth.signIn(email, password)
 try {
   const result =
-    action === 'inventario'
-      ? await demo.inventory(gateway)
+    action === 'revisar'
+      ? await carga.preview(gateway)
       : action === 'aplicar'
-        ? await demo.apply(gateway)
-        : await demo.retire(gateway)
-  console.log(JSON.stringify(result, null, 2))
+        ? await carga.apply(gateway)
+        : await carga.undo(gateway)
+  if (values.relacion) writeFileSync(values.relacion, JSON.stringify(await carga.manifest(gateway), null, 2))
+  console.log(JSON.stringify({ ...result, itemIdsToCount: undefined }, null, 2))
 } finally {
   await gateway.auth.signOut()
 }
