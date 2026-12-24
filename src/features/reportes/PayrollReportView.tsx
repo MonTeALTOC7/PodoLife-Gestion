@@ -49,9 +49,9 @@ export function PayrollReportView({ from, to }: { from: string; to: string }) {
         ]
         const kpis = [
           { label: 'Devengado', value: formatCurrency(sum((r) => r.grossAmount)) },
-          { label: 'Neto', value: formatCurrency(totals[8] as number), strong: true },
-          { label: 'Pagado', value: formatCurrency(totals[9] as number) },
-          { label: 'Pendiente', value: formatCurrency(totals[10] as number) },
+          { label: 'Neto', value: formatCurrency(sum((r) => r.netAmount)), strong: true },
+          { label: 'Pagado', value: formatCurrency(sum((r) => r.paid)) },
+          { label: 'Pendiente', value: formatCurrency(sum((r) => r.pending)) },
         ]
         const table = (
           <ReportTable

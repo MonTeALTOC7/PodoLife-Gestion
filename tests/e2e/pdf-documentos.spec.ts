@@ -206,7 +206,28 @@ test('colilla y reportes: Carta, importes completos y paginación', async ({ pag
     await page.getByRole('button', { name: 'Imprimir o PDF' }).click()
     const report = await audit(page, name)
     expect(report.size, name).toContain('612 x 792')
+    if (name === 'reporte-planilla') {
+      // Los indicadores: Devengado, Neto, Pagado y Pendiente. Neto menos pagado es lo pendiente.
+      const line = report.text.split('\n').find((l) => (l.match(/C\$[\d,.]+/g) ?? []).length === 4)!
+      const [gross, net, paid, pending] = line.match(/C\$[\d,.]+/g)!.map((v) => Number(v.replace(/[C$,]/g, '')))
+      expect(net).toBeGreaterThan(0)
+      expect(net).toBeLessThanOrEqual(gross!)
+      expect(net! - paid!).toBeCloseTo(pending!, 2)
+    }
     expect(report.pages, name).toBeLessThanOrEqual(3)
     expect(report.text, name).toContain(expected)
   }
+
+  await page.emulateMedia({ media: 'screen' })
+  await page.goto('/inventario')
+  await page.getByRole('button', { name: 'Kárdex de Producto demo', exact: true }).filter({ visible: true }).click()
+  await page
+    .getByRole('dialog', { name: 'Kárdex · Producto demo' })
+    .getByRole('button', { name: 'Imprimir o PDF' })
+    .click()
+  const kardex = await audit(page, 'kardex')
+  expect(kardex.size).toContain('612 x 792')
+  expect(kardex.text).toContain('Saldo final')
+  expect(kardex.text, 'datos de la clínica en el encabezado').toContain('Clínica Demo QA')
+  expect(kardex.text).toContain('V-000001')
 })

@@ -971,6 +971,13 @@ function CashReport({ session }: { session: CashSession }) {
   const summary = session.summary
   const detail = useCashDetail(session.id)
   const info: CashSessionDetail | undefined = detail.data
+  // El cierre excepcional copia la justificación a las observaciones: ya figura en los conteos.
+  const shown = new Set((info?.attempts ?? []).map((c) => `Justificación: ${c.justification}`))
+  const notes = (session.notes ?? '')
+    .split('\n')
+    .filter((line) => !shown.has(line))
+    .join('\n')
+    .trim()
   const difference = Number(session.difference ?? 0)
   const kindLabel = difference === 0 ? 'Cuadrada' : differenceLabel(difference, Number(session.expectedCash ?? 0))
   return (
@@ -1025,29 +1032,32 @@ function CashReport({ session }: { session: CashSession }) {
           />
         </section>
       )}
-      {info?.closeKind === 'excepcional' && (
-        <section className="break-inside-avoid rounded-md border-2 border-ink-900 p-3 text-sm">
-          <h3 className="font-semibold text-ink-900">Autorización del cierre excepcional</h3>
-          <p>
-            Autorizó: <strong>{info.authorizedBy ?? '—'}</strong>
-            {info.authorizedAt ? ` · ${formatDateTime(info.authorizedAt)}` : ''}
-          </p>
-          <p className="mt-1">Motivo: {info.exceptionNote}</p>
-          {info.selfAuthorized && (
-            <p className="mt-1 font-semibold">
-              Procedimiento excepcional: autorizó quien participó en el arqueo, por no haber otro administrador.
+      {/* La autorización y las firmas pasan juntas de hoja: las firmas nunca quedan solas. */}
+      <div className="flex break-inside-avoid flex-col gap-4">
+        {info?.closeKind === 'excepcional' && (
+          <section className="break-inside-avoid rounded-md border-2 border-ink-900 p-3 text-sm">
+            <h3 className="font-semibold text-ink-900">Autorización del cierre excepcional</h3>
+            <p>
+              Autorizó: <strong>{info.authorizedBy ?? '—'}</strong>
+              {info.authorizedAt ? ` · ${formatDateTime(info.authorizedAt)}` : ''}
             </p>
-          )}
-          <p className="mt-1 text-xs text-ink-600">
-            La diferencia real queda registrada y no se modifica: {kindLabel.toLowerCase()} de{' '}
-            {formatCurrency(Math.abs(difference))}.
-          </p>
-        </section>
-      )}
-      {session.notes && <p className="text-xs text-ink-700">Observaciones: {session.notes}</p>}
-      <div className="mt-10 grid grid-cols-2 gap-10 text-center text-xs break-inside-avoid text-ink-700">
-        <p className="border-t border-ink-500 pt-1">Entregó</p>
-        <p className="border-t border-ink-500 pt-1">Revisó</p>
+            <p className="mt-1">Motivo: {info.exceptionNote}</p>
+            {info.selfAuthorized && (
+              <p className="mt-1 font-semibold">
+                Procedimiento excepcional: autorizó quien participó en el arqueo, por no haber otro administrador.
+              </p>
+            )}
+            <p className="mt-1 text-xs text-ink-600">
+              La diferencia real queda registrada y no se modifica: {kindLabel.toLowerCase()} de{' '}
+              {formatCurrency(Math.abs(difference))}.
+            </p>
+          </section>
+        )}
+        {notes && <p className="text-xs text-ink-700">Observaciones: {notes}</p>}
+        <div className="mt-6 grid grid-cols-2 gap-10 text-center text-xs break-inside-avoid text-ink-700">
+          <p className="border-t border-ink-500 pt-1">Entregó</p>
+          <p className="border-t border-ink-500 pt-1">Revisó</p>
+        </div>
       </div>
     </PrintDocument>
   )
