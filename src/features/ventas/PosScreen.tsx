@@ -259,7 +259,7 @@ export function PosScreen({
   const problems = [
     ...(discountInvalid ? ['El descuento no es válido.'] : []),
     ...(lines.some((l) => l.kind === 'producto') && !point.warehouse
-      ? ['No hay un almacén de venta activo en la sucursal.']
+      ? ['No hay un almacén activo para vender productos.']
       : []),
     ...cartProblems(ctx),
     ...(unverifiedTariff
@@ -451,6 +451,7 @@ export function PosScreen({
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
+  const units = lines.reduce((a, l) => a + l.quantity, 0)
   const loading = services.isPending || items.isPending || methods.isPending || point.isPending
   const paymentList = effectivePayments(payments, totals.totalCents)
   const split = payments.length > 1
@@ -465,8 +466,8 @@ export function PosScreen({
   if (loading) return <TableSkeleton rows={8} />
   if (!point.branch)
     return (
-      <Alert tone="warning" title="No hay una sucursal activa">
-        Configure al menos una sucursal en Configuración para poder vender.
+      <Alert tone="warning" title="La clínica todavía no está configurada">
+        Falta configurar la sede en Configuración para poder cobrar.
       </Alert>
     )
 
@@ -542,6 +543,9 @@ export function PosScreen({
               const out = e.kind === 'producto' && (e.available === null || e.available <= 0)
               // El precio de un producto es el del catálogo: sin precio vigente no se puede vender.
               const unpriced = e.kind === 'producto' && e.priceCents === null
+              const inCart = lines
+                .filter((l) => l.kind === e.kind && l.refId === e.id)
+                .reduce((a, l) => a + l.quantity, 0)
               return (
                 <li key={`${e.kind}-${e.id}`}>
                   <button
@@ -550,22 +554,27 @@ export function PosScreen({
                     title={unpriced ? 'Defina el precio de venta en Inventario para poder venderlo' : undefined}
                     onClick={() => add(e)}
                     className={cn(
-                      'flex h-full w-full flex-col gap-1 rounded-xl border border-line bg-surface p-3 text-left transition-colors',
-                      'hover:border-teal-500 hover:bg-teal-50/60 disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:border-line disabled:hover:bg-surface',
+                      'relative flex h-full min-h-24 w-full flex-col gap-2 rounded-xl border bg-surface p-3 text-left shadow-sm transition-colors',
+                      inCart > 0 ? 'border-teal-600 bg-teal-50/60' : 'border-line',
+                      'hover:border-teal-500 hover:bg-teal-50/60 active:bg-teal-100/60 disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:border-line disabled:hover:bg-surface',
                     )}
                   >
-                    <span className="flex items-start gap-2">
-                      {e.kind === 'servicio' ? (
-                        <Scissors aria-hidden className="mt-0.5 size-4 shrink-0 text-teal-700" />
-                      ) : (
-                        <Package aria-hidden className="mt-0.5 size-4 shrink-0 text-amber-800" />
-                      )}
+                    <span className="flex items-start gap-2.5">
+                      <span
+                        aria-hidden
+                        className={cn(
+                          'grid size-9 shrink-0 place-items-center rounded-lg',
+                          e.kind === 'servicio' ? 'bg-teal-100 text-teal-800' : 'bg-amber-100 text-amber-800',
+                        )}
+                      >
+                        {e.kind === 'servicio' ? <Scissors className="size-4" /> : <Package className="size-4" />}
+                      </span>
                       <span className="min-w-0 text-sm leading-snug font-medium text-ink-900">{e.name}</span>
                     </span>
-                    <span className="mt-auto flex items-end justify-between gap-2 pt-1">
-                      <span className="text-sm font-semibold text-ink-900 tabular-nums">
+                    <span className="mt-auto flex items-end justify-between gap-2">
+                      <span className="font-display text-base font-semibold text-ink-900 tabular-nums">
                         {e.priceCents === null ? (
-                          <span className="text-xs font-medium text-amber-800">Precio a definir</span>
+                          <span className="font-sans text-xs font-medium text-amber-800">Precio a definir</span>
                         ) : (
                           money(e.priceCents)
                         )}
@@ -576,6 +585,11 @@ export function PosScreen({
                         </span>
                       )}
                     </span>
+                    {inCart > 0 && (
+                      <span className="absolute -top-2 -right-2 rounded-full bg-teal-700 px-2 py-0.5 text-xs font-semibold text-white">
+                        <span className="sr-only">En el cobro: </span>×{inCart}
+                      </span>
+                    )}
                   </button>
                 </li>
               )
@@ -585,9 +599,16 @@ export function PosScreen({
       </Card>
 
       {/* Detalle de cobro */}
-      <Card className="flex flex-col lg:sticky lg:top-20">
+      <Card id="detalle-cobro" className="flex scroll-mt-20 flex-col lg:sticky lg:top-20">
         <div className="flex items-center justify-between gap-2 border-b border-line px-4 py-3">
-          <h2 className="text-base font-semibold text-ink-900">Detalle de cobro</h2>
+          <h2 className="text-base font-semibold text-ink-900">
+            Detalle de cobro
+            {units > 0 && (
+              <span className="ml-2 text-sm font-normal text-ink-500">
+                {units} {units === 1 ? 'artículo' : 'artículos'}
+              </span>
+            )}
+          </h2>
           {lines.length > 0 && (
             <Button variant="ghost" size="sm" icon={<X className="size-4" />} onClick={reset}>
               Limpiar
@@ -851,17 +872,17 @@ export function PosScreen({
             </div>
           )}
 
-          <dl className="grid grid-cols-[1fr_auto] gap-y-1 text-sm tabular-nums">
-            <dt className="text-ink-600">Subtotal</dt>
+          <dl className="grid grid-cols-[1fr_auto] items-baseline gap-y-1 rounded-xl bg-teal-50 px-3 py-2.5 text-sm tabular-nums">
+            <dt className="text-ink-700">Subtotal</dt>
             <dd className="text-right">{money(totals.subtotalCents)}</dd>
             {totals.discountCents > 0 && (
               <>
-                <dt className="text-ink-600">Descuento</dt>
+                <dt className="text-ink-700">Descuento</dt>
                 <dd className="text-right">−{money(totals.discountCents)}</dd>
               </>
             )}
-            <dt className="text-lg font-bold text-ink-900">Total</dt>
-            <dd className="text-right text-lg font-bold text-ink-900" data-testid="pos-total">
+            <dt className="text-base font-bold text-ink-900">Total</dt>
+            <dd className="text-right font-display text-2xl font-bold text-teal-800" data-testid="pos-total">
               {money(totals.totalCents)}
             </dd>
           </dl>
@@ -1028,12 +1049,32 @@ export function PosScreen({
               {paymentList.map((p) => `${methodById.get(p.methodId)?.name ?? ''} ${money(p.amountCents)}`).join(' + ')}
             </p>
           )}
-          <Badge tone="neutral" className="self-center">
-            {point.branch.name}
-            {point.warehouse && lines.some((l) => l.kind === 'producto') ? ` · ${point.warehouse.name}` : ''}
-          </Badge>
+          {(point.branches.length > 1 || point.warehouses.length > 1) && (
+            <Badge tone="neutral" className="self-center">
+              {point.branch.name}
+              {point.warehouse && lines.some((l) => l.kind === 'producto') ? ` · ${point.warehouse.name}` : ''}
+            </Badge>
+          )}
         </div>
       </Card>
+
+      {/* Teléfono y tablet: el total queda a la vista mientras se eligen artículos. */}
+      {lines.length > 0 && (
+        <div className="sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] z-30 -mx-4 flex items-center justify-between gap-3 border-t border-line bg-surface px-4 py-2.5 shadow-lg md:bottom-0 md:-mx-6 md:px-6 lg:hidden">
+          <p className="text-sm text-ink-700">
+            {units} {units === 1 ? 'artículo' : 'artículos'}
+            <span className="block font-display text-lg font-bold text-ink-900 tabular-nums">
+              {money(totals.totalCents)}
+            </span>
+          </p>
+          <Button
+            variant="primary"
+            onClick={() => document.getElementById('detalle-cobro')?.scrollIntoView({ behavior: 'smooth' })}
+          >
+            Ver cobro
+          </Button>
+        </div>
+      )}
     </div>
   )
 }

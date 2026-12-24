@@ -1,4 +1,4 @@
-import { Ban, Printer } from 'lucide-react'
+import { Ban, CircleCheck, Printer, Share2 } from 'lucide-react'
 import { useState } from 'react'
 import { usePrint } from '@/components/print/print-context'
 import { Alert } from '@/components/ui/Alert'
@@ -9,9 +9,11 @@ import { TableSkeleton } from '@/components/ui/Skeleton'
 import { useToast } from '@/components/ui/Toast'
 import { toAppError } from '@/data/errors'
 import { useCommerceAction, useSale, useSettings } from '@/data/queries'
-import type { SaleLine } from '@/types/domain'
+import { formatCurrency } from '@/lib/format'
+import type { Sale, SaleLine } from '@/types/domain'
 import { NextAppointmentOffer } from '../agenda/NextAppointmentOffer'
 import { Receipt } from './Receipt'
+import { receiptText } from './receipt-text'
 
 /** Comprobante de una venta con impresión/PDF y anulación justificada. */
 export function SaleDialog({
@@ -40,6 +42,23 @@ export function SaleDialog({
   const data = sale.data
   const printReceipt = () =>
     data && print(<Receipt sale={data} settings={settings.data} />, `Comprobante ${data.number}`)
+  // Menú de compartir del propio teléfono o computadora; donde no existe, se copia el texto.
+  const share = async () => {
+    if (!data) return
+    const title = `Comprobante ${data.number}`
+    const text = receiptText(data, settings.data)
+    try {
+      if (typeof navigator.share === 'function') await navigator.share({ title, text })
+      else {
+        await navigator.clipboard.writeText(text)
+        toast.success('Comprobante copiado', 'Péguelo en el mensaje que vaya a enviar.')
+      }
+    } catch (e) {
+      // Cerrar el menú de compartir no es un error.
+      if (!(e instanceof DOMException && e.name === 'AbortError'))
+        toast.error('No se pudo compartir', 'Use «Imprimir o PDF» y envíe el archivo.')
+    }
+  }
 
   return (
     <Dialog
@@ -47,7 +66,6 @@ export function SaleDialog({
       onClose={close}
       size="md"
       title={justCreated ? 'Venta registrada' : data ? `Venta ${data.number}` : 'Venta'}
-      description={justCreated ? 'El cobro se guardó correctamente. Puede imprimir el comprobante.' : undefined}
       footer={
         data &&
         (voiding ? (
@@ -84,6 +102,9 @@ export function SaleDialog({
                 Anular
               </Button>
             )}
+            <Button variant="secondary" icon={<Share2 className="size-4" />} onClick={() => void share()}>
+              Compartir
+            </Button>
             <Button variant="secondary" icon={<Printer className="size-4" />} onClick={printReceipt}>
               Imprimir o PDF
             </Button>
@@ -116,7 +137,9 @@ export function SaleDialog({
           />
         </div>
       ) : (
-        <div className="flex flex-col gap-4">
+        // Enfocable para poder desplazarlo con el teclado en pantallas pequeñas.
+        <div className="flex flex-col gap-4" tabIndex={0} role="group" aria-label="Detalle de la venta">
+          {justCreated && data.status === 'confirmada' && <ChargeSuccess sale={data} />}
           {justCreated && data.patientId && data.status === 'confirmada' && (
             <div className="rounded-xl border border-teal-100 bg-teal-50/40 p-3">
               <NextAppointmentOffer
@@ -130,6 +153,20 @@ export function SaleDialog({
         </div>
       )}
     </Dialog>
+  )
+}
+
+/** Confirmación visible del cobro: cuánto se cobró y cuánto cambio entregar. */
+function ChargeSuccess({ sale }: { sale: Sale }) {
+  const change = Number(sale.changeTotal)
+  return (
+    <div role="status" className="flex flex-col items-center gap-1 rounded-xl bg-leaf-50 p-4 text-center">
+      <CircleCheck aria-hidden className="size-10 text-leaf-800" />
+      <p className="font-display text-lg font-bold text-ink-900">Cobro de {formatCurrency(sale.total)} guardado</p>
+      {change > 0 && (
+        <p className="text-base font-semibold text-ink-900">Entregue {formatCurrency(change)} de cambio</p>
+      )}
+    </div>
   )
 }
 
