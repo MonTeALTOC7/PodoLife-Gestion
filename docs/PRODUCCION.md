@@ -80,7 +80,7 @@ Abrir caja → cobrar una cita → registrar un gasto → revisar existencias �
   - En un pull request solo simula.
 - **Reloj independiente (Netlify).** Hasta el 21-12-2026 GitHub no había ejecutado ningún horario (`schedule`) de este repositorio; el vigía solo corrió por cambios en `main` y al terminar la CI o un respaldo. Para no depender de esos horarios, la función programada gratuita `netlify/functions/vigia-respaldo.ts` despierta al vigía cada 3 h (minuto 13). Necesita la variable `RESPALDO_GITHUB_TOKEN` en Netlify (ver «Tareas del propietario»). Sin ella la función no hace nada y lo deja registrado en el log de funciones de Netlify.
 - La clínica no tiene que hacer nada. Quien administra el repositorio debe tener activas las notificaciones de GitHub (Watch → All activity, que es lo predeterminado para el dueño).
-- Restaurar: descargue el artefacto y ejecute `gpg -d respaldo.tar.gz.gpg | tar xz`. Cargue `esquema.sql`, `usuarios.sql` y `datos.sql` con `psql` en un proyecto vacío.
+- Restaurar: descargue el artefacto y ejecute `gpg -d respaldo.tar.gz.gpg | tar xz`. Cargue la copia en un proyecto vacío con el mismo script que la verifica: `scripts/respaldo/verificar-restauracion.sh <carpeta> <url-postgres>`. Cargar los `.sql` a mano falla si hay cierres de caja anteriores a los controles (el script retira las reglas `NOT VALID` mientras entran los datos y las repone).
 - El plan gratuito de Supabase no incluye restauración a un punto en el tiempo, y Supabase pausa los proyectos gratuitos que pasan 7 días sin actividad. Que el respaldo diario evite esa pausa no está verificado: si el proyecto se pausa, se reactiva desde el panel de Supabase sin perder datos.
 
 ## Decisiones de alcance (fases 4–5)
