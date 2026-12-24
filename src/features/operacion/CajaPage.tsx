@@ -10,7 +10,7 @@ import { Card } from '@/components/ui/Card'
 import { DataTable } from '@/components/ui/DataTable'
 import { Dialog } from '@/components/ui/Dialog'
 import { EmptyState } from '@/components/ui/EmptyState'
-import { InputField, TextareaField } from '@/components/ui/Field'
+import { InputField, SelectField, TextareaField } from '@/components/ui/Field'
 import { PageHeader } from '@/components/ui/PageHeader'
 import { QueryState } from '@/components/ui/QueryState'
 import { useToast } from '@/components/ui/Toast'
@@ -29,13 +29,18 @@ import { getModule } from '@/navigation/modules'
 import type {
   CashCountAttempt,
   CashCountResult,
+  CashMovementCategory,
   CashFlowSource,
   CashSession,
   CashSessionDetail,
   CashSummary,
   Denomination,
 } from '@/types/operations'
+import type { PaymentMethod } from '@/types/domain'
 import { parseMoney, round2 } from './money'
+import { CashHint } from './CashAvailability'
+import { cashShortage } from './cash-funds'
+import { PendingBalances } from './PendingBalances'
 import { useBranchChoice } from './hooks'
 import { BranchSelect, MoneyField } from './shared'
 
@@ -46,11 +51,27 @@ const SOURCE_LABEL: Record<CashFlowSource, string> = {
   anulacion_gasto: 'Gastos anulados',
   pago_compra: 'Pagos a proveedores',
   reversa_compra: 'Compras anuladas',
-  ingreso_manual: 'Ingresos manuales',
-  egreso_manual: 'Retiros manuales',
+  ingreso_manual: 'Ingresos manuales (aportes, traslados, otros)',
+  egreso_manual: 'Retiros manuales (propietario, traslados, otros)',
   adelanto: 'Adelantos',
   anulacion_adelanto: 'Adelantos anulados',
   pago_planilla: 'Pagos de planilla',
+}
+
+const MOVEMENT_CATEGORIES: Record<
+  'ingreso' | 'egreso',
+  { value: CashMovementCategory; label: string; owner?: boolean }[]
+> = {
+  ingreso: [
+    { value: 'aporte_propietario', label: 'Aporte del propietario', owner: true },
+    { value: 'traslado_entrada', label: 'Traslado desde banco u otra caja' },
+    { value: 'otro_ingreso', label: 'Otro ingreso que no es venta' },
+  ],
+  egreso: [
+    { value: 'retiro_propietario', label: 'Retiro del propietario', owner: true },
+    { value: 'traslado_salida', label: 'Depósito al banco u otra caja' },
+    { value: 'otro_egreso', label: 'Otra salida que no es gasto' },
+  ],
 }
 
 const KIND_LABEL: Record<string, string> = {
@@ -78,6 +99,7 @@ export function CajaPage() {
         actions={<BranchSelect value={branch} />}
       />
       {can('cash.authorize') && <CashAlertsBanner onReview={setReviewId} />}
+      {can('finance.read') && <PendingBalances />}
       {open ? (
         <OpenSession session={open} reviewRequest={reviewId} onReviewHandled={() => setReviewId(null)} />
       ) : (
@@ -251,7 +273,12 @@ function OpenSession({
         )}
       </div>
       <QueryState query={summary}>{(s) => <SummaryView summary={s} />}</QueryState>
-      <MovementDialog sessionId={session.id} kind={movement} onClose={() => setMovement(null)} />
+      <MovementDialog
+        sessionId={session.id}
+        kind={movement}
+        available={summary.data ? Number(summary.data.expectedCash) : null}
+        onClose={() => setMovement(null)}
+      />
       {summary.data && (
         <CloseDialog
           open={closing || reviewing}
@@ -273,7 +300,7 @@ function SummaryView({ summary }: { summary: CashSummary }) {
     { label: 'Fondo inicial', value: summary.openingCash },
     { label: 'Ingresos en efectivo', value: summary.cashIn },
     { label: 'Egresos en efectivo', value: summary.cashOut },
-    { label: 'Efectivo esperado', value: summary.expectedCash, strong: true },
+    { label: 'Efectivo disponible (esperado)', value: summary.expectedCash, strong: true },
   ]
   return (
     <div className="flex flex-col gap-4 p-5">
@@ -434,23 +461,31 @@ function OpenDialog({
 function MovementDialog({
   sessionId,
   kind,
+  available,
   onClose,
 }: {
   sessionId: string
   kind: 'ingreso' | 'egreso' | null
+  available: number | null
   onClose: () => void
 }) {
   const [amount, setAmount] = useState('')
   const [reason, setReason] = useState('')
+  const [categoryChoice, setCategory] = useState<CashMovementCategory | ''>('')
   const [error, setError] = useState<string | null>(null)
   const toast = useToast()
   const request = useRequestId()
+  const { can } = useAuth()
+  const categories = MOVEMENT_CATEGORIES[kind ?? 'ingreso'].filter((c) => !c.owner || can('cash.authorize'))
+  const category = categories.some((c) => c.value === categoryChoice) ? categoryChoice : ''
+  const drawer = { kind: 'efectivo' } as PaymentMethod
   const action = useCommerceAction((g, v: Parameters<typeof g.operations.cashMovement>[0]) =>
     g.operations.cashMovement(v),
   )
   const close = () => {
     setAmount('')
     setReason('')
+    setCategory('')
     setError(null)
     request.reset()
     onClose()
@@ -458,8 +493,11 @@ function MovementDialog({
   const submit = () => {
     const value = parseMoney(amount)
     if (!value || !kind) return setError('Escriba el monto.')
+    if (!category) return setError(kind === 'ingreso' ? 'Elija de dónde viene el dinero.' : 'Elija a dónde va.')
     if (reason.trim().length < 3) return setError('Escriba el motivo.')
-    const input = { sessionId, kind, amount: value, reason: reason.trim() }
+    const shortage = kind === 'egreso' ? cashShortage(drawer, value, available) : null
+    if (shortage) return setError(shortage)
+    const input = { sessionId, kind, amount: value, reason: reason.trim(), category }
     action.mutate(
       { ...input, requestId: request.idFor(input) },
       {
@@ -495,6 +533,20 @@ function MovementDialog({
     >
       <div className="flex flex-col gap-4">
         <MoneyField label="Monto" required value={amount} onChange={setAmount} autoFocus />
+        <SelectField
+          label={kind === 'ingreso' ? 'Origen del dinero' : 'Destino del dinero'}
+          required
+          value={category}
+          onChange={(e) => setCategory(e.target.value as CashMovementCategory | '')}
+        >
+          <option value="">Elija…</option>
+          {categories.map((c) => (
+            <option key={c.value} value={c.value}>
+              {c.label}
+            </option>
+          ))}
+        </SelectField>
+        {kind === 'egreso' && <CashHint method={drawer} amount={parseMoney(amount)} available={available} />}
         <InputField label="Motivo" required value={reason} onChange={(e) => setReason(e.target.value)} />
         {error && (
           <p role="alert" className="text-sm font-medium text-rose-700">

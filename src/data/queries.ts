@@ -445,6 +445,23 @@ export function usePayrollPreview(query: { periodStart: string; periodEnd: strin
   })
 }
 
+export function useAttendanceSheet(query: { periodStart: string; periodEnd: string }) {
+  const g = useGateway()
+  return useQuery({
+    queryKey: ops('payroll', 'attendance', query),
+    queryFn: () => g.operations.attendanceSheet(query),
+  })
+}
+
+export function useManagementReport(query: { from: string; to: string }, enabled = true) {
+  const g = useGateway()
+  return useQuery({
+    queryKey: ops('report', 'management', query),
+    queryFn: () => g.operations.managementReport(query),
+    enabled,
+  })
+}
+
 export function usePayrollRuns() {
   const g = useGateway()
   return useQuery({ queryKey: ops('payroll', 'runs'), queryFn: () => g.operations.payrollRuns() })

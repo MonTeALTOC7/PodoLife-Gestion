@@ -21,6 +21,8 @@ import { getModule } from '@/navigation/modules'
 import type { Purchase } from '@/types/operations'
 import { parseMoney, round2 } from './money'
 import { useActiveMethods } from './hooks'
+import { CashHint } from './CashAvailability'
+import { cashShortage, useCashAvailable } from './cash-funds'
 import { MoneyField, PaymentMethodFields, VoidDialog } from './shared'
 import { useSearchParams } from 'react-router'
 
@@ -190,6 +192,9 @@ function PurchaseDialog({ open, onClose }: { open: boolean; onClose: () => void 
   const activeWarehouses = (warehouses.data ?? []).filter((w) => w.isActive)
   const warehouseId = warehouseChoice || activeWarehouses[0]?.id || ''
   const methodId = methodChoice || methods[0]?.id || ''
+  const method = methods.find((m) => m.id === methodId)
+  const branchId = activeWarehouses.find((w) => w.id === warehouseId)?.branchId
+  const available = useCashAvailable(branchId)
   const purpose = activeWarehouses.find((w) => w.id === warehouseId)?.purpose
   // Misma regla que la base de datos: el almacén de venta no recibe suministros; el clínico, no productos.
   const activeItems = (items.data ?? [])
@@ -229,6 +234,8 @@ function PurchaseDialog({ open, onClose }: { open: boolean; onClose: () => void 
     if (valid.length === 0) return setError('Agregue al menos un producto.')
     if (valid.some((l) => !l.q || l.c === null)) return setError('Revise cantidades y costos.')
     if (!warehouseId) return setError('Configure un almacén.')
+    const shortage = mode === 'contado' ? cashShortage(method, total, available) : null
+    if (shortage) return setError(`${shortage} También puede guardarla «Al crédito».`)
     let supplier = supplierId
     try {
       if (supplier === '__new') {
@@ -379,13 +386,16 @@ function PurchaseDialog({ open, onClose }: { open: boolean; onClose: () => void 
             ]}
           />
           {mode === 'contado' ? (
-            <PaymentMethodFields
-              methods={methods}
-              methodId={methodId}
-              onMethod={setMethodId}
-              reference={reference}
-              onReference={setReference}
-            />
+            <>
+              <PaymentMethodFields
+                methods={methods}
+                methodId={methodId}
+                onMethod={setMethodId}
+                reference={reference}
+                onReference={setReference}
+              />
+              <CashHint method={method} amount={total || null} available={available} />
+            </>
           ) : (
             <p className="text-sm text-ink-600">Todo el monto queda por pagar. Registre los abonos desde la lista.</p>
           )}
@@ -409,6 +419,9 @@ function PayDialog({ purchase, onClose }: { purchase: Purchase | null; onClose: 
   const [reference, setReference] = useState('')
   const [error, setError] = useState<string | null>(null)
   const methodId = methodChoice || methods[0]?.id || ''
+  const method = methods.find((m) => m.id === methodId)
+  const warehouses = useWarehouses()
+  const available = useCashAvailable(warehouses.data?.find((w) => w.id === purchase?.warehouseId)?.branchId)
   const action = useCommerceAction((g, v: Parameters<typeof g.operations.payPurchase>[0]) =>
     g.operations.payPurchase(v),
   )
@@ -424,6 +437,8 @@ function PayDialog({ purchase, onClose }: { purchase: Purchase | null; onClose: 
     const value = parseMoney(amount || purchase.balance)
     if (!value) return setError('Escriba el monto.')
     if (value > Number(purchase.balance)) return setError(`El saldo es ${formatCurrency(purchase.balance)}.`)
+    const shortage = cashShortage(method, value, available)
+    if (shortage) return setError(shortage)
     const input = {
       purchaseId: purchase.id,
       paymentMethodId: methodId,
@@ -474,6 +489,7 @@ function PayDialog({ purchase, onClose }: { purchase: Purchase | null; onClose: 
           reference={reference}
           onReference={setReference}
         />
+        <CashHint method={method} amount={parseMoney(amount || (purchase?.balance ?? ''))} available={available} />
         {error && (
           <p role="alert" className="text-sm font-medium text-rose-700">
             {error}

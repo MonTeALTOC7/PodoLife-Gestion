@@ -6,8 +6,8 @@ name: Supabase en la nube (manual)
 # Secretos requeridos (Settings → Secrets and variables → Actions, entorno «supabase-nube»):
 #   SUPABASE_ACCESS_TOKEN     token personal de Supabase (gestión del proyecto)
 #   SUPABASE_DB_PASSWORD      contraseña de PostgreSQL del proyecto
-#   PODOLIFE_ADMIN_EMAIL      correo del administrador inicial          (acción crear-admin)
-#   PODOLIFE_ADMIN_PASSWORD   contraseña del administrador inicial      (acción crear-admin)
+#   PODOLIFE_ADMIN_EMAIL      correo del administrador inicial          (crear-admin y demo-*)
+#   PODOLIFE_ADMIN_PASSWORD   contraseña del administrador inicial      (crear-admin y demo-*)
 #   PODOLIFE_CARGA_DOCUMENTO_B64  documento normalizado y revisado (salida de --salida), en base64  (carga-inicial)
 #   PODOLIFE_FUENTE_XLSX_B64      alternativa: Excel aprobado en base64 (si cabe en el límite de 48 KB)
 # La clave secreta de servicio NO se guarda: se obtiene en cada ejecución por la API de gestión y se enmascara.
@@ -27,6 +27,9 @@ on:
           - configurar-auth
           - crear-admin
           - carga-inicial
+          - demo-inventario
+          - demo-aplicar
+          - demo-retirar
       confirmar:
         description: Para acciones que escriben, escriba el identificador del proyecto (ahovrulqrbrsrwsflqfs)
         required: false
@@ -48,9 +51,12 @@ env:
   SUPABASE_URL: https://ahovrulqrbrsrwsflqfs.supabase.co
 
 jobs:
-  # Antes de aplicar migraciones se guarda un respaldo cifrado; si falla, no se migra.
+  # Antes de aplicar migraciones o de escribir datos de demostración se guarda un respaldo cifrado;
+  # si falla, no se continúa.
   respaldo:
-    if: inputs.accion == 'aplicar-migraciones' && inputs.confirmar == 'ahovrulqrbrsrwsflqfs'
+    if: >-
+      contains(fromJSON('["aplicar-migraciones","demo-aplicar","demo-retirar"]'), inputs.accion) &&
+      inputs.confirmar == 'ahovrulqrbrsrwsflqfs'
     uses: ./.github/workflows/respaldo.yml
     secrets: inherit
     permissions:
@@ -60,7 +66,9 @@ jobs:
   nube:
     name: ${{ inputs.accion }}
     needs: respaldo
-    if: ${{ !cancelled() && (needs.respaldo.result == 'success' || (needs.respaldo.result == 'skipped' && inputs.accion != 'aplicar-migraciones')) }}
+    if: >-
+      ${{ !cancelled() && (needs.respaldo.result == 'success' || (needs.respaldo.result == 'skipped' &&
+      !contains(fromJSON('["aplicar-migraciones","demo-aplicar","demo-retirar"]'), inputs.accion))) }}
     runs-on: ubuntu-24.04
     environment: supabase-nube
     timeout-minutes: 20
@@ -131,7 +139,14 @@ jobs:
         if: inputs.accion == 'publicar-funciones'
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
-        run: npx supabase functions deploy admin-usuarios --project-ref "$PROJECT_REF" --yes
+        run: |
+          code="$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" \
+            "https://api.supabase.com/v1/projects/$PROJECT_REF/functions")"
+          if [ "$code" != "200" ]; then
+            echo "::error::El token de SUPABASE_ACCESS_TOKEN no puede listar Edge Functions (HTTP $code). Genere uno con permiso de lectura y escritura de Edge Functions y actualice el secreto del entorno supabase-nube."
+            exit 1
+          fi
+          npx supabase functions deploy admin-usuarios --project-ref "$PROJECT_REF" --yes
 
       - name: Configurar autenticación (registro público desactivado, URL del sitio)
         if: inputs.accion == 'configurar-auth'
@@ -181,3 +196,19 @@ jobs:
           fi
           # El resumen final solo contiene conteos por entidad.
           sed -n '/^Plan de carga inicial/,/^Incidencias/p; /^Carga aplicada/,$p' "$dir/salida.log"
+
+      # Datos ficticios identificables («Zona DEMO»). Los movimientos no se pueden borrar después:
+      # ejecutar «demo-aplicar» solo con autorización expresa (ver docs/CONSOLIDACION_FINANCIERA.md).
+      - name: Datos de demostración (solo cantidades en el registro)
+        if: startsWith(inputs.accion, 'demo-')
+        env:
+          ACCION: ${{ inputs.accion }}
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          PODOLIFE_ADMIN_EMAIL: ${{ secrets.PODOLIFE_ADMIN_EMAIL }}
+          PODOLIFE_ADMIN_PASSWORD: ${{ secrets.PODOLIFE_ADMIN_PASSWORD }}
+        run: |
+          keys="$(curl -fsS -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" \
+            "https://api.supabase.com/v1/projects/$PROJECT_REF/api-keys")"
+          key="$(printf '%s' "$keys" | jq -r '([.[] | select(.type == "publishable")][0].api_key) // ([.[] | select(.name == "anon")][0].api_key) // empty')"
+          if [ -z "$key" ]; then echo "::error::No se obtuvo la clave publicable."; exit 1; fi
+          SUPABASE_PUBLISHABLE_KEY="$key" node scripts/demo/run.ts --destino nube --accion "${ACCION#demo-}"

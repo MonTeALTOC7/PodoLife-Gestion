@@ -2,6 +2,9 @@ import type { Access, AppUser, AssignUserInput, CreateUserInput, PatientNote, Pa
 import type {
   Advance,
   AdvanceInput,
+  AttendanceSheetRow,
+  AttendanceStatus,
+  ManagementReport,
   CashAlert,
   CashCountInput,
   CashCountResult,
@@ -283,6 +286,15 @@ export interface OperationsGateway {
   voidPayroll(id: string, reason: string): Promise<void>
   payrollRuns(): Promise<PayrollRun[]>
   payPayroll(input: PayrollPaymentInput): Promise<string>
+  attendanceSheet(query: { periodStart: string; periodEnd: string }): Promise<AttendanceSheetRow[]>
+  /** `status` null retira la anotación del día. */
+  saveAttendance(input: {
+    staffId: string
+    date: string
+    status: AttendanceStatus | null
+    note?: string | null
+  }): Promise<void>
+  managementReport(query: { from: string; to: string }): Promise<ManagementReport>
 }
 
 export interface DataGateway {

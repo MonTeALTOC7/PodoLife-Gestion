@@ -692,7 +692,13 @@ export function createQaGateway(options: { assumeAdmin?: boolean } = {}): DataGa
       hasOpenCash: (branchId) =>
         (state.ops?.sessions ?? []).some((x) => x.branchId === branchId && x.status === 'abierta'),
     }),
-    { guard, persist: () => persist(state), today: () => clinicDateKey(), newId },
+    {
+      guard,
+      persist: () => persist(state),
+      today: () => clinicDateKey(),
+      newId,
+      guardFunds: <T>(fn: () => T): T => qaOperations.guardFunds(fn),
+    },
   )
   state.ops ??= emptyOperations()
   state.users ??= [
@@ -730,6 +736,8 @@ export function createQaGateway(options: { assumeAdmin?: boolean } = {}): DataGa
       },
       ops: state.ops!,
       commerce: qaCommerce.internals,
+      schedules: () => state.agenda.schedules,
+      appointments: () => state.agenda.appointments,
       snapshotCommerce: () => {
         const copy = structuredClone(state.commerce)
         return () => Object.assign(state.commerce, copy)

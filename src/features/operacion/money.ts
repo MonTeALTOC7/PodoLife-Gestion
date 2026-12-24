@@ -18,11 +18,12 @@ export function payrollNet(input: {
   days: number
   commissions: number
   extras: number
+  bonus?: number
   advanceDeduction: number
   otherDeductions: number
 }) {
   const ordinary = round2((input.monthlyBaseSalary / input.salaryDayDivisor) * input.days)
-  const gross = round2(ordinary + input.commissions + input.extras)
+  const gross = round2(ordinary + input.commissions + input.extras + (input.bonus ?? 0))
   const deductions = round2(input.advanceDeduction + input.otherDeductions)
   return { ordinary, gross, deductions, net: round2(gross - deductions) }
 }
@@ -37,4 +38,17 @@ export function payrollPeriods(month: string) {
     q1: { start: d(1), end: d(15), label: '1.ª quincena' },
     q2: { start: d(16), end: d(last), label: '2.ª quincena' },
   } as const
+}
+
+/** Semana de 7 días que empieza en la fecha indicada (AAAA-MM-DD). */
+export function weekPeriod(start: string) {
+  const end = new Date(Date.parse(start) + 6 * 86_400_000).toISOString().slice(0, 10)
+  return { start, end, label: 'Semana' }
+}
+
+/** Lunes de la semana de la fecha. */
+export function mondayOf(date: string) {
+  const t = Date.parse(date)
+  const weekday = new Date(t).getUTCDay() || 7
+  return new Date(t - (weekday - 1) * 86_400_000).toISOString().slice(0, 10)
 }

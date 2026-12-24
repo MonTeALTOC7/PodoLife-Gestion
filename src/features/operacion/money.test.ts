@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseMoney, payrollNet, payrollPeriods } from './money'
+import { mondayOf, parseMoney, payrollNet, payrollPeriods, weekPeriod } from './money'
 
 describe('parseMoney', () => {
   it('acepta coma o punto decimal y separador de miles', () => {
@@ -39,5 +39,13 @@ describe('payrollPeriods', () => {
       q1: { start: '2027-02-01', end: '2027-02-15', label: '1.ª quincena' },
       q2: { start: '2027-02-16', end: '2027-02-28', label: '2.ª quincena' },
     })
+  })
+})
+
+describe('semana de planilla', () => {
+  it('va de lunes a domingo aunque cruce de mes', () => {
+    expect(mondayOf('2027-03-03')).toBe('2027-03-01')
+    expect(mondayOf('2027-03-07')).toBe('2027-03-01')
+    expect(weekPeriod('2027-03-29')).toMatchObject({ start: '2027-03-29', end: '2027-04-04' })
   })
 })

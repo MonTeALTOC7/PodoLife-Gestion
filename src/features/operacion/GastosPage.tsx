@@ -20,6 +20,8 @@ import { getModule } from '@/navigation/modules'
 import type { Expense } from '@/types/operations'
 import { parseMoney } from './money'
 import { useActiveMethods, useBranchChoice } from './hooks'
+import { CashHint } from './CashAvailability'
+import { cashShortage, useCashAvailable } from './cash-funds'
 import { BranchSelect, MoneyField, PaymentMethodFields, VoidDialog } from './shared'
 import { useSearchParams } from 'react-router'
 
@@ -167,6 +169,10 @@ function ExpenseDialog({ open, onClose }: { open: boolean; onClose: () => void }
   const [date, setDate] = useState(clinicDateKey())
   const [error, setError] = useState<string | null>(null)
   const methodId = methodChoice || methods[0]?.id || ''
+  const method = methods.find((m) => m.id === methodId)
+  const available = useCashAvailable(branch.branch?.id)
+  // Un gasto de otra fecha no sale de la caja abierta.
+  const drawer = date === clinicDateKey() ? available : null
   const record = useCommerceAction((g, input: Parameters<typeof g.operations.recordExpense>[0]) =>
     g.operations.recordExpense(input),
   )
@@ -188,6 +194,8 @@ function ExpenseDialog({ open, onClose }: { open: boolean; onClose: () => void }
     if (!category.trim()) return setError('Escriba o elija una categoría.')
     if (!description.trim()) return setError('Describa el gasto.')
     if (!branch.branch) return setError('Configure una sucursal.')
+    const shortage = cashShortage(method, value, drawer)
+    if (shortage) return setError(shortage)
     const input = {
       branchId: branch.branch.id,
       businessDate: date,
@@ -256,6 +264,7 @@ function ExpenseDialog({ open, onClose }: { open: boolean; onClose: () => void }
           reference={reference}
           onReference={setReference}
         />
+        <CashHint method={method} amount={parseMoney(amount)} available={drawer} />
         <div className="grid gap-3 sm:grid-cols-2">
           <InputField
             label="Fecha"

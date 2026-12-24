@@ -27,7 +27,11 @@ import { clinicDateKey, formatCurrency, formatDateKey } from '@/lib/format'
 import { useRequestId } from '@/lib/request-id'
 import { getModule } from '@/navigation/modules'
 import type { Advance, PayrollLine, PayrollRun } from '@/types/operations'
-import { parseMoney, payrollNet, payrollPeriods, round2 } from './money'
+import { mondayOf, parseMoney, payrollNet, payrollPeriods, round2, weekPeriod } from './money'
+import { attendanceSummary } from './attendance'
+import { AttendanceSection } from './AttendanceSection'
+import { CashHint } from './CashAvailability'
+import { cashShortage, useCashAvailable } from './cash-funds'
 import { useActiveMethods, useBranchChoice } from './hooks'
 import { MoneyField, PaymentMethodFields, VoidDialog } from './shared'
 
@@ -36,7 +40,7 @@ const day = (k: string) => formatDateKey(k, { day: 'numeric', month: 'short', ye
 /** Planilla: cálculo por período desde el salario base y las comisiones, adelantos y comprobantes. */
 export function PlanillaPage() {
   const module = getModule('planilla')
-  const [tab, setTab] = useState<'planillas' | 'adelantos'>('planillas')
+  const [tab, setTab] = useState<'planillas' | 'asistencia' | 'adelantos'>('planillas')
   return (
     <div className="flex flex-col gap-5">
       <PageHeader
@@ -49,12 +53,15 @@ export function PlanillaPage() {
             onChange={setTab}
             options={[
               { value: 'planillas', label: 'Planillas' },
+              { value: 'asistencia', label: 'Asistencia' },
               { value: 'adelantos', label: 'Adelantos' },
             ]}
           />
         }
       />
-      {tab === 'planillas' ? <RunsSection /> : <AdvancesSection />}
+      {tab === 'planillas' && <RunsSection />}
+      {tab === 'asistencia' && <AttendanceSection />}
+      {tab === 'adelantos' && <AdvancesSection />}
     </div>
   )
 }
@@ -141,6 +148,8 @@ interface EditRow {
   days: string
   extras: string
   extrasNote: string
+  bonus: string
+  bonusNote: string
   other: string
   otherNote: string
   advance: string
@@ -158,11 +167,30 @@ function NewRunDialog({
 }) {
   const today = clinicDateKey()
   const [month, setMonth] = useState(today.slice(0, 7))
-  const [preset, setPreset] = useState<'mes' | 'q1' | 'q2'>('mes')
-  const period = payrollPeriods(month)[preset]
-  const preview = usePayrollPreview(open ? { periodStart: period.start, periodEnd: period.end } : null)
+  const [preset, setPreset] = useState<'semana' | 'q1' | 'q2' | 'mes' | 'libre'>('mes')
+  const [weekStart, setWeekStart] = useState(mondayOf(today))
+  const [custom, setCustom] = useState({ start: today.slice(0, 8) + '01', end: today })
+  const period =
+    preset === 'semana'
+      ? weekPeriod(weekStart)
+      : preset === 'libre'
+        ? { ...custom, label: 'Personalizado' }
+        : payrollPeriods(month)[preset]
+  const frequency = (
+    { semana: 'semanal', q1: 'quincenal', q2: 'quincenal', mes: 'mensual', libre: 'personalizado' } as const
+  )[preset]
+  const validPeriod = period.end >= period.start
+  const preview = usePayrollPreview(open && validPeriod ? { periodStart: period.start, periodEnd: period.end } : null)
   const [edits, setEdits] = useState<Record<string, Partial<EditRow>>>({})
   const [error, setError] = useState<string | null>(null)
+  // Los ajustes pertenecen a un período: al cambiarlo se vuelve a partir de lo calculado.
+  const periodKey = `${period.start}|${period.end}`
+  const [editedPeriod, setEditedPeriod] = useState(periodKey)
+  if (editedPeriod !== periodKey) {
+    setEditedPeriod(periodKey)
+    setEdits({})
+    setError(null)
+  }
   const toast = useToast()
   const request = useRequestId()
   const approve = useCommerceAction((g, v: Parameters<typeof g.operations.approvePayroll>[0]) =>
@@ -176,6 +204,8 @@ function NewRunDialog({
           days: p.days ?? '0',
           extras: '',
           extrasNote: '',
+          bonus: '',
+          bonusNote: '',
           other: '',
           otherNote: '',
           advance: p.advancesPending,
@@ -190,6 +220,7 @@ function NewRunDialog({
                 days: Number(e.days) || 0,
                 commissions: Number(p.commissions),
                 extras: parseMoney(e.extras) ?? 0,
+                bonus: parseMoney(e.bonus) ?? 0,
                 advanceDeduction: parseMoney(e.advance) ?? 0,
                 otherDeductions: parseMoney(e.other) ?? 0,
               })
@@ -216,11 +247,14 @@ function NewRunDialog({
     const input = {
       periodStart: period.start,
       periodEnd: period.end,
+      frequency,
       lines: included.map(({ p, e }) => ({
         staffId: p.staffId,
         days: Number(e.days) || 0,
         extras: parseMoney(e.extras) ?? 0,
         extrasNote: e.extrasNote.trim() || null,
+        bonus: parseMoney(e.bonus) ?? 0,
+        bonusNote: e.bonusNote.trim() || null,
         otherDeductions: parseMoney(e.other) ?? 0,
         otherDeductionsNote: e.otherNote.trim() || null,
         advanceDeduction: parseMoney(e.advance) ?? 0,
@@ -259,26 +293,55 @@ function NewRunDialog({
     >
       <div className="flex flex-col gap-4">
         <div className="flex flex-wrap items-end gap-3">
-          <InputField
-            label="Mes"
-            type="month"
-            value={month}
-            onChange={(e) => e.target.value && setMonth(e.target.value)}
-          />
           <SegmentedControl
             label="Período"
             value={preset}
             onChange={setPreset}
             options={[
-              { value: 'mes', label: 'Mes' },
+              { value: 'semana', label: 'Semana' },
               { value: 'q1', label: '1.ª quincena' },
               { value: 'q2', label: '2.ª quincena' },
+              { value: 'mes', label: 'Mes' },
+              { value: 'libre', label: 'Otro' },
             ]}
           />
+          {(preset === 'mes' || preset === 'q1' || preset === 'q2') && (
+            <InputField
+              label="Mes"
+              type="month"
+              value={month}
+              onChange={(e) => e.target.value && setMonth(e.target.value)}
+            />
+          )}
+          {preset === 'semana' && (
+            <InputField
+              label="Inicio de la semana"
+              type="date"
+              value={weekStart}
+              onChange={(e) => e.target.value && setWeekStart(e.target.value)}
+            />
+          )}
+          {preset === 'libre' && (
+            <>
+              <InputField
+                label="Desde"
+                type="date"
+                value={custom.start}
+                onChange={(e) => e.target.value && setCustom((c) => ({ ...c, start: e.target.value }))}
+              />
+              <InputField
+                label="Hasta"
+                type="date"
+                value={custom.end}
+                onChange={(e) => e.target.value && setCustom((c) => ({ ...c, end: e.target.value }))}
+              />
+            </>
+          )}
           <p className="text-sm text-ink-600">
             {day(period.start)} – {day(period.end)}
           </p>
         </div>
+        {!validPeriod && <Alert tone="warning">La fecha final debe ser igual o posterior a la inicial.</Alert>}
         <QueryState query={preview}>
           {() => (
             <div className="flex flex-col gap-3">
@@ -306,10 +369,11 @@ function NewRunDialog({
                       <span className="font-semibold tabular-nums">Neto {formatCurrency(calc.net)}</span>
                     )}
                   </div>
+                  <p className="mt-1 text-xs text-ink-500">{attendanceSummary(p.attendance)}</p>
                   {calc && e.include && !p.alreadyPaid && (
                     <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
                       <InputField
-                        label={`Días (de ${p.salaryDayDivisor})`}
+                        label={`Días remunerados (de ${p.salaryDayDivisor})`}
                         inputMode="decimal"
                         value={e.days}
                         onChange={(ev) => set(p.staffId, { days: ev.target.value })}
@@ -320,6 +384,7 @@ function NewRunDialog({
                         <p className="tabular-nums">{formatCurrency(p.commissions)}</p>
                       </div>
                       <MoneyField label="Extras" value={e.extras} onChange={(v) => set(p.staffId, { extras: v })} />
+                      <MoneyField label="Bono" value={e.bonus} onChange={(v) => set(p.staffId, { bonus: v })} />
                       <MoneyField
                         label="Descontar adelantos"
                         value={e.advance}
@@ -336,6 +401,13 @@ function NewRunDialog({
                           label="Concepto de extras"
                           value={e.extrasNote}
                           onChange={(ev) => set(p.staffId, { extrasNote: ev.target.value })}
+                        />
+                      )}
+                      {(parseMoney(e.bonus) ?? 0) > 0 && (
+                        <InputField
+                          label="Concepto del bono"
+                          value={e.bonusNote}
+                          onChange={(ev) => set(p.staffId, { bonusNote: ev.target.value })}
                         />
                       )}
                       {(parseMoney(e.other) ?? 0) > 0 && (
@@ -497,15 +569,22 @@ function PayLineDialog({ line, onClose }: { line: PayrollLine | null; onClose: (
   const branch = useBranchChoice()
   const toast = useToast()
   const request = useRequestId()
-  const [amount, setAmount] = useState('')
+  const [typed, setAmount] = useState<string | null>(null)
   const [methodChoice, setMethodId] = useState('')
   const [reference, setReference] = useState('')
   const [error, setError] = useState<string | null>(null)
   const methodId = methodChoice || methods[0]?.id || ''
+  const method = methods.find((m) => m.id === methodId)
   const pending = line ? round2(Number(line.netAmount) - Number(line.paid)) : 0
+  const available = useCashAvailable(branch.branch?.id)
+  // El monto siempre está a la vista: empieza en el total pendiente y se puede reducir.
+  const amount = typed ?? (pending ? pending.toFixed(2) : '')
+  const value = parseMoney(amount)
+  const excess = value !== null && value > pending
+  const shortage = cashShortage(method, value, available)
   const action = useCommerceAction((g, v: Parameters<typeof g.operations.payPayroll>[0]) => g.operations.payPayroll(v))
   const close = () => {
-    setAmount('')
+    setAmount(null)
     setReference('')
     setError(null)
     request.reset()
@@ -513,9 +592,9 @@ function PayLineDialog({ line, onClose }: { line: PayrollLine | null; onClose: (
   }
   const submit = () => {
     if (!line || !branch.branch) return
-    const value = amount.trim() ? parseMoney(amount) : pending
     if (!value) return setError('Escriba el monto.')
-    if (value > pending) return setError(`El pendiente es ${formatCurrency(pending)}.`)
+    if (excess) return setError(`El pendiente es ${formatCurrency(pending)}.`)
+    if (shortage) return setError(shortage)
     const input = {
       lineId: line.id,
       paymentMethodId: methodId,
@@ -527,46 +606,58 @@ function PayLineDialog({ line, onClose }: { line: PayrollLine | null; onClose: (
       { ...input, requestId: request.idFor(input) },
       {
         onSuccess: () => {
-          toast.success('Pago registrado', line.staffName)
+          toast.success(value === pending ? 'Pago total registrado' : 'Pago parcial registrado', line.staffName)
           close()
         },
         onError: (e) => setError(toAppError(e).message),
       },
     )
   }
+  const figure = (label: string, v: number, strong = false) => (
+    <div className={`rounded-lg border px-3 py-2 ${strong ? 'border-teal-300 bg-teal-50' : 'border-line'}`}>
+      <p className="text-xs text-ink-500">{label}</p>
+      <p className="font-semibold tabular-nums">{formatCurrency(v)}</p>
+    </div>
+  )
   return (
     <Dialog
       open={line !== null}
       onClose={close}
       size="sm"
       title={`Pagar a ${line?.staffName ?? ''}`}
-      description={`Pendiente ${formatCurrency(pending)}. Si se paga en efectivo con la caja abierta, sale de la caja.`}
+      description="Pago total o parcial. Lo que no se pague queda pendiente."
       footer={
         <>
           <Button variant="secondary" onClick={close}>
             Cancelar
           </Button>
-          <Button variant="accent" loading={action.isPending} onClick={submit}>
+          <Button variant="accent" loading={action.isPending} disabled={excess || !!shortage} onClick={submit}>
             Registrar pago
           </Button>
         </>
       }
     >
       <div className="flex flex-col gap-4">
-        <MoneyField
-          label="Monto"
-          value={amount}
-          onChange={setAmount}
-          hint="Vacío = pagar todo lo pendiente."
-          autoFocus
-        />
+        <div className="grid grid-cols-2 gap-2">
+          {figure('Saldo adeudado', pending, true)}
+          {figure('Quedará pendiente', value === null || excess ? pending : round2(pending - value))}
+        </div>
+        <div className="flex items-end gap-2">
+          <MoneyField label="Monto a pagar" required value={amount} onChange={setAmount} autoFocus className="flex-1" />
+          <Button variant="secondary" onClick={() => setAmount(null)}>
+            Pago total
+          </Button>
+        </div>
+        {excess && <p className="text-sm font-medium text-rose-700">El pago no puede superar el saldo adeudado.</p>}
         <PaymentMethodFields
           methods={methods}
           methodId={methodId}
           onMethod={setMethodId}
           reference={reference}
           onReference={setReference}
+          label="Origen del dinero"
         />
+        <CashHint method={method} amount={value} available={available} />
         {error && (
           <p role="alert" className="text-sm font-medium text-rose-700">
             {error}
@@ -614,7 +705,7 @@ export function PaySlip({ line, run }: { line: PayrollLine; run: PayrollRun }) {
       meta={[
         { label: 'Colaborador', value: line.staffName },
         { label: 'Cargo', value: line.roleTitle || '—' },
-        { label: 'Días del período', value: Number(line.days) },
+        { label: 'Días remunerados', value: Number(line.days) },
         { label: 'Salario mensual', value: formatCurrency(line.monthlyBaseSalary) },
         { label: 'Planilla', value: run.number },
       ]}
@@ -626,6 +717,7 @@ export function PaySlip({ line, run }: { line: PayrollLine; run: PayrollRun }) {
           {row('Salario ordinario', line.ordinaryAmount)}
           {Number(line.commissionsAmount) > 0 && row('Comisiones', line.commissionsAmount)}
           {Number(line.extrasAmount) > 0 && row('Extras', line.extrasAmount, line.extrasNote)}
+          {Number(line.bonusAmount) > 0 && row('Bono', line.bonusAmount, line.bonusNote)}
           {subtotal('Total devengado', line.grossAmount)}
           {group('Deducciones')}
           {Number(line.advancesAmount) > 0 && row('Adelantos', line.advancesAmount)}
@@ -637,16 +729,27 @@ export function PaySlip({ line, run }: { line: PayrollLine; run: PayrollRun }) {
         <span>Neto a recibir</span>
         <span className="tabular-nums">{formatCurrency(line.netAmount)}</span>
       </p>
-      {line.payments.length > 0 && (
-        <ul className="text-xs text-ink-700">
-          {line.payments.map((p) => (
-            <li key={p.id}>
-              Pagado {formatCurrency(p.amount)} · {p.paymentMethodName} · {day(p.paidOn)}
-              {p.reference ? ` · Ref. ${p.reference}` : ''}
-            </li>
-          ))}
-        </ul>
+      {line.attendance && Object.keys(line.attendance).length > 1 && (
+        <p className="text-xs text-ink-700">Asistencia: {attendanceSummary(line.attendance)}</p>
       )}
+      <section className="break-inside-avoid text-xs text-ink-700">
+        {line.payments.length > 0 && (
+          <ul>
+            {line.payments.map((p) => (
+              <li key={p.id}>
+                Pagado {formatCurrency(p.amount)} · {p.paymentMethodName} · {day(p.paidOn)}
+                {p.reference ? ` · Ref. ${p.reference}` : ''}
+              </li>
+            ))}
+          </ul>
+        )}
+        {run.status !== 'anulada' && (
+          <p className="mt-1 font-semibold text-ink-900">
+            Total pagado {formatCurrency(line.paid)} · Saldo pendiente{' '}
+            {formatCurrency(Math.max(0, round2(Number(line.netAmount) - Number(line.paid))))}
+          </p>
+        )}
+      </section>
       <div className="mt-12 grid grid-cols-2 gap-10 text-center text-xs text-ink-700">
         <p className="border-t border-ink-500 pt-1">Entregado por</p>
         <p className="border-t border-ink-500 pt-1">Recibí conforme: {line.staffName}</p>
@@ -757,6 +860,8 @@ function AdvanceDialog({ open, onClose }: { open: boolean; onClose: () => void }
   const [notes, setNotes] = useState('')
   const [error, setError] = useState<string | null>(null)
   const methodId = methodChoice || methods[0]?.id || ''
+  const method = methods.find((m) => m.id === methodId)
+  const available = useCashAvailable(branch.branch?.id)
   const action = useCommerceAction((g, v: Parameters<typeof g.operations.recordAdvance>[0]) =>
     g.operations.recordAdvance(v),
   )
@@ -774,6 +879,8 @@ function AdvanceDialog({ open, onClose }: { open: boolean; onClose: () => void }
     if (!staffId) return setError('Elija la persona.')
     if (!value) return setError('Escriba el monto.')
     if (!branch.branch) return setError('Configure una sucursal.')
+    const shortage = cashShortage(method, value, available)
+    if (shortage) return setError(shortage)
     const input = {
       staffId,
       branchId: branch.branch.id,
@@ -829,6 +936,7 @@ function AdvanceDialog({ open, onClose }: { open: boolean; onClose: () => void }
           reference={reference}
           onReference={setReference}
         />
+        <CashHint method={method} amount={parseMoney(amount)} available={available} />
         <InputField label="Nota" value={notes} onChange={(e) => setNotes(e.target.value)} />
         {error && (
           <p role="alert" className="text-sm font-medium text-rose-700">

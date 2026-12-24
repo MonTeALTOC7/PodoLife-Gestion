@@ -66,7 +66,7 @@ test('caja: abre, registra un gasto en efectivo y cierra con diferencia', async 
 
 test('compras: al crédito con proveedor nuevo, abono y saldo', async ({ page }) => {
   await login(page)
-  await openCash(page)
+  await openCash(page, '500')
   await page.goto('/compras')
   await page.getByRole('button', { name: 'Registrar compra' }).first().click()
   const d = page.getByRole('dialog', { name: 'Registrar compra' })

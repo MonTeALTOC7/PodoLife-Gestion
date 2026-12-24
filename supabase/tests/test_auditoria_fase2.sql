@@ -123,7 +123,7 @@ declare
 begin
   v_id := public.schedule_appointment('40000000-0000-4000-8000-000000000002', '30000000-0000-4000-8000-000000000001',
     '20000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000001',
-    date_trunc('minute', now()) + interval '5 days');
+    ((now() at time zone 'America/Managua')::date + 5 + time '10:00') at time zone 'America/Managua');
   perform public.set_reminder_status(
     (select id from public.appointment_reminders where appointment_id = v_id and offset_minutes = 1440), 'descartado');
   update public.reminder_settings set enabled = false where id = 1;

@@ -89,7 +89,7 @@ begin
   -- Agenda: sí.
   perform public.schedule_appointment('96000000-0000-4000-8000-000000000001',
     '95000000-0000-4000-8000-000000000001', '94000000-0000-4000-8000-000000000001',
-    '91000000-0000-4000-8000-000000000001', now() + interval '2 days', null, 'presencial', null, true, gen_random_uuid());
+    '91000000-0000-4000-8000-000000000001', ((now() at time zone 'America/Managua')::date + 2 + time '10:00') at time zone 'America/Managua', null, 'presencial', null, true, gen_random_uuid());
 end $$;
 
 set local request.jwt.claim.sub = '00000000-0000-4000-8000-0000000000d4';

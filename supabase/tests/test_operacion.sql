@@ -285,11 +285,22 @@ begin
   exception when raise_exception then null;
   end;
 
+  -- Sin efectivo suficiente el pago queda pendiente; entra un aporte real y entonces se paga.
+  begin
+    perform public.record_payroll_payment(gen_random_uuid(), v_line, '73000000-0000-4000-8000-000000000001', 5000,
+      '71000000-0000-4000-8000-000000000001');
+    raise exception 'pagó sin fondos';
+  exception when raise_exception then
+    get stacked diagnostics v_hint = pg_exception_hint;
+    assert v_hint = 'fondos_insuficientes', sqlerrm;
+  end;
+  perform public.record_cash_movement(gen_random_uuid(), (select v from ids where k = 'caja2'), 'ingreso', 5000,
+    'Aporte para planilla', 'aporte_propietario');
   -- Pago parcial desde la caja abierta.
   perform public.record_payroll_payment('78000000-0000-4000-8000-000000000004', v_line,
     '73000000-0000-4000-8000-000000000001', 5000, '71000000-0000-4000-8000-000000000001');
   assert (public.cash_session_summary((select v from ids where k = 'caja2')) ->> 'expected_cash')::numeric
-    = 1000 - 780 + 100 + 200 + 580 - 5000, 'pago de planilla en caja';
+    = 1000 - 780 + 100 + 200 + 580 + 5000 - 5000, 'pago de planilla en caja';
   begin
     perform public.record_payroll_payment('78000000-0000-4000-8000-000000000005', v_line,
       '73000000-0000-4000-8000-000000000001', 5000, '71000000-0000-4000-8000-000000000001');
