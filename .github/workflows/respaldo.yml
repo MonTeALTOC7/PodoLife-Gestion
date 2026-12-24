@@ -6,7 +6,8 @@ name: Respaldo de la base de datos
 #
 # Secretos (entorno «supabase-nube»): SUPABASE_ACCESS_TOKEN, SUPABASE_DB_PASSWORD, RESPALDO_FRASE.
 # Cada respaldo se restaura antes en una base local aislada y se comparan las filas de cada tabla.
-# Restaurar: descargar el artefacto, `gpg -d respaldo.tar.gz.gpg | tar xz` y cargar los .sql con psql.
+# Restaurar: descargar el artefacto, `gpg -d respaldo.tar.gz.gpg | tar xz` y cargarlo en una base vacía con
+# scripts/respaldo/verificar-restauracion.sh <carpeta> <url-postgres>.
 
 # Varios intentos al día: el primero que encuentra la base sin copia del día la hace; los demás se omiten
 # (job «decidir»). Si GitHub omite los intentos programados, el «Vigía de respaldos» lanza la copia que

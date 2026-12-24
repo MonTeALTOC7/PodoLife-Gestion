@@ -191,4 +191,48 @@ SQL
   fi
 fi
 
+# Respaldo de ida y vuelta de la base actualizada (con un cierre histórico con faltante, anterior a los
+# controles): se restaura con el mismo script que usa el respaldo diario y se compara con la original.
+if command -v node >/dev/null 2>&1; then
+  "${PSQL[@]}" -c "create database restauracion"
+  mkdir -p "$WORK/respaldo"
+  "$PG_BIN/pg_dump" -h "$WORK" -p "$PORT" -U postgres --schema-only actualizacion >"$WORK/respaldo/esquema.sql"
+  "$PG_BIN/pg_dump" -h "$WORK" -p "$PORT" -U postgres --data-only actualizacion >"$WORK/respaldo/datos.sql" 2>/dev/null
+  verificar() { PATH="$PG_BIN:$PATH" bash "$ROOT/scripts/respaldo/verificar-restauracion.sh" "$1" "host=$WORK port=$PORT user=postgres dbname=$2"; }
+  # Restricciones (definición y validación), disparadores, políticas y contenido de cada tabla.
+  inventario() {
+    "${PSQL[@]}" -At -d "$1" -c "
+      select 'r ' || conrelid::regclass || ' ' || conname || ' ' || convalidated || ' ' ||
+             translate(pg_get_constraintdef(oid), '()', '') -- al recrearla, PostgreSQL quita paréntesis redundantes
+        from pg_constraint where conrelid <> 0 and connamespace = 'public'::regnamespace
+      union all select 't ' || tgrelid::regclass || ' ' || tgname || ' ' || tgenabled::text from pg_trigger where not tgisinternal
+      union all select 'p ' || tablename || ' ' || policyname || ' ' || coalesce(qual, '') || coalesce(with_check, '') from pg_policies
+      union all select 'd ' || c.relname || ' ' || c.relrowsecurity || ' ' || (xpath('/row/h/text()', query_to_xml(format(
+          'select md5(coalesce(string_agg(x::text, %L order by x::text), %L)) as h from public.%I x', '|', '', c.relname),
+          false, true, '')))[1]::text
+        from pg_class c where c.relnamespace = 'public'::regnamespace and c.relkind = 'r'
+      order by 1"
+  }
+  if verificar "$WORK/respaldo" restauracion && [ "$(inventario actualizacion)" = "$(inventario restauracion)" ] &&
+    [ "$("${PSQL[@]}" -At -d restauracion -c "select difference from public.cash_sessions where close_kind is null")" = "-100.00" ]; then
+    echo "✓ respaldo y restauración: reglas, disparadores, políticas y datos históricos idénticos"
+  else
+    echo "✗ respaldo y restauración: la base restaurada no es idéntica"
+    status=1
+  fi
+  # Una fila que incumple una regla vigente se rechaza, y el error no imprime su contenido (registro público).
+  "${PSQL[@]}" -c "create database restauracion_mala"
+  mkdir -p "$WORK/malo" && cp "$WORK/respaldo/esquema.sql" "$WORK/malo/"
+  sed 's/^\(.*\)QA-UP\(.*\)$/&\n&/' "$WORK/respaldo/datos.sql" >"$WORK/malo/datos.sql"
+  if salida="$(verificar "$WORK/malo" restauracion_mala 2>&1)"; then
+    echo "✗ se aceptó un respaldo con filas inválidas"
+    status=1
+  elif printf '%s' "$salida" | grep -qE 'DETAIL|CONTEXT|QA-UP' || ! printf '%s' "$salida" | grep -q 'ERROR'; then
+    echo "✗ el error del respaldo imprime contenido o no se reconoce"
+    status=1
+  else
+    echo "✓ un respaldo inválido se rechaza sin imprimir su contenido"
+  fi
+fi
+
 exit $status
