@@ -101,6 +101,21 @@ else
   status=1
 fi
 
+# Limpieza selectiva de datos de prueba, en otra base desechable.
+"${PSQL[@]}" -c "create database limpieza"
+LIM=("$PG_BIN/psql" -h "$WORK" -p "$PORT" -U postgres -d limpieza -q -X)
+grep -v "^create role " "$ROOT/supabase/tests/shim_supabase.sql" | "${LIM[@]}" -v ON_ERROR_STOP=1
+for f in "$ROOT"/supabase/migrations/*.sql; do "${LIM[@]}" -v ON_ERROR_STOP=1 -f "$f"; done
+mkdir -p "$WORK/limpieza" && chmod 777 "$WORK/limpieza"
+if "${RUN_AS[@]}" env PATH="$PG_BIN:$PATH" PGOPTIONS="$PGOPTIONS" \
+  LIMPIEZA_URL="host=$WORK port=$PORT user=postgres dbname=limpieza" \
+  bash "$ROOT/supabase/tests/limpieza_test.sh" "$WORK/limpieza" "${LIM[@]}"; then
+  echo "✓ limpieza selectiva"
+else
+  echo "✗ limpieza selectiva"
+  status=1
+fi
+
 # Actualización de la nube: base con solo las migraciones ya aplicadas en producción y un catálogo
 # cargado; se aplican las pendientes y cada tabla existente debe quedar idéntica (misma huella).
 if command -v node >/dev/null 2>&1; then
