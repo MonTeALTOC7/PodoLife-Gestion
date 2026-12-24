@@ -14,8 +14,10 @@ gastos, pagos a proveedores (contado y abonos), adelantos, pagos de planilla y a
 en efectivo. La comprobación es transaccional y con bloqueo por caja. Tarjeta y transferencia no se
 bloquean (no salen de la caja).
 
-- Obligaciones sin fondos: la compra puede quedar al crédito y la planilla pendiente de pago. **Un gasto
-  no tiene estado «pendiente»**: se registra cuando se paga, con efectivo o con otro medio.
+- Obligaciones sin fondos: la compra puede quedar al crédito, la planilla pendiente de pago y un gasto como
+  **pendiente de pago** (no mueve dinero; al pagarlo se crea el gasto con sus controles, y si ese gasto se
+  anula vuelve a pendiente).
+- Una caja cuyo efectivo esperado es negativo se muestra como **inconsistencia financiera**, no como sobrante.
 - Movimientos manuales clasificados: aporte del propietario, traslado o depósito, otro. Aporte y retiro del
   propietario exigen permiso de autorización.
 - Los saldos históricos no se modifican. Una caja que ya está en negativo admite ingresos y no admite más
@@ -30,7 +32,9 @@ bloquean (no salen de la caja).
 - Pestaña «Asistencia»: anotación por día (trabajado, falta, permisos, incapacidad, vacaciones, feriado,
   descanso) con historial; los días de una planilla aprobada no se modifican.
 - «Días remunerados» se muestran aparte de programados y trabajados. **Las faltas no se descuentan solas.**
-- Bono con concepto, además de extras, comisiones, adelantos y deducciones. Se conservan las reglas que
+- INSS e IR tienen campos propios con importe **manual** (no se calculan). Enterarlos se registra como gasto
+  en la categoría «Retenciones de planilla (INSS/IR)», que no vuelve a restar en el resultado.
+- Bono con concepto, además de horas extras, comisiones, adelantos y deducciones. Se conservan las reglas que
   impiden períodos traslapados y liquidar dos veces comisiones o adelantos.
 - Pago salarial: saldo adeudado, monto a la vista (total o parcial), origen del dinero, efectivo disponible
   y pendiente posterior. No admite pagar más de lo adeudado ni más efectivo del disponible.
@@ -45,7 +49,8 @@ común de la ronda anterior; se volvieron a auditar en PDF, sin rediseño.
 PDF de muestra con datos ficticios: [antes](evidencia/consolidacion/antes) ·
 [después](evidencia/consolidacion/despues).
 
-No se rediseñó la pantalla de cobro (punto de venta).
+El punto de venta, el expediente del paciente y el comprobante se rediseñaron en la segunda ronda (ver
+[pantallas antes y después](evidencia/consolidacion/pantallas)).
 
 ### Cómo se calcula el resultado operativo
 
@@ -72,9 +77,39 @@ El reporte gerencial cuadra con la caja (suma del flujo en efectivo = 20.00), se
 transferencia, deja C$800 por pagar a proveedores y C$400 de salarios, y no resta la compra de C$900 como
 gasto. `concurrencia_caja.sh` comprueba que de dos retiros simultáneos solo entra uno.
 
+### Jornada integral
+
+`tests/integration/jornada.int.test.ts` recorre un día completo contra Supabase local con las llamadas de la
+aplicación. Los importes esperados se calculan a mano desde lo que se registra y la caja se recalcula además
+sumando las tablas:
+
+| Comprobación | Resultado |
+| --- | --- |
+| Efectivo: 500 + 600 + 180 − 150 − 80 + 1,000 − 300 − 100 − 200 | C$1,450, igual en caja, en tablas y al cierre |
+| Arqueo: conteo 1,440 (faltante C$10, no cierra) y reconteo 1,450 | cerrada con diferencia 0 |
+| Existencia: 10 − 2 − 1 + 1 (anulación) + 5 (compra) | 13 |
+| Ventas netas (la anulada no cuenta) | C$980 |
+| Compras / gastos pagados / salarios | C$550 / C$200 / C$350 |
+| Pendiente: proveedores / salarios / adelantos / gastos / INSS-IR | C$300 / C$10 / C$40 / C$250 / C$30 |
+| Flujo: efectivo / tarjeta / transferencia | +C$950 / +C$200 / −C$270 |
+
+### Qué cambia la migración `20261226000100`
+
+Solo agrega o reemplaza reglas; no modifica ni borra filas existentes (comprobado con la prueba de
+actualización de `npm run test:db`):
+
+- Disparadores que impiden sacar más efectivo del que hay (movimientos, gastos, compras, adelantos, planilla,
+  anulaciones) y categoría en los movimientos manuales.
+- Tabla `staff_attendance` y funciones de asistencia.
+- Columnas nuevas en planilla (frecuencia, bono, asistencia, INSS, IR) y sus reglas de cálculo.
+- Tabla `expense_obligations` (gastos pendientes) y sus funciones.
+- Tipo de alerta «inconsistencia» y el reporte gerencial.
+- Reemplaza `record_cash_movement` (cambia su firma): la versión publicada sigue funcionando con ella
+  (76 de 76 pruebas de integración de `main` contra el esquema nuevo).
+
 ## 5. Parámetros pendientes de confirmación
 
-- INSS, IR y otras deducciones de ley: no se calculan; se anotan a mano.
+- INSS, IR y otras deducciones de ley: no se calculan; se escriben a mano.
 - Días de una quincena: la mitad del divisor (15 de 30).
 - Descuento por faltas y permisos sin goce: manual.
 - Semana: lunes a domingo, días calendario.
@@ -144,13 +179,6 @@ programados cuando llegue a `main`.
 
 Contingencia de alojamiento: `docs/CONTINGENCIA_ALOJAMIENTO.md`.
 
-## 9. Orden de publicación (cuando se autorice)
+## 9. Publicación
 
-1. Netlify: fijar publicaciones.
-2. Fusionar el PR.
-3. `aplicar-migraciones` desde `main` (hace respaldo verificado antes).
-4. Publicar la nueva versión en Netlify y actualizar la aplicación en cada equipo.
-
-La versión publicada hoy sigue funcionando con la migración aplicada (con el nuevo control de fondos). La
-versión nueva **necesita** la migración.
-Comprobado: las 76 pruebas de integración de `main` (cliente publicado) pasan contra el esquema nuevo.
+El orden, las comprobaciones y la lista de entrega están en [ENTREGA_COMERCIAL.md](ENTREGA_COMERCIAL.md).
