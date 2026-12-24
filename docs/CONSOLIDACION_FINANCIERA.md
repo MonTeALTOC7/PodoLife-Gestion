@@ -132,7 +132,17 @@ cuentan: 2 créditos por 10,000 solicitudes); ancho de banda 20 por GB. Al 100 %
 tiempo real y pausa tras una semana sin actividad. La base es muy pequeña hoy. El respaldo es una copia por
 día; si la base creciera a más de ~100 MB, revisar el egreso mensual.
 
+Supabase gratuito **no incluye respaldos automáticos**: la única copia es el flujo de GitHub.
+
 **GitHub Actions** en repositorio público no tiene costo por minutos.
+
+**Respaldos (revisados el 24 de diciembre).** El flujo falló desde las 07:51 UTC de ese día: al verificar la
+restauración, la regla `NOT VALID` de cierre de caja rechazaba los cierres históricos. Última copia
+verificada antes del arreglo: 04:30 UTC. El vigía abrió su alerta como debía. La corrección está en
+`scripts/respaldo/verificar-restauracion.sh`, con prueba de ida y vuelta; hace efecto en los horarios
+programados cuando llegue a `main`.
+
+Contingencia de alojamiento: `docs/CONTINGENCIA_ALOJAMIENTO.md`.
 
 ## 9. Orden de publicación (cuando se autorice)
 
