@@ -4,7 +4,8 @@ begin;
 
 insert into auth.users (id, email) values
   ('00000000-0000-4000-8000-0000000000a1', 'admin@ejemplo.test'),
-  ('00000000-0000-4000-8000-0000000000c3', 'recepcion@ejemplo.test');
+  ('00000000-0000-4000-8000-0000000000c3', 'recepcion@ejemplo.test'),
+  ('00000000-0000-4000-8000-0000000000d4', 'tecnico@ejemplo.test');
 insert into public.app_admins (user_id) values ('00000000-0000-4000-8000-0000000000a1');
 insert into public.app_users (user_id, role, display_name) values
   ('00000000-0000-4000-8000-0000000000c3', 'recepcion', 'Recepción');
@@ -18,6 +19,8 @@ insert into public.payment_methods (id, code, name, kind) values
   ('c3000000-0000-4000-8000-000000000002', 'QA-FD-TR', 'Banco FD', 'transferencia');
 insert into public.staff_members (id, full_name, is_technician) values
   ('c4000000-0000-4000-8000-000000000001', 'Técnica FD', true);
+insert into public.app_users (user_id, role, display_name, staff_id) values
+  ('00000000-0000-4000-8000-0000000000d4', 'tecnico', 'Técnica', 'c4000000-0000-4000-8000-000000000001');
 insert into public.staff_compensation (staff_id, valid_from, monthly_base_salary, salary_day_divisor) values
   ('c4000000-0000-4000-8000-000000000001', public.clinic_today() - 400, 9000, 30);
 insert into public.staff_schedules (staff_id, branch_id, weekday, start_time, end_time)
@@ -297,6 +300,41 @@ begin
     'payment_method_id', 'c3000000-0000-4000-8000-000000000002', 'reference', 'TR-11'));
   v_rep := public.report_management(v_today, v_today);
   assert (v_rep -> 'pending' ->> 'withholdings')::numeric = 0 and (v_rep -> 'results' ->> 'expenses')::numeric = 0, v_rep::text;
+end $$;
+
+-- ───────────── Recepción y técnico: nada de obligaciones, planilla, asistencia ni resultados.
+do $$
+declare
+  u text;
+  call text;
+begin
+  foreach u in array array['00000000-0000-4000-8000-0000000000c3', '00000000-0000-4000-8000-0000000000d4'] loop
+    perform set_config('request.jwt.claim.sub', u, true);
+    assert (select count(*) from public.expense_obligations) = 0, 've obligaciones ' || u;
+    assert (select count(*) from public.staff_attendance) = 0, 've asistencia ' || u;
+    assert (select count(*) from public.payroll_lines) = 0, 've planilla ' || u;
+    foreach call in array array[
+      $q$select public.create_expense_obligation(gen_random_uuid(), '{"category":"x","description":"x","amount":1}')$q$,
+      $q$select public.pay_expense_obligation(gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), null)$q$,
+      $q$select public.void_expense_obligation(gen_random_uuid(), 'motivo de prueba')$q$,
+      $q$select public.approve_payroll(gen_random_uuid(), '{}')$q$,
+      $q$select public.payroll_preview(public.clinic_today(), public.clinic_today())$q$,
+      $q$select * from public.attendance_sheet(public.clinic_today(), public.clinic_today())$q$,
+      $q$select public.report_management(public.clinic_today(), public.clinic_today())$q$
+    ] loop
+      begin
+        execute call;
+        raise exception 'aceptó: % (%)', call, u;
+      exception when insufficient_privilege then null;
+      end;
+    end loop;
+  end loop;
+  -- El técnico tampoco opera la caja.
+  begin
+    perform public.record_cash_movement(gen_random_uuid(), gen_random_uuid(), 'ingreso', 1, 'Intento');
+    raise exception 'aceptó caja';
+  exception when insufficient_privilege then null;
+  end;
 end $$;
 
 rollback;
