@@ -2,17 +2,10 @@
 
 Nada de esto se ha ejecutado en producción. Cada paso de la sección 2 requiere autorización de Carlos.
 
-## 1. Urgente: respaldos
+## 1. Respaldos
 
-Desde el 24 de diciembre a las 07:51 UTC el respaldo diario falla al verificar la restauración (la regla de
-cierre de caja rechazaba los cierres históricos). La corrección está en este PR
-(`scripts/respaldo/verificar-restauracion.sh`) y toca solo scripts, pruebas y documentación.
-
-Opciones, de la más rápida a la más lenta:
-
-1. Ejecutar «Respaldo de la base de datos» desde la rama del PR (solo lee producción; deja una copia cifrada).
-2. Llevar el commit del respaldo a `main` en un PR aparte: no publica el sitio ni consume créditos.
-3. Esperar a la publicación completa (el respaldo previo a la migración ya usará la corrección).
+Resuelto el 24 de diciembre con el PR #21, ya en `main`: la copia diaria vuelve a verificarse. Antes de cada
+paso de producción, confirmar que haya una copia del día en verde y ninguna alerta abierta.
 
 ## 2. Orden de puesta en producción
 
@@ -57,7 +50,6 @@ Marcar solo lo comprobado en producción.
 
 ## 4. Pendientes y riesgos
 
-- Respaldos (sección 1) hasta que la corrección llegue a `main`.
 - `admin-usuarios` sin publicar.
 - INSS, IR y descuentos por faltas: manuales, sin reglas legales confirmadas.
 - No se pudo inspeccionar la base de producción desde el desarrollo: comprobar allí que haya una sola

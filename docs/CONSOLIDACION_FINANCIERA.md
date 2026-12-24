@@ -95,8 +95,8 @@ sumando las tablas:
 
 ### Qué cambia la migración `20261226000100`
 
-Solo agrega o reemplaza reglas; no modifica ni borra filas existentes (comprobado con la prueba de
-actualización de `npm run test:db`):
+Solo agrega o reemplaza reglas; no modifica ni borra filas existentes (`npm run test:db` la aplica
+sobre una base con caja en negativo, alerta, gasto, adelanto y planilla ya registrados, y compara cada tabla):
 
 - Disparadores que impiden sacar más efectivo del que hay (movimientos, gastos, compras, adelantos, planilla,
   anulaciones) y categoría en los movimientos manuales.
@@ -171,11 +171,9 @@ Supabase gratuito **no incluye respaldos automáticos**: la única copia es el f
 
 **GitHub Actions** en repositorio público no tiene costo por minutos.
 
-**Respaldos (revisados el 24 de diciembre).** El flujo falló desde las 07:51 UTC de ese día: al verificar la
-restauración, la regla `NOT VALID` de cierre de caja rechazaba los cierres históricos. Última copia
-verificada antes del arreglo: 04:30 UTC. El vigía abrió su alerta como debía. La corrección está en
-`scripts/respaldo/verificar-restauracion.sh`, con prueba de ida y vuelta; hace efecto en los horarios
-programados cuando llegue a `main`.
+**Respaldos.** El 24 de diciembre fallaron entre las 07:51 y las 16:31 UTC: al verificar la restauración, la
+regla `NOT VALID` de cierre de caja rechazaba los cierres históricos. Corregido en `main` con el PR #21; la copia
+de las 16:53 UTC se restauró completa (contenido, restricciones y disparadores idénticos).
 
 Contingencia de alojamiento: `docs/CONTINGENCIA_ALOJAMIENTO.md`.
 

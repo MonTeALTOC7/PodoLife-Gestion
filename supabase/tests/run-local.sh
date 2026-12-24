@@ -198,6 +198,66 @@ begin
   raise notice 'tablas intactas tras controles y roles: %', n;
 end $$;
 SQL
+  # Tercera actualización: operación del día en curso (caja en negativo como CJ-000002, conteo con alerta,
+  # gasto, adelanto y planilla aprobada con pago parcial) antes de fondos, asistencia y reportes. Se
+  # comparan todas las tablas en las columnas que ya existían.
+  "${UPG[@]}" <<'SQL' || ok=0
+insert into public.payment_methods (id, code, name, kind) values
+  ('73000000-0000-4000-8000-000000000001', 'QA-UP-EF', 'Efectivo UP', 'efectivo'),
+  ('73000000-0000-4000-8000-000000000002', 'QA-UP-TR', 'Transferencia UP', 'transferencia');
+insert into public.staff_members (id, full_name, role_title) values ('74000000-0000-4000-8000-000000000001', 'Persona UP', 'Apoyo');
+insert into public.staff_compensation (staff_id, valid_from, monthly_base_salary, salary_day_divisor)
+values ('74000000-0000-4000-8000-000000000001', public.clinic_today(), 9000, 30);
+set role authenticated;
+set request.jwt.claim.sub = '00000000-0000-4000-8000-0000000000a1';
+select public.open_cash_session('71000000-0000-4000-8000-000000000001', 0) as caja \gset
+select public.record_cash_movement(gen_random_uuid(), :'caja', 'ingreso', 880, 'Ingreso histórico') is not null as m1,
+       public.record_cash_movement(gen_random_uuid(), :'caja', 'egreso', 900, 'Egreso histórico') is not null as m2 \gset
+select public.submit_cash_count(gen_random_uuid(), :'caja', 0) is not null as conteo \gset
+select public.record_expense(gen_random_uuid(), jsonb_build_object('branch_id', '71000000-0000-4000-8000-000000000001',
+  'category', 'Servicios', 'description', 'Gasto histórico', 'amount', 75,
+  'payment_method_id', '73000000-0000-4000-8000-000000000002')) is not null as gasto \gset
+select public.record_advance(gen_random_uuid(), jsonb_build_object('branch_id', '71000000-0000-4000-8000-000000000001',
+  'staff_id', '74000000-0000-4000-8000-000000000001', 'amount', 100,
+  'payment_method_id', '73000000-0000-4000-8000-000000000002')) is not null as adelanto \gset
+select public.approve_payroll(gen_random_uuid(), jsonb_build_object('period_start', public.clinic_today(), 'period_end', public.clinic_today(),
+  'lines', jsonb_build_array(jsonb_build_object('staff_id', '74000000-0000-4000-8000-000000000001', 'days', 1,
+    'extras', 40, 'extras_note', 'Horas extras', 'advance_deduction', 60)))) as planilla \gset
+select public.record_payroll_payment(gen_random_uuid(), l.id, '73000000-0000-4000-8000-000000000002', 200,
+  '71000000-0000-4000-8000-000000000001') is not null as pago from public.payroll_lines l where l.run_id = :'planilla' \gset
+reset role;
+create function verif.huella(p_tabla text, p_columnas text[]) returns text language plpgsql as $$
+declare v text;
+begin
+  execute format('select md5(coalesce(string_agg(f, %L order by f), %L)) from (
+      select (select jsonb_object_agg(e.key, e.value) from jsonb_each(to_jsonb(t)) e where e.key = any (%L::text[]))::text as f
+        from public.%I t) x', '|', '', p_columnas, p_tabla) into v;
+  return v;
+end $$;
+create table verif.huellas3 as
+  select c.tabla, c.columnas, verif.huella(c.tabla, c.columnas) as huella,
+         (xpath('/row/n/text()', query_to_xml(format('select count(*) as n from public.%I', c.tabla), false, true, '')))[1]::text::int as filas
+    from (select r.relname::text as tabla, array_agg(a.attname::text) as columnas
+            from pg_class r join pg_attribute a on a.attrelid = r.oid and a.attnum > 0 and not a.attisdropped
+           where r.relnamespace = 'public'::regnamespace and r.relkind = 'r' group by 1) c;
+SQL
+  for f in "$ROOT"/supabase/migrations/20261226*.sql; do "${UPG[@]}" -f "$f" || ok=0; done
+  "${UPG[@]}" <<'SQL' || ok=0
+do $$
+declare
+  r record;
+begin
+  for r in select * from verif.huellas3 loop
+    assert verif.huella(r.tabla, r.columnas) = r.huella, 'la tabla ' || r.tabla || ' cambió al aplicar fondos y asistencia';
+    assert (xpath('/row/n/text()', query_to_xml(format('select count(*) as n from public.%I', r.tabla), false, true, '')))[1]::text::int = r.filas,
+      'la tabla ' || r.tabla || ' cambió de filas';
+  end loop;
+  assert (select count(*) from verif.huellas3 where filas > 0 and tabla in ('cash_sessions', 'cash_movements', 'cash_count_attempts',
+    'cash_alerts', 'expenses', 'payroll_advances', 'payroll_runs', 'payroll_lines', 'payroll_payments')) = 9, 'historial sembrado';
+  assert (select kind from public.cash_alerts) = 'sobrante', 'la alerta histórica no se reclasifica';
+  assert (select net_amount from public.payroll_lines) = 280, 'la planilla aprobada no cambia';
+end $$;
+SQL
   if [ "$ok" = 1 ]; then
     echo "✓ actualización: las migraciones pendientes preservan datos y catálogos"
   else
@@ -207,20 +267,46 @@ SQL
 fi
 
 # Respaldo de ida y vuelta de la base actualizada (con un cierre histórico con faltante, anterior a los
-# controles): se restaura con el mismo script que usa el respaldo diario.
+# controles): se restaura con el mismo script que usa el respaldo diario y se compara con la original.
 if command -v node >/dev/null 2>&1; then
   "${PSQL[@]}" -c "create database restauracion"
   mkdir -p "$WORK/respaldo"
   "$PG_BIN/pg_dump" -h "$WORK" -p "$PORT" -U postgres --schema-only actualizacion >"$WORK/respaldo/esquema.sql"
   "$PG_BIN/pg_dump" -h "$WORK" -p "$PORT" -U postgres --data-only actualizacion >"$WORK/respaldo/datos.sql" 2>/dev/null
-  RESTORE="host=$WORK port=$PORT user=postgres dbname=restauracion"
-  CONTROL="select string_agg(conname || ':' || convalidated, ',' order by conname) from pg_constraint where contype = 'c'"
-  if PATH="$PG_BIN:$PATH" bash "$ROOT/scripts/respaldo/verificar-restauracion.sh" "$WORK/respaldo" "$RESTORE" &&
-    [ "$("${PSQL[@]}" -At -d restauracion -c "$CONTROL")" = "$("${PSQL[@]}" -At -d actualizacion -c "$CONTROL")" ]; then
-    echo "✓ respaldo y restauración con cierres históricos"
+  verificar() { PATH="$PG_BIN:$PATH" bash "$ROOT/scripts/respaldo/verificar-restauracion.sh" "$1" "host=$WORK port=$PORT user=postgres dbname=$2"; }
+  # Restricciones (definición y validación), disparadores, políticas y contenido de cada tabla.
+  inventario() {
+    "${PSQL[@]}" -At -d "$1" -c "
+      select 'r ' || conrelid::regclass || ' ' || conname || ' ' || convalidated || ' ' ||
+             translate(pg_get_constraintdef(oid), '()', '') -- al recrearla, PostgreSQL quita paréntesis redundantes
+        from pg_constraint where conrelid <> 0 and connamespace = 'public'::regnamespace
+      union all select 't ' || tgrelid::regclass || ' ' || tgname || ' ' || tgenabled::text from pg_trigger where not tgisinternal
+      union all select 'p ' || tablename || ' ' || policyname || ' ' || coalesce(qual, '') || coalesce(with_check, '') from pg_policies
+      union all select 'd ' || c.relname || ' ' || c.relrowsecurity || ' ' || (xpath('/row/h/text()', query_to_xml(format(
+          'select md5(coalesce(string_agg(x::text, %L order by x::text), %L)) as h from public.%I x', '|', '', c.relname),
+          false, true, '')))[1]::text
+        from pg_class c where c.relnamespace = 'public'::regnamespace and c.relkind = 'r'
+      order by 1"
+  }
+  if verificar "$WORK/respaldo" restauracion && [ "$(inventario actualizacion)" = "$(inventario restauracion)" ] &&
+    [ "$("${PSQL[@]}" -At -d restauracion -c "select difference from public.cash_sessions where close_kind is null")" = "-100.00" ]; then
+    echo "✓ respaldo y restauración: reglas, disparadores, políticas y datos históricos idénticos"
   else
-    echo "✗ respaldo y restauración con cierres históricos"
+    echo "✗ respaldo y restauración: la base restaurada no es idéntica"
     status=1
+  fi
+  # Una fila que incumple una regla vigente se rechaza, y el error no imprime su contenido (registro público).
+  "${PSQL[@]}" -c "create database restauracion_mala"
+  mkdir -p "$WORK/malo" && cp "$WORK/respaldo/esquema.sql" "$WORK/malo/"
+  sed 's/^\(.*\)QA-UP\(.*\)$/&\n&/' "$WORK/respaldo/datos.sql" >"$WORK/malo/datos.sql"
+  if salida="$(verificar "$WORK/malo" restauracion_mala 2>&1)"; then
+    echo "✗ se aceptó un respaldo con filas inválidas"
+    status=1
+  elif printf '%s' "$salida" | grep -qE 'DETAIL|CONTEXT|QA-UP' || ! printf '%s' "$salida" | grep -q 'ERROR'; then
+    echo "✗ el error del respaldo imprime contenido o no se reconoce"
+    status=1
+  else
+    echo "✓ un respaldo inválido se rechaza sin imprimir su contenido"
   fi
 fi
 
