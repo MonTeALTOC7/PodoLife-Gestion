@@ -102,29 +102,8 @@ function PatientDetail({ patient: p }: { patient: Patient }) {
       </div>
 
       <div className="grid gap-6 xl:grid-cols-[22rem_minmax(0,1fr)]">
-        <Card className="h-fit">
-          <CardHeader title="Datos de contacto" />
-          <dl className="grid gap-3 px-5 py-4 text-sm">
-            <Item label="Teléfono">
-              {p.phone ? (
-                <a
-                  href={`tel:${p.phone.replace(/[^\d+]/g, '')}`}
-                  className="inline-flex items-center gap-1.5 text-teal-700 hover:underline"
-                >
-                  <Phone className="size-3.5" aria-hidden /> {p.phone}
-                </a>
-              ) : null}
-            </Item>
-            <Item label="Teléfono alterno">{p.phoneAlt}</Item>
-            <Item label="Correo">{p.email}</Item>
-            <Item label="Identificación">{p.nationalId}</Item>
-            <Item label="Fecha de nacimiento">
-              {p.birthDate ? formatDateKey(p.birthDate, { day: 'numeric', month: 'long', year: 'numeric' }) : null}
-            </Item>
-            <Item label="Dirección">{p.address}</Item>
-            <Item label="Observaciones">{p.notes && <span className="whitespace-pre-line">{p.notes}</span>}</Item>
-          </dl>
-        </Card>
+        {/* En teléfono y tablet va al final: primero lo que hay que hacer con el paciente. */}
+        <ContactCard patient={p} />
 
         <div className="flex flex-col gap-6">
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -135,6 +114,14 @@ function PatientDetail({ patient: p }: { patient: Patient }) {
           </div>
           {can('sales.write') && pending.length > 0 && <PendingCharges rows={pending} />}
           {canSales && <AccountSummary patientId={p.id} pendingCount={pending.length} />}
+          {!upcoming && lastAttended && can('agenda.write') && p.isActive && (
+            <Card className="flex flex-wrap items-center justify-between gap-2 px-5 py-4 text-sm">
+              <span className="text-ink-700">Sin próxima cita agendada.</span>
+              <Link to={followUpHref(lastAttended)} className="font-medium text-teal-700 hover:underline">
+                Programar seguimiento
+              </Link>
+            </Card>
+          )}
           {upcoming && (
             <Card className="border-teal-200 bg-teal-50/40 px-5 py-4">
               <p className="text-xs font-semibold tracking-wide text-teal-800 uppercase">Próxima cita</p>
@@ -168,7 +155,12 @@ function PatientDetail({ patient: p }: { patient: Patient }) {
                 ) : (
                   <ol className="divide-y divide-line">
                     {rows.map((a) => (
-                      <HistoryRow key={a.id} a={a} pendingCharge={pendingIds.has(a.id)} />
+                      <HistoryRow
+                        key={a.id}
+                        a={a}
+                        pendingCharge={pendingIds.has(a.id)}
+                        sale={(sales.data ?? []).find((s) => s.appointmentId === a.id && s.status === 'confirmada')}
+                      />
                     ))}
                   </ol>
                 )
@@ -325,7 +317,7 @@ function SaleRow({ s, onOpen }: { s: SaleSummary; onOpen: () => void }) {
   )
 }
 
-function HistoryRow({ a, pendingCharge }: { a: Appointment; pendingCharge: boolean }) {
+function HistoryRow({ a, pendingCharge, sale }: { a: Appointment; pendingCharge: boolean; sale?: SaleSummary }) {
   const { multiBranch } = useSite()
   const { dateKey } = clinicParts(a.startsAt)
   return (
@@ -348,6 +340,11 @@ function HistoryRow({ a, pendingCharge }: { a: Appointment; pendingCharge: boole
             {multiBranch && ` · ${a.branchName}`}
           </span>
           {a.statusReason && <span className="block text-xs text-ink-500">Motivo: {a.statusReason}</span>}
+          {sale && (
+            <span className="block text-xs text-ink-500 tabular-nums">
+              Cobrado en {sale.number} · {formatCurrency(sale.total)}
+            </span>
+          )}
         </span>
         <span className="flex flex-wrap gap-1.5">
           <AppointmentStatusBadge status={a.status} />
@@ -358,12 +355,47 @@ function HistoryRow({ a, pendingCharge }: { a: Appointment; pendingCharge: boole
   )
 }
 
-function Item({ label, children }: { label: string; children: React.ReactNode }) {
+/** Solo los datos que existen: una ficha nueva no muestra una columna de rayas. */
+function ContactCard({ patient: p }: { patient: Patient }) {
+  const items: [string, React.ReactNode][] = [
+    [
+      'Teléfono',
+      p.phone && (
+        <a
+          href={`tel:${p.phone.replace(/[^\d+]/g, '')}`}
+          className="inline-flex items-center gap-1.5 text-teal-700 hover:underline"
+        >
+          <Phone className="size-3.5" aria-hidden /> {p.phone}
+        </a>
+      ),
+    ],
+    ['Teléfono alterno', p.phoneAlt],
+    ['Correo', p.email],
+    ['Identificación', p.nationalId],
+    [
+      'Fecha de nacimiento',
+      p.birthDate && formatDateKey(p.birthDate, { day: 'numeric', month: 'long', year: 'numeric' }),
+    ],
+    ['Dirección', p.address],
+    ['Observaciones', p.notes && <span className="whitespace-pre-line">{p.notes}</span>],
+  ]
+  const filled = items.filter(([, value]) => Boolean(value))
   return (
-    <div>
-      <dt className="text-xs font-medium text-ink-500">{label}</dt>
-      <dd className="mt-0.5 text-ink-900">{children ?? <span className="text-ink-400">—</span>}</dd>
-    </div>
+    <Card className="order-last h-fit xl:order-none">
+      <CardHeader title="Datos de contacto" />
+      {filled.length === 0 ? (
+        <p className="px-5 py-4 text-sm text-ink-500">Sin datos de contacto. Agréguelos con «Editar».</p>
+      ) : (
+        <dl className="grid gap-3 px-5 py-4 text-sm">
+          {filled.map(([label, value]) => (
+            <div key={label}>
+              <dt className="text-xs font-medium text-ink-500">{label}</dt>
+              <dd className="mt-0.5 text-ink-900">{value}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </Card>
   )
 }
 

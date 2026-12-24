@@ -75,6 +75,8 @@ export function ClinicalNotes({ patientId, active }: { patientId: string; active
   const [corrects, setCorrects] = useState<PatientNote | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  // El formulario se abre solo cuando se va a escribir: primero se leen las notas.
+  const [writing, setWriting] = useState(false)
   const g = useGateway()
   const qc = useQueryClient()
   const toast = useToast()
@@ -97,6 +99,7 @@ export function ClinicalNotes({ patientId, active }: { patientId: string; active
       setBody('')
       setFollowUp('')
       setCorrects(null)
+      setWriting(false)
     } catch (e) {
       setError(toAppError(e).message)
     } finally {
@@ -111,7 +114,14 @@ export function ClinicalNotes({ patientId, active }: { patientId: string; active
         title="Observaciones clínicas y seguimiento"
         description="Quedan con autor y fecha y no se pueden editar: una corrección se registra como nota nueva."
       />
-      {can('clinical.write') && active && (
+      {can('clinical.write') && active && !writing && !corrects && (
+        <div className="border-b border-line px-5 py-3">
+          <Button variant="secondary" icon={<ClipboardPen className="size-4" />} onClick={() => setWriting(true)}>
+            Agregar nota
+          </Button>
+        </div>
+      )}
+      {can('clinical.write') && active && (writing || corrects) && (
         <div className="flex flex-col gap-3 border-b border-line px-5 py-4">
           {corrects && (
             <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-ink-700">
@@ -143,9 +153,19 @@ export function ClinicalNotes({ patientId, active }: { patientId: string; active
               {error}
             </p>
           )}
-          <div>
+          <div className="flex flex-wrap gap-2">
             <Button icon={<ClipboardPen className="size-4" />} loading={busy} onClick={() => void submit()}>
               Guardar nota
+            </Button>
+            <Button
+              variant="ghost"
+              onClick={() => {
+                setWriting(false)
+                setCorrects(null)
+                setError(null)
+              }}
+            >
+              Cancelar
             </Button>
           </div>
         </div>
