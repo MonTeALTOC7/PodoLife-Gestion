@@ -23,9 +23,24 @@ if ! grep -q '^COPY "\?auth"\?\."\?users"\? ' "$dir/datos.sql"; then
 fi
 
 psql "$db" -v ON_ERROR_STOP=1 -q -f "$dir/esquema.sql" > /dev/null
+
+# Las reglas «NOT VALID» no se exigen a las filas anteriores a ellas, pero sí a las que se cargan: se
+# retiran mientras entran los datos y se vuelven a crear igual (si no, un cierre de caja histórico
+# impide restaurar).
+reglas() {
+  psql "$db" -v ON_ERROR_STOP=1 -At -c "select format(\$f\$$1\$f\$, conrelid::regclass, conname, pg_get_constraintdef(oid))
+    from pg_constraint where contype = 'c' and not convalidated and connamespace = 'public'::regnamespace
+   order by conname"
+}
+quitar="$(reglas 'alter table %1$s drop constraint %2$I;')"
+reponer="$(reglas 'alter table %1$s add constraint %2$I %3$s;')"
+
 {
   echo 'SET session_replication_role = replica;'
+  printf '%s\n' "$quitar"
   cat "${archivos[@]}"
+  # El volcado puede vaciar search_path: las reglas repuestas nombran sus objetos completos.
+  printf 'SET search_path = public;\n%s\n' "$reponer"
 } | psql "$db" -v ON_ERROR_STOP=1 -q --single-transaction > /dev/null
 
 esperado="$(conteos_respaldo "${archivos[@]}")"

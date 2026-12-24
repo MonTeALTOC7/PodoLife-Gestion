@@ -206,4 +206,22 @@ SQL
   fi
 fi
 
+# Respaldo de ida y vuelta de la base actualizada (con un cierre histórico con faltante, anterior a los
+# controles): se restaura con el mismo script que usa el respaldo diario.
+if command -v node >/dev/null 2>&1; then
+  "${PSQL[@]}" -c "create database restauracion"
+  mkdir -p "$WORK/respaldo"
+  "$PG_BIN/pg_dump" -h "$WORK" -p "$PORT" -U postgres --schema-only actualizacion >"$WORK/respaldo/esquema.sql"
+  "$PG_BIN/pg_dump" -h "$WORK" -p "$PORT" -U postgres --data-only actualizacion >"$WORK/respaldo/datos.sql" 2>/dev/null
+  RESTORE="host=$WORK port=$PORT user=postgres dbname=restauracion"
+  CONTROL="select string_agg(conname || ':' || convalidated, ',' order by conname) from pg_constraint where contype = 'c'"
+  if PATH="$PG_BIN:$PATH" bash "$ROOT/scripts/respaldo/verificar-restauracion.sh" "$WORK/respaldo" "$RESTORE" &&
+    [ "$("${PSQL[@]}" -At -d restauracion -c "$CONTROL")" = "$("${PSQL[@]}" -At -d actualizacion -c "$CONTROL")" ]; then
+    echo "✓ respaldo y restauración con cierres históricos"
+  else
+    echo "✗ respaldo y restauración con cierres históricos"
+    status=1
+  fi
+fi
+
 exit $status
