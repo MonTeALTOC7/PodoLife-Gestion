@@ -150,6 +150,8 @@ interface EditRow {
   extrasNote: string
   bonus: string
   bonusNote: string
+  inss: string
+  ir: string
   other: string
   otherNote: string
   advance: string
@@ -206,6 +208,8 @@ function NewRunDialog({
           extrasNote: '',
           bonus: '',
           bonusNote: '',
+          inss: '',
+          ir: '',
           other: '',
           otherNote: '',
           advance: p.advancesPending,
@@ -223,6 +227,8 @@ function NewRunDialog({
                 bonus: parseMoney(e.bonus) ?? 0,
                 advanceDeduction: parseMoney(e.advance) ?? 0,
                 otherDeductions: parseMoney(e.other) ?? 0,
+                inss: parseMoney(e.inss) ?? 0,
+                ir: parseMoney(e.ir) ?? 0,
               })
             : null
         return { p, e, calc }
@@ -255,6 +261,8 @@ function NewRunDialog({
         extrasNote: e.extrasNote.trim() || null,
         bonus: parseMoney(e.bonus) ?? 0,
         bonusNote: e.bonusNote.trim() || null,
+        inss: parseMoney(e.inss) ?? 0,
+        ir: parseMoney(e.ir) ?? 0,
         otherDeductions: parseMoney(e.other) ?? 0,
         otherDeductionsNote: e.otherNote.trim() || null,
         advanceDeduction: parseMoney(e.advance) ?? 0,
@@ -383,7 +391,11 @@ function NewRunDialog({
                         <p className="text-ink-500">Comisiones</p>
                         <p className="tabular-nums">{formatCurrency(p.commissions)}</p>
                       </div>
-                      <MoneyField label="Extras" value={e.extras} onChange={(v) => set(p.staffId, { extras: v })} />
+                      <MoneyField
+                        label="Horas extras"
+                        value={e.extras}
+                        onChange={(v) => set(p.staffId, { extras: v })}
+                      />
                       <MoneyField label="Bono" value={e.bonus} onChange={(v) => set(p.staffId, { bonus: v })} />
                       <MoneyField
                         label="Descontar adelantos"
@@ -391,6 +403,8 @@ function NewRunDialog({
                         onChange={(v) => set(p.staffId, { advance: v })}
                         hint={`Pendiente ${formatCurrency(p.advancesPending)}`}
                       />
+                      <MoneyField label="INSS" value={e.inss} onChange={(v) => set(p.staffId, { inss: v })} />
+                      <MoneyField label="IR" value={e.ir} onChange={(v) => set(p.staffId, { ir: v })} />
                       <MoneyField
                         label="Otras deducciones"
                         value={e.other}
@@ -398,7 +412,7 @@ function NewRunDialog({
                       />
                       {(parseMoney(e.extras) ?? 0) > 0 && (
                         <InputField
-                          label="Concepto de extras"
+                          label="Concepto de las horas extras"
                           value={e.extrasNote}
                           onChange={(ev) => set(p.staffId, { extrasNote: ev.target.value })}
                         />
@@ -423,7 +437,8 @@ function NewRunDialog({
               ))}
               {rows.length === 0 && <p className="text-sm text-ink-500">No hay personal activo.</p>}
               <Alert tone="info" title="Deducciones de ley">
-                INSS, IR y otras retenciones legales no se calculan automáticamente: regístrelas en «Otras deducciones».
+                INSS e IR no se calculan: escriba el importe confirmado por quien lleva la planilla, o déjelos en
+                blanco.
               </Alert>
             </div>
           )}
@@ -715,13 +730,15 @@ export function PaySlip({ line, run }: { line: PayrollLine; run: PayrollRun }) {
         <tbody>
           {group('Ingresos')}
           {row('Salario ordinario', line.ordinaryAmount)}
-          {Number(line.commissionsAmount) > 0 && row('Comisiones', line.commissionsAmount)}
-          {Number(line.extrasAmount) > 0 && row('Extras', line.extrasAmount, line.extrasNote)}
-          {Number(line.bonusAmount) > 0 && row('Bono', line.bonusAmount, line.bonusNote)}
+          {row('Comisiones', line.commissionsAmount)}
+          {row('Horas extras', line.extrasAmount, line.extrasNote)}
+          {row('Bonos', line.bonusAmount, line.bonusNote)}
           {subtotal('Total devengado', line.grossAmount)}
           {group('Deducciones')}
-          {Number(line.advancesAmount) > 0 && row('Adelantos', line.advancesAmount)}
-          {Number(line.otherDeductions) > 0 && row('Otras deducciones', line.otherDeductions, line.otherDeductionsNote)}
+          {row('Adelantos', line.advancesAmount)}
+          {row('INSS', line.inssAmount ?? '0')}
+          {row('IR', line.irAmount ?? '0')}
+          {row('Otras deducciones', line.otherDeductions, line.otherDeductionsNote)}
           {subtotal('Total deducciones', line.deductionsAmount)}
         </tbody>
       </table>

@@ -50,6 +50,14 @@ test('asistencia, planilla semanal con bono, pago parcial y reporte gerencial', 
   await expect(calc.getByText(/Trabajado 1/)).toBeVisible()
   await calc.getByRole('textbox', { name: /^Bono/ }).first().fill('100')
   await calc.getByLabel('Concepto del bono').fill('Meta semanal ficticia')
+  // INSS e IR manuales: restan del neto y quedan en la colilla.
+  const before = await calc
+    .getByText(/^Neto C\$/)
+    .first()
+    .textContent()
+  await calc.getByRole('textbox', { name: /^INSS/ }).first().fill('10')
+  await calc.getByRole('textbox', { name: /^IR/ }).first().fill('5')
+  await expect(calc.getByText(/^Neto C\$/).first()).not.toHaveText(before!)
   await expectAccessible(page)
   await expectNoHorizontalOverflow(page)
   await calc.getByRole('button', { name: /^Aprobar/ }).click()

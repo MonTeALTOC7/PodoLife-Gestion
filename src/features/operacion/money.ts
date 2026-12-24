@@ -21,10 +21,12 @@ export function payrollNet(input: {
   bonus?: number
   advanceDeduction: number
   otherDeductions: number
+  inss?: number
+  ir?: number
 }) {
   const ordinary = round2((input.monthlyBaseSalary / input.salaryDayDivisor) * input.days)
   const gross = round2(ordinary + input.commissions + input.extras + (input.bonus ?? 0))
-  const deductions = round2(input.advanceDeduction + input.otherDeductions)
+  const deductions = round2(input.advanceDeduction + input.otherDeductions + (input.inss ?? 0) + (input.ir ?? 0))
   return { ordinary, gross, deductions, net: round2(gross - deductions) }
 }
 
