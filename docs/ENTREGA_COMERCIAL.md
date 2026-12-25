@@ -1,6 +1,7 @@
 # Entrega comercial: publicación y lista de comprobación
 
-Nada de esto se ha ejecutado en producción. Cada paso de la sección 2 requiere autorización de Carlos.
+La sección 2 se ejecutó el 24 de diciembre hasta el paso 6 (PR #19, `03ba62c`). Estado y pendientes actuales:
+[entrega/ACEPTACION_FINAL.md](entrega/ACEPTACION_FINAL.md).
 
 ## 1. Respaldos
 

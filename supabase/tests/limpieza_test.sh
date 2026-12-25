@@ -92,3 +92,53 @@ echo 'BORRAR 4' | limpiar --seleccion "$WORK/prueba.csv" --ejecutar | grep -q 'B
 [ "$(q "select count(*) from pg_trigger t join pg_class c on c.oid = t.tgrelid where not t.tgisinternal and t.tgenabled = 'D'")" = 0 ] ||
   fail "quedaron protecciones suspendidas"
 echo "  ✓ borra solo lo elegido, reconstruye existencias y conserva lo real"
+
+# Consultas de entrega para el editor SQL de Supabase: se envían completas en un solo texto, como allí.
+E="$ROOT/scripts/entrega"
+"${PSQL[@]}" >/dev/null <<'SQL'
+select set_config('app.importing', 'on', false);
+insert into public.items (id, name, kind, tracks_lots) values
+  ('d7000000-0000-4000-8000-0000000000b1', 'Insumo B1', 'suministro', false),
+  ('d7000000-0000-4000-8000-0000000000b2', 'Insumo B2', 'suministro', false),
+  ('d7000000-0000-4000-8000-0000000000b3', 'Insumo con lote', 'suministro', true),
+  ('d7000000-0000-4000-8000-0000000000b4', 'Insumo contado', 'suministro', false);
+select set_config('app.importing', 'off', false);
+set role authenticated;
+set request.jwt.claim.sub = '00000000-0000-4000-8000-0000000000a1';
+select public.post_inventory_document(gen_random_uuid(), 'apertura', 'd2000000-0000-4000-8000-000000000001',
+  '[{"item_id":"d7000000-0000-4000-8000-0000000000b4","quantity":25}]');
+SQL
+antes=$(huella)
+q "$(cat "$E/1-diagnostico.sql")" >"$WORK/diagnostico.txt"
+[ "$(wc -l <"$WORK/diagnostico.txt")" = 27 ] || fail "diagnóstico incompleto"
+! grep -E '\(debe ser [01]\)' "$WORK/diagnostico.txt" | grep -q REVISAR || fail "diagnóstico: control en falso"
+q "$(cat "$E/2-existencias-lista.sql")" >"$WORK/lista.txt"
+[ "$(grep -c 'Se carga$' "$WORK/lista.txt")" = 2 ] && [ "$(grep -c 'Se omite' "$WORK/lista.txt")" = 2 ] || fail "lista de existencias"
+! q "$(cat "$E/3-existencias-carga.sql")" >/dev/null 2>&1 || fail "la carga no exigió autorización"
+carga() { sed "s/v_autorizados int := 0;/v_autorizados int := $1;/" "$E/3-existencias-carga.sql"; }
+! q "$(carga 3)" >/dev/null 2>&1 || fail "la carga aceptó una cantidad distinta de la autorizada"
+[ "$(huella)" = "$antes" ] || fail "una consulta de entrega cambió datos"
+q "$(carga 2)" >"$WORK/carga.txt"
+[ "$(cut -d'|' -f2,3 "$WORK/carga.txt" | sed 's/\.000//' | sort)" = "$(grep 'Se carga$' "$WORK/lista.txt" | cut -d'|' -f2,5 | sort)" ] ||
+  fail "lo cargado difiere de la lista"
+awk -F'|' '$4 < 1 || $4 > 10 { exit 1 }' "$WORK/carga.txt" || fail "existencia fuera de 1 a 10"
+! q "$(carga 2)" >/dev/null 2>&1 || fail "la carga se duplicó"
+[ "$(q "select count(*) from public.inventory_documents where reference = 'PRUEBA-EXISTENCIAS'")" = 2 ] || fail "documentos de carga"
+echo "  ✓ existencias de prueba: lista = carga, de 1 a 10, con candado y sin duplicar"
+
+{ echo tipo,numero; cut -d'|' -f1 "$WORK/carga.txt" | sed 's/^/inventario,/'; } >"$WORK/editor.csv"
+cargado=$(huella)
+G="$ROOT/scripts/limpieza/para-editor.sh"
+q "$(bash "$G" "$WORK/editor.csv")" >"$WORK/simulacion.txt" 2>&1 && fail "la simulación del editor debía terminar deshecha"
+grep -q 'SIMULACIÓN CORRECTA.*inventory_documents 2' "$WORK/simulacion.txt" || fail "simulación del editor"
+[ "$(huella)" = "$cargado" ] || fail "la simulación del editor cambió datos"
+q "$(bash "$G" "$WORK/editor.csv" --ejecutar)" | grep -q '^inventory_documents|2$' || fail "ejecución del editor"
+[ "$(q "select count(*) from public.stock_balances b join public.items i on i.id = b.item_id where i.name like 'Insumo B%'")" = 0 ] ||
+  fail "quedaron existencias ficticias"
+[ "$(q "select quantity::int from public.stock_balances b join public.items i on i.id = b.item_id where i.name = 'Insumo contado'")" = 25 ] ||
+  fail "se tocó un insumo contado"
+[ "$(q "select count(*) from pg_trigger t join pg_class c on c.oid = t.tgrelid where not t.tgisinternal and t.tgenabled = 'D'")" = 0 ] ||
+  fail "quedaron protecciones suspendidas (editor)"
+printf 'tipo,numero\nventa,V-1); drop table x;--\n' >"$WORK/mala.csv"
+! bash "$G" "$WORK/mala.csv" >/dev/null 2>&1 || fail "aceptó una selección con código"
+echo "  ✓ limpieza desde el editor: simula sin cambios, ejecuta solo lo elegido y conserva lo contado"
