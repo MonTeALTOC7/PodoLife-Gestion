@@ -1,3 +1,4 @@
+import { useAuth } from '@/auth/AuthContext'
 import { Ban, Banknote, Eye, Plus, ShoppingBag, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { PeriodPicker } from '@/components/PeriodPicker'
@@ -34,7 +35,8 @@ export function ComprasPage() {
   const query = usePurchases({ from: period.from, to: period.to })
   const [params, setParams] = useSearchParams()
   // «Nuevo» desde el Inicio o el menú rápido abre el formulario directamente.
-  const [creating, setCreating] = useState(params.get('nuevo') === 'compra')
+  const canWrite = useAuth().can('finance.write')
+  const [creating, setCreating] = useState(canWrite && params.get('nuevo') === 'compra')
   const closeCreate = () => {
     setCreating(false)
     if (params.has('nuevo')) setParams({}, { replace: true })
@@ -52,9 +54,11 @@ export function ComprasPage() {
         title={module.label}
         description="La mercadería entra al almacén; lo que no se paga queda como saldo por pagar."
         actions={
-          <Button variant="accent" icon={<Plus className="size-4" />} onClick={() => setCreating(true)}>
-            Registrar compra
-          </Button>
+          canWrite && (
+            <Button variant="accent" icon={<Plus className="size-4" />} onClick={() => setCreating(true)}>
+              Registrar compra
+            </Button>
+          )
         }
       />
       <Card>
@@ -127,12 +131,12 @@ export function ComprasPage() {
                       <IconButton label={`Ver ${r.number}`} onClick={() => setViewing(r)}>
                         <Eye className="size-4" />
                       </IconButton>
-                      {r.status === 'registrada' && Number(r.balance) > 0 && (
+                      {canWrite && r.status === 'registrada' && Number(r.balance) > 0 && (
                         <IconButton label={`Pagar ${r.number}`} onClick={() => setPaying(r)}>
                           <Banknote className="size-4" />
                         </IconButton>
                       )}
-                      {r.status === 'registrada' && (
+                      {canWrite && r.status === 'registrada' && (
                         <IconButton label={`Anular ${r.number}`} onClick={() => setVoiding(r)}>
                           <Ban className="size-4" />
                         </IconButton>

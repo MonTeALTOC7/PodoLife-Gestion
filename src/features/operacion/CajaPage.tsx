@@ -772,15 +772,15 @@ function CloseDialog({
             <p className="mt-1 text-sm">Justificación del responsable: «{last!.justification}»</p>
             <p className="mt-1 text-sm">
               {can('cash.authorize')
-                ? 'Como administrador puede autorizar un cierre excepcional; la diferencia real queda registrada.'
-                : 'Un administrador debe autorizar un cierre excepcional. La alerta ya quedó registrada.'}
+                ? 'Puede autorizar un cierre excepcional; la diferencia real queda registrada.'
+                : 'Una persona autorizada debe aprobar un cierre excepcional. La alerta ya quedó registrada.'}
             </p>
           </Alert>
         )}
         {pending && can('cash.authorize') && authorizationMode === 'requiere_otro' && (
-          <Alert tone="warning" title="Debe autorizar otro administrador">
-            Usted participó en el arqueo y hay más de un administrador activo. Debe revisar y autorizar, desde su propia
-            cuenta, un administrador que no haya contado.
+          <Alert tone="warning" title="Debe autorizar otra persona">
+            Usted participó en el arqueo y hay otra persona que puede autorizar. Debe revisar y autorizar, desde su
+            propia cuenta, alguien que no haya contado.
           </Alert>
         )}
         {pending && can('cash.authorize') && authorizationMode !== 'requiere_otro' && (

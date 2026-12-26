@@ -102,3 +102,51 @@ test('usuario sin perfil no entra; el administrador gestiona perfiles y ve la ma
 
   await expectNoHorizontalOverflow(page)
 })
+
+test('permisos individuales: se agregan y quitan por persona, y la pantalla de esa persona cambia', async ({
+  page,
+}, info) => {
+  const errors = trackConsole(page)
+  await login(page)
+  await page.goto('/configuracion/usuarios')
+  const rowButton = () =>
+    isPhone(info)
+      ? page.getByRole('button', { name: 'Permisos', exact: true }).filter({ visible: true }).first()
+      : page.getByRole('row', { name: /Recepción QA/ }).getByRole('button', { name: 'Permisos', exact: true })
+  await rowButton().click()
+  const d = page.getByRole('dialog', { name: 'Permisos de Recepción QA' })
+  await expect(d.getByText('Igual a la plantilla del perfil.')).toBeVisible()
+  await expect(d.getByLabel('Ver todas las citas y pacientes (no solo los propios)')).toBeDisabled()
+  await expect(d.getByText('Administrar usuarios y perfiles')).toHaveCount(0)
+  // Agregar gastos activa también la consulta; quitar la operación de caja no arrastra el cobro.
+  await d.getByRole('checkbox', { name: /Registrar y anular compras y gastos/ }).check()
+  await expect(d.getByRole('status')).toContainText('También se activó')
+  await expect(d.getByRole('checkbox', { name: /Consulta financiera/ })).toBeChecked()
+  await d.getByRole('checkbox', { name: /Abrir, mover, contar y cerrar caja/ }).uncheck()
+  await expect(d.getByRole('checkbox', { name: /^Cobrar/ })).toBeChecked()
+  await expectAccessible(page)
+  await expectNoHorizontalOverflow(page)
+  await d.getByRole('button', { name: 'Guardar permisos' }).click()
+  await expect(d).toBeHidden()
+  await expect(page.getByText('Personalizado').filter({ visible: true })).toHaveCount(1)
+
+  // Entra la otra persona, sin reiniciar los datos ficticios.
+  await page.evaluate(() => sessionStorage.removeItem('podolife-qa-session'))
+  await page.goto('/')
+  await page.getByLabel('Correo electrónico').fill(RECEPCION)
+  await page.getByLabel(/^Contraseña/).fill('qa-podolife')
+  await page.getByRole('button', { name: 'Ingresar' }).click()
+  await expect(page.getByRole('heading', { name: 'Ingresar' })).toHaveCount(0)
+  await visit(page, '/gastos')
+  await expect(page.getByRole('button', { name: 'Registrar gasto' })).toBeVisible()
+  await visit(page, '/caja')
+  await expect(page.getByRole('button', { name: /Abrir caja/ })).toHaveCount(0)
+  await visit(page, '/planilla')
+  await expect(page.getByText(NO_DISPONIBLE)).toBeVisible()
+  // Inventario: consulta existencias, sin acciones que la base rechazaría.
+  await visit(page, '/inventario')
+  await expect(page.getByRole('button', { name: 'Ajuste' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /^Editar / })).toHaveCount(0)
+  await expect(page.getByText(/Existencias de (productos|insumos)/)).toHaveCount(1)
+  expect(errors).toEqual([])
+})

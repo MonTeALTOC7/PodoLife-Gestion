@@ -28,8 +28,7 @@ Después, por separado y cada uno con su autorización:
   `existencias-retirar` las quita si no hubo otros movimientos.
 - **Limpieza de registros de prueba:** [LIMPIEZA_SELECTIVA.md](LIMPIEZA_SELECTIVA.md), sobre una lista que
   Carlos marque.
-- **Usuarios desde la aplicación:** falta un token de Supabase con permiso de Edge Functions en
-  `SUPABASE_ACCESS_TOKEN`; después, `publicar-funciones`.
+- **Usuarios desde la aplicación:** hecho; la función ya está publicada.
 
 ## 3. Lista de entrega comercial
 
@@ -51,7 +50,9 @@ Marcar solo lo comprobado en producción.
 
 ## 4. Pendientes y riesgos
 
-- `admin-usuarios` sin publicar.
+- `admin-usuarios`: publicada; Carlos confirmó el alta y el ingreso de un usuario de recepción.
+- Permisos individuales: migración `20261227000100`; se aplica antes de publicar el sitio
+  ([ACEPTACION_FINAL.md](entrega/ACEPTACION_FINAL.md)).
 - INSS, IR y descuentos por faltas: manuales, sin reglas legales confirmadas.
 - No se pudo inspeccionar la base de producción desde el desarrollo: comprobar allí que haya una sola
   sucursal y un solo almacén activos antes de publicar.

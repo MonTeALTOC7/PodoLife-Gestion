@@ -258,6 +258,42 @@ begin
   assert (select net_amount from public.payroll_lines) = 280, 'la planilla aprobada no cambia';
 end $$;
 SQL
+  # Cuarta actualización: usuarios ya creados. Los permisos individuales no cambian ninguna fila ni lo que
+  # cada perfil puede hacer (se anota lo permitido antes y después con la sesión de cada persona).
+  "${UPG[@]}" <<'SQL' || ok=0
+insert into auth.users (id, email) values
+  ('00000000-0000-4000-8000-0000000000c3', 'recepcion@ejemplo.test'), ('00000000-0000-4000-8000-0000000000d4', 'tecnico@ejemplo.test');
+update public.staff_members set is_technician = true where id = '74000000-0000-4000-8000-000000000001';
+insert into public.app_users (user_id, role, display_name, staff_id) values
+  ('00000000-0000-4000-8000-0000000000c3', 'recepcion', 'Recepción UP', null),
+  ('00000000-0000-4000-8000-0000000000d4', 'tecnico', 'Técnico UP', '74000000-0000-4000-8000-000000000001');
+create table verif.accesos as
+  select u.user_id, u.role, (select array_agg(permission order by permission) from public.role_permissions r where r.role = u.role) as antes
+    from public.app_users u;
+create table verif.huellas4 as
+  select c.tabla, c.columnas, verif.huella(c.tabla, c.columnas) as huella
+    from (select r.relname::text as tabla, array_agg(a.attname::text) as columnas
+            from pg_class r join pg_attribute a on a.attrelid = r.oid and a.attnum > 0 and not a.attisdropped
+           where r.relnamespace = 'public'::regnamespace and r.relkind = 'r' group by 1) c;
+SQL
+  for f in "$ROOT"/supabase/migrations/20261227*.sql; do "${UPG[@]}" -f "$f" || ok=0; done
+  "${UPG[@]}" <<'SQL' || ok=0
+do $$
+declare
+  r record;
+begin
+  for r in select * from verif.huellas4 where tabla <> 'role_permissions' loop
+    assert verif.huella(r.tabla, r.columnas) = r.huella, 'la tabla ' || r.tabla || ' cambió al aplicar los permisos individuales';
+  end loop;
+  for r in select * from verif.accesos loop
+    perform set_config('request.jwt.claim.sub', r.user_id::text, true);
+    assert public.my_access() ->> 'role' = r.role and not (public.my_access() ->> 'customized')::boolean;
+    assert (select array_agg(p order by p) from jsonb_array_elements_text(public.my_access() -> 'permissions') p) = r.antes,
+      'cambió el acceso de ' || r.role;
+  end loop;
+  assert (select count(*) from verif.accesos) = 2 and not exists (select 1 from public.app_user_permissions);
+end $$;
+SQL
   if [ "$ok" = 1 ]; then
     echo "✓ actualización: las migraciones pendientes preservan datos y catálogos"
   else

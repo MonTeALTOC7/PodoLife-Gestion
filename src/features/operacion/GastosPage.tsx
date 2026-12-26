@@ -1,3 +1,4 @@
+import { useAuth } from '@/auth/AuthContext'
 import { Ban, Plus, ReceiptText } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { PeriodPicker } from '@/components/PeriodPicker'
@@ -33,7 +34,8 @@ export function GastosPage() {
   const query = useExpenses({ from: period.from, to: period.to })
   const [params, setParams] = useSearchParams()
   // «Nuevo» desde el Inicio o el menú rápido abre el formulario directamente.
-  const [creating, setCreating] = useState(params.get('nuevo') === 'gasto')
+  const canWrite = useAuth().can('finance.write')
+  const [creating, setCreating] = useState(canWrite && params.get('nuevo') === 'gasto')
   const closeCreate = () => {
     setCreating(false)
     if (params.has('nuevo')) setParams({}, { replace: true })
@@ -49,9 +51,11 @@ export function GastosPage() {
         title={module.label}
         description="Luz, agua, alquiler, limpieza y otros pagos. La mercadería se registra en Compras."
         actions={
-          <Button variant="accent" icon={<Plus className="size-4" />} onClick={() => setCreating(true)}>
-            Registrar gasto
-          </Button>
+          canWrite && (
+            <Button variant="accent" icon={<Plus className="size-4" />} onClick={() => setCreating(true)}>
+              Registrar gasto
+            </Button>
+          )
         }
       />
       <PendingObligations />
@@ -122,6 +126,7 @@ export function GastosPage() {
                     },
                   ]}
                   actions={(r) =>
+                    canWrite &&
                     r.status === 'registrado' && (
                       <IconButton label={`Anular ${r.number}`} onClick={() => setVoiding(r)}>
                         <Ban className="size-4" />
@@ -348,6 +353,7 @@ function ExpenseDialog({ open, onClose }: { open: boolean; onClose: () => void }
 /** Gastos reconocidos y sin pagar: se pagan desde aquí, con los mismos controles que cualquier gasto. */
 function PendingObligations() {
   const query = useExpenseObligations()
+  const canWrite = useAuth().can('finance.write')
   const [paying, setPaying] = useState<ExpenseObligation | null>(null)
   const [voiding, setVoiding] = useState<ExpenseObligation | null>(null)
   const voidObligation = useCommerceAction((g, v: { id: string; reason: string }) =>
@@ -374,12 +380,16 @@ function PendingObligations() {
             </span>
             {r.dueDate && r.dueDate < clinicDateKey() && <Badge tone="danger">Vencido</Badge>}
             <span className="font-semibold tabular-nums">{formatCurrency(r.amount)}</span>
-            <Button size="sm" variant="secondary" onClick={() => setPaying(r)}>
-              Pagar
-            </Button>
-            <IconButton label={`Anular ${r.number}`} onClick={() => setVoiding(r)}>
-              <Ban className="size-4" />
-            </IconButton>
+            {canWrite && (
+              <>
+                <Button size="sm" variant="secondary" onClick={() => setPaying(r)}>
+                  Pagar
+                </Button>
+                <IconButton label={`Anular ${r.number}`} onClick={() => setVoiding(r)}>
+                  <Ban className="size-4" />
+                </IconButton>
+              </>
+            )}
           </li>
         ))}
       </ul>
