@@ -1,3 +1,4 @@
+import { cn } from '@/lib/cn'
 import {
   ArrowDownToLine,
   ArrowLeftRight,
@@ -8,6 +9,7 @@ import {
   Pencil,
   Plus,
 } from 'lucide-react'
+import { useAuth } from '@/auth/AuthContext'
 import { useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { Badge, type BadgeTone } from '@/components/ui/Badge'
@@ -59,6 +61,11 @@ export function InventarioPage() {
   const [search, setSearch] = useState('')
   const [warehouseId, setWarehouseId] = useState<string>('')
   const [onlyAlerts, setOnlyAlerts] = useState(false)
+  const { can } = useAuth()
+  const canMove = can('inventory.write')
+  const canEdit = can('catalog.write')
+  // El kárdex muestra costos y documentos: es consulta financiera.
+  const canTrace = can('finance.read')
   const [movementState, setMovement] = useState<MovementRequest | null>(null)
   // Acceso rápido «Entrada de inventario» desde el menú (?nuevo=entrada).
   const movement: MovementRequest | null =
@@ -97,8 +104,8 @@ export function InventarioPage() {
       header: kind === 'producto' ? 'Producto' : 'Insumo',
       primary: true,
       cell: (r) => (
-        <button type="button" className="flex flex-col text-left" onClick={() => setKardexItem(r)}>
-          <span className="font-medium text-ink-900 hover:underline">{r.name}</span>
+        <button type="button" className="flex flex-col text-left" disabled={!canTrace} onClick={() => setKardexItem(r)}>
+          <span className={cn('font-medium text-ink-900', canTrace && 'hover:underline')}>{r.name}</span>
           <span className="text-xs text-ink-500">{r.sku ?? r.unitName}</span>
         </button>
       ),
@@ -176,38 +183,40 @@ export function InventarioPage() {
       <PageHeader
         title={module.label}
         actions={
-          <>
-            <Button
-              variant="accent"
-              icon={<ArrowDownToLine className="size-4" />}
-              onClick={() => setMovement({ mode: 'entrada', kind })}
-            >
-              Entrada
-            </Button>
-            <Button
-              variant="secondary"
-              icon={<ArrowUpFromLine className="size-4" />}
-              onClick={() => setMovement({ mode: 'salida', kind })}
-            >
-              Salida
-            </Button>
-            <Button
-              variant="secondary"
-              icon={<ClipboardCheck className="size-4" />}
-              onClick={() => setMovement({ mode: 'ajuste', kind })}
-            >
-              Ajuste
-            </Button>
-            {warehouses.length > 1 && (
+          canMove && (
+            <>
+              <Button
+                variant="accent"
+                icon={<ArrowDownToLine className="size-4" />}
+                onClick={() => setMovement({ mode: 'entrada', kind })}
+              >
+                Entrada
+              </Button>
               <Button
                 variant="secondary"
-                icon={<ArrowLeftRight className="size-4" />}
-                onClick={() => setMovement({ mode: 'transferir', kind })}
+                icon={<ArrowUpFromLine className="size-4" />}
+                onClick={() => setMovement({ mode: 'salida', kind })}
               >
-                Transferir
+                Salida
               </Button>
-            )}
-          </>
+              <Button
+                variant="secondary"
+                icon={<ClipboardCheck className="size-4" />}
+                onClick={() => setMovement({ mode: 'ajuste', kind })}
+              >
+                Ajuste
+              </Button>
+              {warehouses.length > 1 && (
+                <Button
+                  variant="secondary"
+                  icon={<ArrowLeftRight className="size-4" />}
+                  onClick={() => setMovement({ mode: 'transferir', kind })}
+                >
+                  Transferir
+                </Button>
+              )}
+            </>
+          )
         }
       />
 
@@ -235,7 +244,11 @@ export function InventarioPage() {
               hint={onlyAlerts ? 'Mostrando solo estos · tocar para ver todos' : 'Tocar para ver solo estos'}
             />
           </button>
-          <StatTile label="Sin conteo inicial" value={uncounted.length} hint="Registre su existencia con «Entrada»" />
+          <StatTile
+            label="Sin conteo inicial"
+            value={uncounted.length}
+            hint={canMove ? 'Registre su existencia con «Entrada»' : undefined}
+          />
         </div>
       )}
 
@@ -259,9 +272,11 @@ export function InventarioPage() {
               </select>
             )}
             <SearchInput className="sm:w-64" label="Buscar artículo" value={search} onChange={setSearch} />
-            <Button variant="ghost" icon={<Plus className="size-4" />} onClick={() => editor.open('new')}>
-              Nuevo
-            </Button>
+            {canEdit && (
+              <Button variant="ghost" icon={<Plus className="size-4" />} onClick={() => editor.open('new')}>
+                Nuevo
+              </Button>
+            )}
           </div>
         </div>
         <QueryState query={stockQuery}>
@@ -272,9 +287,11 @@ export function InventarioPage() {
                 title="Aún no hay artículos"
                 description="Agregue los productos que vende y los suministros que usa en las atenciones."
                 actions={
-                  <Button icon={<Plus className="size-4" />} onClick={() => editor.open('new')}>
-                    Agregar artículo
-                  </Button>
+                  canEdit && (
+                    <Button icon={<Plus className="size-4" />} onClick={() => editor.open('new')}>
+                      Agregar artículo
+                    </Button>
+                  )
                 }
               />
             ) : rows.length === 0 ? (
@@ -287,26 +304,32 @@ export function InventarioPage() {
                 caption={kind === 'producto' ? 'Existencias de productos' : 'Existencias de insumos'}
                 actions={(r) => (
                   <>
-                    <IconButton label={`Kárdex de ${r.name}`} size="sm" onClick={() => setKardexItem(r)}>
-                      <History className="size-4" />
-                    </IconButton>
-                    <IconButton
-                      label={`Entrada de ${r.name}`}
-                      size="sm"
-                      onClick={() => setMovement({ mode: 'entrada', itemId: r.itemId })}
-                    >
-                      <ArrowDownToLine className="size-4" />
-                    </IconButton>
-                    <IconButton
-                      label={`Editar ${r.name}`}
-                      size="sm"
-                      onClick={() => {
-                        const item = items.data?.find((i) => i.id === r.itemId)
-                        if (item) editor.open(item)
-                      }}
-                    >
-                      <Pencil className="size-4" />
-                    </IconButton>
+                    {canTrace && (
+                      <IconButton label={`Kárdex de ${r.name}`} size="sm" onClick={() => setKardexItem(r)}>
+                        <History className="size-4" />
+                      </IconButton>
+                    )}
+                    {canMove && (
+                      <IconButton
+                        label={`Entrada de ${r.name}`}
+                        size="sm"
+                        onClick={() => setMovement({ mode: 'entrada', itemId: r.itemId })}
+                      >
+                        <ArrowDownToLine className="size-4" />
+                      </IconButton>
+                    )}
+                    {canEdit && (
+                      <IconButton
+                        label={`Editar ${r.name}`}
+                        size="sm"
+                        onClick={() => {
+                          const item = items.data?.find((i) => i.id === r.itemId)
+                          if (item) editor.open(item)
+                        }}
+                      >
+                        <Pencil className="size-4" />
+                      </IconButton>
+                    )}
                   </>
                 )}
               />
@@ -316,14 +339,14 @@ export function InventarioPage() {
       </Card>
 
       <MovementDialog
-        request={warehouses.length > 0 && stockQuery.data ? movement : null}
+        request={canMove && warehouses.length > 0 && stockQuery.data ? movement : null}
         onClose={closeMovement}
         warehouses={warehouses}
         stock={all}
       />
       <KardexDialog item={kardexItem} onClose={() => setKardexItem(null)} />
       <ItemEditor
-        target={editor.target}
+        target={canEdit ? editor.target : null}
         kind={kind}
         onClose={() => {
           editor.close()

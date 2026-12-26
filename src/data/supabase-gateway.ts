@@ -253,6 +253,7 @@ export function createSupabaseGateway(
           displayName: String(r.display_name ?? ''),
           permissions: (r.permissions as Access['permissions']) ?? [],
           staffId: r.staff_id ? String(r.staff_id) : null,
+          customized: r.customized === true,
         }
       },
       async requestPasswordReset(email, redirectTo) {
@@ -298,6 +299,11 @@ export function createSupabaseGateway(
             isActive: u.is_active === true,
             staffId: u.staff_id ? String(u.staff_id) : null,
             protected: u.protected === true,
+            permissions:
+              (u.permissions as AppUser['permissions'] | undefined) ?? ROLE_PERMISSIONS[u.role as AppUser['role']],
+            customized: u.customized === true,
+            permissionsChangedAt: u.permissions_changed_at ? String(u.permissions_changed_at) : null,
+            permissionsChangedBy: u.permissions_changed_by ? String(u.permissions_changed_by) : null,
           }),
         )
       },
@@ -326,6 +332,14 @@ export function createSupabaseGateway(
         // Sin la función, la base igualmente corta (o devuelve) el acceso a los datos.
         await run(client.rpc('set_app_user_active', { p_user_id: userId, p_active: active }))
         return { loginUpdated: false }
+      },
+      async setPermissions(userId, permissions) {
+        await run(
+          client.rpc('set_app_user_permissions', {
+            p_user_id: userId,
+            p_permissions: permissions ? [...permissions] : null,
+          }),
+        )
       },
     },
     settings: {

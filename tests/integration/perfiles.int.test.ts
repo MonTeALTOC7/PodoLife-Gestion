@@ -248,7 +248,7 @@ describe('recepción y separación entre arqueo y autorización', () => {
     await a.users.create({ ...accounts.segunda, role: 'administrador', displayName: 'Segunda administradora' })
     await enter('segunda')
     await expect(a.operations.authorizeCashException({ sessionId: cashId, note, singleAdmin: true })).rejects.toThrow(
-      /más de un administrador activo/,
+      /hay otra persona que puede autorizar/,
     )
     expect((await app.segunda.operations.cashDetail(cashId)).authorizationMode).toBe('independiente')
     await app.segunda.operations.authorizeCashException({ sessionId: cashId, note })
@@ -281,6 +281,58 @@ describe('recepción y separación entre arqueo y autorización', () => {
       expect(Number(session.difference)).toBe(0)
       expect(Number(session.expectedCash)).toBe(movement.status === 'fulfilled' ? 110 : 100)
     }
+  }, 60_000)
+})
+
+describe('permisos individuales', () => {
+  it('los decide la base con la sesión abierta: conceder, retirar y volver a la plantilla', async () => {
+    const id = async () => (await app.admin.users.list()).find((u) => u.email === accounts.recepcion.email)!
+    const { userId, permissions: base } = await id()
+    const expenses = () => api.recepcion.from('expenses').select('id')
+    const service = () =>
+      api.recepcion.from('services').update({ duration_minutes: 45 }).eq('id', serviceId).select('id')
+    expect((await service()).data).toHaveLength(0)
+
+    // Conceder: rige de inmediato, sin volver a ingresar.
+    await app.admin.users.setPermissions(userId, [...base, 'catalog.write', 'finance.read', 'finance.write'])
+    expect((await service()).data).toHaveLength(1)
+    const access = await app.recepcion.auth.access()
+    expect(access).toMatchObject({ role: 'recepcion', customized: true })
+    expect(access!.permissions).toContain('finance.write')
+    expect(
+      await kindOf(
+        app.recepcion.operations.saveSupplier(null, {
+          name: `Proveedor ${tag}`,
+          phone: null,
+          taxId: null,
+          notes: null,
+          isActive: true,
+        }),
+      ),
+    ).toBe('ok')
+    expect((await expenses()).error).toBeNull()
+    expect((await api.recepcion.from('staff_compensation').select('*')).data).toHaveLength(0)
+    expect(await id()).toMatchObject({ customized: true })
+
+    // No se ajusta a sí misma ni escribe las tablas; la función interna no está expuesta.
+    expect(await kindOf(app.recepcion.users.setPermissions(userId, [...base, 'payroll.read']))).toBe('forbidden')
+    const direct = await api.recepcion
+      .from('app_user_permissions')
+      .insert({ user_id: userId, permission: 'payroll.read', granted: true })
+    expect(direct.error?.code).toBe('42501')
+    const internal = await api.recepcion.rpc('_configured_permissions', { p_user_id: userId, p_role: 'administrador' })
+    expect(internal.error).toBeTruthy()
+    // Ni el administrador concede la administración de usuarios suelta, ni una combinación incompleta.
+    await expect(app.admin.users.setPermissions(userId, [...base, 'users.manage'])).rejects.toThrow(
+      /depende del perfil/,
+    )
+    await expect(app.admin.users.setPermissions(userId, [...base, 'finance.write'])).rejects.toThrow(/incompleta/)
+
+    // Volver a la plantilla corta lo concedido en la misma sesión.
+    await app.admin.users.setPermissions(userId, null)
+    expect((await service()).data).toHaveLength(0)
+    expect(await app.recepcion.auth.access()).toMatchObject({ customized: false })
+    expect([...(await id()).permissions].sort()).toEqual([...base].sort())
   }, 60_000)
 })
 

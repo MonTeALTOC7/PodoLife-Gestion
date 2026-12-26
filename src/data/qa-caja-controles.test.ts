@@ -266,7 +266,7 @@ describe('separación entre arqueo y autorización en modo QA', () => {
     const second = await open()
     expect((await g.operations.cashDetail(second)).authorizationMode).toBe('requiere_otro')
     await expect(g.operations.authorizeCashException({ sessionId: second, note, singleAdmin: true })).rejects.toThrow(
-      /más de un administrador activo/,
+      /hay otra persona que puede autorizar/,
     )
     await as(g, 'nuevo@qa.podolife.test')
     await g.operations.authorizeCashException({ sessionId: second, note: 'Revisado por una segunda persona' })
@@ -281,7 +281,7 @@ describe('separación entre arqueo y autorización en modo QA', () => {
     for (const email of [QA_CREDENTIALS.email, 'nuevo@qa.podolife.test']) {
       await as(g, email)
       await expect(g.operations.authorizeCashException({ sessionId: both, note, singleAdmin: true })).rejects.toThrow(
-        /más de un administrador/,
+        /hay otra persona que puede autorizar/,
       )
     }
   })

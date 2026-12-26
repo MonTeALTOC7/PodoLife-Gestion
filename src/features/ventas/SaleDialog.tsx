@@ -1,3 +1,4 @@
+import { useAuth } from '@/auth/AuthContext'
 import { Ban, CircleCheck, Printer, Share2 } from 'lucide-react'
 import { useState } from 'react'
 import { usePrint } from '@/components/print/print-context'
@@ -26,6 +27,7 @@ export function SaleDialog({
   justCreated?: boolean
 }) {
   const sale = useSale(saleId)
+  const { can } = useAuth()
   const settings = useSettings()
   const { print } = usePrint()
   const toast = useToast()
@@ -97,7 +99,7 @@ export function SaleDialog({
           </>
         ) : (
           <>
-            {data.status === 'confirmada' && !justCreated && (
+            {data.status === 'confirmada' && !justCreated && can('sales.void') && (
               <Button variant="ghost" icon={<Ban className="size-4" />} onClick={() => setVoiding(true)}>
                 Anular
               </Button>

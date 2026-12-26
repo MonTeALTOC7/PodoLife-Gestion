@@ -1,4 +1,12 @@
-import type { Access, AppUser, AssignUserInput, CreateUserInput, PatientNote, PatientNoteInput } from '@/types/access'
+import type {
+  Access,
+  AppUser,
+  AssignUserInput,
+  CreateUserInput,
+  PatientNote,
+  PatientNoteInput,
+  Permission,
+} from '@/types/access'
 import type {
   Advance,
   AdvanceInput,
@@ -160,6 +168,8 @@ export interface UsersGateway {
   assign(input: AssignUserInput): Promise<void>
   /** `loginUpdated` es falso si se cortó el acceso a los datos pero no se pudo cambiar el inicio de sesión. */
   setActive(userId: string, active: boolean): Promise<{ loginUpdated: boolean }>
+  /** Permisos individuales: el conjunto completo que debe tener, o null para volver a la plantilla del perfil. */
+  setPermissions(userId: string, permissions: readonly Permission[] | null): Promise<void>
 }
 
 export interface PendingChargesQuery {

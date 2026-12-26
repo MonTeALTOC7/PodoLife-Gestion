@@ -354,7 +354,7 @@ export const QUICK_ACTION_PERMISSION: Record<string, Permission> = {
   'nuevo-cobro': 'sales.write',
   'nueva-compra': 'finance.write',
   'nuevo-gasto': 'finance.write',
-  'entrada-inventario': 'finance.write',
+  'entrada-inventario': 'inventory.write',
 }
 
 export const allowedQuickActions = (can: CanFn) =>

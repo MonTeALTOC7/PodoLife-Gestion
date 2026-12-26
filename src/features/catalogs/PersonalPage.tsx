@@ -1,3 +1,4 @@
+import { useAuth } from '@/auth/AuthContext'
 import { CalendarClock, Pencil, Percent, Plus, UserRoundCog, Wallet } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router'
@@ -75,6 +76,7 @@ function initials(name: string) {
 export function PersonalPage() {
   const module = getModule('personal')
   const query = useStaff()
+  const canEdit = useAuth().can('payroll.write')
   const [search, setSearch] = useState('')
   const [status, setStatus] = useState<StatusFilter>('activos')
   const flags = useOpenFlags()
@@ -97,21 +99,25 @@ export function PersonalPage() {
         title={module.label}
         actions={
           <>
-            <Link
-              to="/configuracion/comisiones"
-              className="inline-flex h-10 items-center gap-2 rounded-lg border border-line-strong bg-surface px-4 text-sm font-medium text-ink-800 shadow-card hover:bg-ink-50"
-            >
-              <Percent className="size-4" aria-hidden /> Comisiones
-            </Link>
+            {canEdit && (
+              <Link
+                to="/configuracion/comisiones"
+                className="inline-flex h-10 items-center gap-2 rounded-lg border border-line-strong bg-surface px-4 text-sm font-medium text-ink-800 shadow-card hover:bg-ink-50"
+              >
+                <Percent className="size-4" aria-hidden /> Comisiones
+              </Link>
+            )}
             <Link
               to="/planilla"
               className="inline-flex h-10 items-center gap-2 rounded-lg border border-line-strong bg-surface px-4 text-sm font-medium text-ink-800 shadow-card hover:bg-ink-50"
             >
               <Wallet className="size-4" aria-hidden /> Planilla
             </Link>
-            <Button icon={<Plus className="size-4" />} onClick={() => editor.open('new')}>
-              Agregar persona
-            </Button>
+            {canEdit && (
+              <Button icon={<Plus className="size-4" />} onClick={() => editor.open('new')}>
+                Agregar persona
+              </Button>
+            )}
           </>
         }
       />
@@ -138,9 +144,11 @@ export function PersonalPage() {
                 title="Aún no hay personal registrado"
                 description="Agregue a cada persona con su cargo y salario. Marque como técnicos a quienes atienden citas."
                 actions={
-                  <Button icon={<Plus className="size-4" />} onClick={() => editor.open('new')}>
-                    Agregar persona
-                  </Button>
+                  canEdit && (
+                    <Button icon={<Plus className="size-4" />} onClick={() => editor.open('new')}>
+                      Agregar persona
+                    </Button>
+                  )
                 }
               />
             ) : (
@@ -160,22 +168,26 @@ export function PersonalPage() {
                     columns={columnsFor(flags)}
                     getRowKey={(r) => r.id}
                     caption="Personal"
-                    actions={(r) => (
-                      <>
-                        {r.isTechnician && (
-                          <IconButton
-                            label={`Horario y ausencias de ${r.fullName}`}
-                            size="sm"
-                            onClick={() => setScheduleFor(r)}
-                          >
-                            <CalendarClock className="size-4" />
-                          </IconButton>
-                        )}
-                        <IconButton label={`Editar ${r.fullName}`} size="sm" onClick={() => editor.open(r)}>
-                          <Pencil className="size-4" />
-                        </IconButton>
-                      </>
-                    )}
+                    actions={
+                      canEdit
+                        ? (r) => (
+                            <>
+                              {r.isTechnician && (
+                                <IconButton
+                                  label={`Horario y ausencias de ${r.fullName}`}
+                                  size="sm"
+                                  onClick={() => setScheduleFor(r)}
+                                >
+                                  <CalendarClock className="size-4" />
+                                </IconButton>
+                              )}
+                              <IconButton label={`Editar ${r.fullName}`} size="sm" onClick={() => editor.open(r)}>
+                                <Pencil className="size-4" />
+                              </IconButton>
+                            </>
+                          )
+                        : undefined
+                    }
                   />
                 )}
               </>
@@ -183,7 +195,7 @@ export function PersonalPage() {
           }
         </QueryState>
       </Card>
-      <StaffEditor target={editor.target} onClose={editor.close} />
+      <StaffEditor target={canEdit ? editor.target : null} onClose={editor.close} />
       <ScheduleDialog member={scheduleFor} onClose={() => setScheduleFor(null)} />
     </div>
   )

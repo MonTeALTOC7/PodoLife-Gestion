@@ -54,7 +54,7 @@ test('caso real: fondo 1,000 + ingresos 2,110 = esperado 3,110; contado 3,000 no
   await dlg.getByRole('button', { name: 'Registrar reconteo' }).click()
 
   // Recepción no puede autorizar: solo ve que queda pendiente.
-  await expect(dlg.getByText(/Un administrador debe autorizar/)).toBeVisible()
+  await expect(dlg.getByText(/Una persona autorizada debe aprobar/)).toBeVisible()
   await expect(dlg.getByRole('button', { name: 'Autorizar cierre excepcional' })).toHaveCount(0)
   await expect(dlg.getByRole('button', { name: 'Cerrar caja' })).toHaveCount(0)
   await expectAccessible(page)
