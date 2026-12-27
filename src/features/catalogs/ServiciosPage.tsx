@@ -1,3 +1,4 @@
+import { useAuth } from '@/auth/AuthContext'
 import { Pencil, Plus, Sparkles } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Alert } from '@/components/ui/Alert'
@@ -59,6 +60,7 @@ const columnsFor = (flags: ReturnType<typeof useOpenFlags>): Column<ServiceRow>[
 export function ServiciosPage() {
   const module = getModule('servicios')
   const query = useServices()
+  const canEdit = useAuth().can('catalog.write')
   const [search, setSearch] = useState('')
   const [status, setStatus] = useState<StatusFilter>('activos')
   const [category, setCategory] = useState('')
@@ -87,15 +89,19 @@ export function ServiciosPage() {
       <PageHeader
         title={module.label}
         actions={
-          <Button icon={<Plus className="size-4" />} onClick={() => editor.open('new')}>
-            Agregar servicio
-          </Button>
+          canEdit && (
+            <Button icon={<Plus className="size-4" />} onClick={() => editor.open('new')}>
+              Agregar servicio
+            </Button>
+          )
         }
       />
-      <Alert tone="info" title="Tarifas y duraciones">
-        Defina aquí la tarifa y la duración de cada servicio. Cada cambio de tarifa queda registrado con la fecha desde
-        la que rige y se conserva el historial.
-      </Alert>
+      {canEdit && (
+        <Alert tone="info" title="Tarifas y duraciones">
+          Defina aquí la tarifa y la duración de cada servicio. Cada cambio de tarifa queda registrado con la fecha
+          desde la que rige y se conserva el historial.
+        </Alert>
+      )}
 
       {query.data && query.data.length > 0 && (
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -115,9 +121,11 @@ export function ServiciosPage() {
                 title="Aún no hay servicios en el catálogo"
                 description="Agregue los servicios que ofrece la clínica con su tarifa y duración para poder agendar y cobrar."
                 actions={
-                  <Button icon={<Plus className="size-4" />} onClick={() => editor.open('new')}>
-                    Agregar servicio
-                  </Button>
+                  canEdit && (
+                    <Button icon={<Plus className="size-4" />} onClick={() => editor.open('new')}>
+                      Agregar servicio
+                    </Button>
+                  )
                 }
               />
             ) : (
@@ -154,11 +162,15 @@ export function ServiciosPage() {
                     columns={columnsFor(flags)}
                     getRowKey={(r) => r.id}
                     caption="Catálogo de servicios"
-                    actions={(r) => (
-                      <IconButton label={`Editar ${r.name}`} size="sm" onClick={() => editor.open(r)}>
-                        <Pencil className="size-4" />
-                      </IconButton>
-                    )}
+                    actions={
+                      canEdit
+                        ? (r) => (
+                            <IconButton label={`Editar ${r.name}`} size="sm" onClick={() => editor.open(r)}>
+                              <Pencil className="size-4" />
+                            </IconButton>
+                          )
+                        : undefined
+                    }
                   />
                 )}
                 <p className="border-t border-line px-5 py-3 text-xs text-ink-500">
@@ -169,7 +181,7 @@ export function ServiciosPage() {
           }
         </QueryState>
       </Card>
-      <ServiceEditor target={editor.target} onClose={editor.close} />
+      <ServiceEditor target={canEdit ? editor.target : null} onClose={editor.close} />
     </div>
   )
 }

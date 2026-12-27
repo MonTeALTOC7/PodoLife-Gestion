@@ -41,6 +41,18 @@ empezar la operación real sin registros de prueba a la vista.
 
 8. Comprobar en la aplicación: inicio, caja, inventario y reporte gerencial.
 
+## Sin contraseña de la base: desde el editor SQL de Supabase
+
+1. Vista previa: pegar en el editor solo la consulta (`select … order by tipo, numero;`) de
+   `scripts/limpieza/vista-previa.sql` y descargar el resultado como CSV.
+2. Con la lista marcada, generar `scripts/limpieza/para-editor.sh seleccion.csv > simulacion.sql` y ejecutarla.
+   Termina a propósito con el mensaje «SIMULACIÓN CORRECTA, no se borró nada» y las cantidades.
+3. Respaldo verificado y autorización de Carlos.
+4. `scripts/limpieza/para-editor.sh seleccion.csv --ejecutar > ejecucion.sql` y ejecutarla. **Esta borra al
+   correr**: no pide confirmación ni comprueba el respaldo, así que el paso 3 es obligatorio.
+
+Ningún archivo generado se guarda en el repositorio.
+
 ## Reglas que aplica
 
 - Cada registro elegido arrastra solo sus detalles (líneas, pagos, comisiones, movimientos de inventario).

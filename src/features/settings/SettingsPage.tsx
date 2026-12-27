@@ -71,7 +71,7 @@ const SETTINGS_TABS: SettingsTab[] = [
     label: 'Comisiones',
     icon: <Percent className="size-4" />,
     render: () => <CommissionSection />,
-    permission: 'settings.write',
+    permission: 'payroll.write',
   },
   {
     slug: 'recordatorios',

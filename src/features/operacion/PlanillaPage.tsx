@@ -1,3 +1,4 @@
+import { useAuth } from '@/auth/AuthContext'
 import { Ban, Banknote, Calculator, HandCoins, Plus, Printer } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { PrintDocument } from '@/components/print/PrintDocument'
@@ -70,16 +71,19 @@ export function PlanillaPage() {
 
 function RunsSection() {
   const runs = usePayrollRuns()
+  const canWrite = useAuth().can('payroll.write')
   const [creating, setCreating] = useState(false)
   const [viewing, setViewing] = useState<string | null>(null)
   const run = (runs.data ?? []).find((r) => r.id === viewing) ?? null
   return (
     <Card>
-      <div className="flex justify-end border-b border-line p-4">
-        <Button variant="accent" icon={<Calculator className="size-4" />} onClick={() => setCreating(true)}>
-          Calcular planilla
-        </Button>
-      </div>
+      {canWrite && (
+        <div className="flex justify-end border-b border-line p-4">
+          <Button variant="accent" icon={<Calculator className="size-4" />} onClick={() => setCreating(true)}>
+            Calcular planilla
+          </Button>
+        </div>
+      )}
       <QueryState query={runs}>
         {(rows) =>
           rows.length === 0 ? (
@@ -455,6 +459,7 @@ function NewRunDialog({
 
 function RunDialog({ run, onClose }: { run: PayrollRun | null; onClose: () => void }) {
   const { print } = usePrint()
+  const canWrite = useAuth().can('payroll.write')
   useSettings() // Datos de la clínica listos para el encabezado de los comprobantes.
   const [paying, setPaying] = useState<PayrollLine | null>(null)
   const [voiding, setVoiding] = useState(false)
@@ -480,7 +485,7 @@ function RunDialog({ run, onClose }: { run: PayrollRun | null; onClose: () => vo
       footer={
         run && (
           <>
-            {run.status === 'aprobada' && !hasPayments && (
+            {canWrite && run.status === 'aprobada' && !hasPayments && (
               <Button variant="danger" icon={<Ban className="size-4" />} onClick={() => setVoiding(true)}>
                 Anular
               </Button>
@@ -555,7 +560,7 @@ function RunDialog({ run, onClose }: { run: PayrollRun | null; onClose: () => vo
                 >
                   <Printer className="size-4" />
                 </IconButton>
-                {run.status === 'aprobada' && Number(l.paid) < Number(l.netAmount) && (
+                {canWrite && run.status === 'aprobada' && Number(l.paid) < Number(l.netAmount) && (
                   <IconButton label={`Pagar a ${l.staffName}`} onClick={() => setPaying(l)}>
                     <Banknote className="size-4" />
                   </IconButton>
@@ -779,6 +784,7 @@ export function PaySlip({ line, run }: { line: PayrollLine; run: PayrollRun }) {
 
 function AdvancesSection() {
   const advances = useAdvances()
+  const canWrite = useAuth().can('payroll.write')
   const [creating, setCreating] = useState(false)
   const [voiding, setVoiding] = useState<Advance | null>(null)
   const voidAdvance = useCommerceAction((g, v: { id: string; reason: string }) =>
@@ -786,11 +792,13 @@ function AdvancesSection() {
   )
   return (
     <Card>
-      <div className="flex justify-end border-b border-line p-4">
-        <Button variant="accent" icon={<Plus className="size-4" />} onClick={() => setCreating(true)}>
-          Registrar adelanto
-        </Button>
-      </div>
+      {canWrite && (
+        <div className="flex justify-end border-b border-line p-4">
+          <Button variant="accent" icon={<Plus className="size-4" />} onClick={() => setCreating(true)}>
+            Registrar adelanto
+          </Button>
+        </div>
+      )}
       <QueryState query={advances}>
         {(rows) =>
           rows.length === 0 ? (
@@ -840,6 +848,7 @@ function AdvancesSection() {
                 },
               ]}
               actions={(r) =>
+                canWrite &&
                 r.status === 'registrado' &&
                 r.balance === r.amount && (
                   <IconButton label={`Anular ${r.number}`} onClick={() => setVoiding(r)}>

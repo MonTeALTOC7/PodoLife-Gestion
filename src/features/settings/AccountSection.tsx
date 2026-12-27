@@ -45,7 +45,13 @@ function AccountCard() {
         </div>
         <div>
           <dt className="text-xs text-ink-500">Seguridad</dt>
-          <dd className="mt-0.5 text-sm text-ink-700">{access ? ROLE_DESCRIPTION[access.role] : ''}</dd>
+          <dd className="mt-0.5 text-sm text-ink-700">
+            {access?.customized
+              ? 'Permisos personalizados por el administrador.'
+              : access
+                ? ROLE_DESCRIPTION[access.role]
+                : ''}
+          </dd>
         </div>
       </dl>
       <div className="border-t border-line px-5 py-3">

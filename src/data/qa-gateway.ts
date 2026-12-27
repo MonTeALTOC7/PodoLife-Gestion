@@ -11,7 +11,7 @@ import { createQaPatientsAndAgenda, emptyAgenda, seedDemoAgenda, type QaAgendaSt
 import { createQaCommerce, emptyCommerce, type QaCommerceState } from './qa-commerce'
 import { createQaOperations, emptyOperations, type QaOperationsState } from './qa-operations'
 import type { Access, AppUser, AssignUserInput, Permission } from '@/types/access'
-import { ROLE_PERMISSIONS } from '@/types/access'
+import { FIXED_PERMISSIONS, PERMISSION_REQUIRES, permissionChanges, ROLE_PERMISSIONS } from '@/types/access'
 import type {
   Branch,
   BranchInput,
@@ -612,8 +612,9 @@ export function createQaGateway(options: { assumeAdmin?: boolean } = {}): DataGa
       userId: user.id,
       role: profile.role,
       displayName: profile.displayName,
-      permissions: ROLE_PERMISSIONS[profile.role],
+      permissions: profile.permissions,
       staffId: profile.staffId,
+      customized: profile.customized,
     }
   }
   const can = (permission: Permission) => qaAccess()?.permissions.includes(permission) ?? false
@@ -625,7 +626,7 @@ export function createQaGateway(options: { assumeAdmin?: boolean } = {}): DataGa
   }
   const admins = () => [
     'qa-admin',
-    ...(state.users ?? []).filter((u) => u.role === 'administrador' && u.isActive).map((u) => u.userId),
+    ...(state.users ?? []).filter((u) => u.isActive && u.permissions.includes('cash.authorize')).map((u) => u.userId),
   ]
   const DEMO_ACCOUNTS: Record<string, string> = {
     [QA_CREDENTIALS.email]: 'qa-admin',
@@ -657,6 +658,8 @@ export function createQaGateway(options: { assumeAdmin?: boolean } = {}): DataGa
     if (account.id === readSession()?.id)
       throw new AppError('invalid', 'No puede cambiar su propio perfil: pídalo a otro administrador.')
     const users = (state.users ??= [])
+    // Con el mismo perfil se conservan los ajustes; un perfil nuevo empieza de su plantilla.
+    const previous = users.find((u) => u.userId === account.id && u.role === input.role)
     const row: AppUser = {
       userId: account.id,
       email,
@@ -665,6 +668,10 @@ export function createQaGateway(options: { assumeAdmin?: boolean } = {}): DataGa
       isActive: true,
       staffId,
       protected: false,
+      permissions: previous?.permissions ?? ROLE_PERMISSIONS[input.role],
+      customized: previous?.customized ?? false,
+      permissionsChangedAt: previous?.permissionsChangedAt ?? null,
+      permissionsChangedBy: previous?.permissionsChangedBy ?? null,
     }
     const i = users.findIndex((u) => u.userId === account.id)
     if (i >= 0) users[i] = row
@@ -733,6 +740,8 @@ export function createQaGateway(options: { assumeAdmin?: boolean } = {}): DataGa
       isActive: true,
       staffId: null,
       protected: false,
+      permissions: ROLE_PERMISSIONS.recepcion,
+      customized: false,
     },
     {
       userId: 'qa-tecnico',
@@ -742,6 +751,8 @@ export function createQaGateway(options: { assumeAdmin?: boolean } = {}): DataGa
       isActive: true,
       staffId: 'qa-s1',
       protected: false,
+      permissions: ROLE_PERMISSIONS.tecnico,
+      customized: false,
     },
   ]
   const qaOperations = createQaOperations(
@@ -903,6 +914,8 @@ export function createQaGateway(options: { assumeAdmin?: boolean } = {}): DataGa
             isActive: true,
             staffId: null,
             protected: true,
+            permissions: ROLE_PERMISSIONS.administrador,
+            customized: false,
           },
           ...(state.users ?? []),
         ]
@@ -951,6 +964,34 @@ export function createQaGateway(options: { assumeAdmin?: boolean } = {}): DataGa
         u.isActive = active
         persist(state)
         return { loginUpdated: true }
+      },
+      async setPermissions(userId, permissions) {
+        await guard()
+        needUsers()
+        if (userId === 'qa-admin')
+          throw new AppError('invalid', 'La cuenta administradora no se modifica desde la aplicación.')
+        if (userId === readSession()?.id) throw new AppError('invalid', 'No puede cambiar sus propios permisos.')
+        const u = (state.users ?? []).find((x) => x.userId === userId)
+        if (!u) throw new AppError('not_found', 'No se encontró el usuario.')
+        if (u.role === 'administrador')
+          throw new AppError('invalid', 'El perfil Administrador siempre tiene acceso completo.')
+        const template = ROLE_PERMISSIONS[u.role]
+        const next = [...new Set(permissions ?? template)]
+        if (FIXED_PERMISSIONS.some((p) => next.includes(p) !== template.includes(p)))
+          throw new AppError('invalid', 'Ese permiso depende del perfil y no se ajusta por usuario.')
+        if (!next.includes('records.all') && !u.staffId)
+          throw new AppError(
+            'invalid',
+            'Este usuario no está vinculado a una ficha de personal: necesita ver todas las citas y pacientes.',
+          )
+        if (next.some((p) => PERMISSION_REQUIRES[p]?.some((d) => !next.includes(d))))
+          throw new AppError('invalid', 'La combinación está incompleta: falta un permiso del que depende otro.')
+        const { added, removed } = permissionChanges(u.role, next)
+        u.permissions = next
+        u.customized = added.length + removed.length > 0
+        u.permissionsChangedAt = new Date().toISOString()
+        u.permissionsChangedBy = actor().name
+        persist(state)
       },
     },
     catalog: {

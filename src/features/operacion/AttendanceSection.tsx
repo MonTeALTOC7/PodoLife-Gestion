@@ -1,3 +1,4 @@
+import { useAuth } from '@/auth/AuthContext'
 import { useState } from 'react'
 import { Card } from '@/components/ui/Card'
 import { InputField } from '@/components/ui/Field'
@@ -15,6 +16,7 @@ const long = (k: string) => formatDateKey(k, { weekday: 'long', day: 'numeric', 
 /** Asistencia por día: qué le tocaba a cada persona y qué ocurrió. */
 export function AttendanceSection() {
   const today = clinicDateKey()
+  const canWrite = useAuth().can('payroll.write')
   const [date, setDate] = useState(today)
   const month = payrollPeriods(date.slice(0, 7)).mes
   const sheet = useAttendanceSheet({ periodStart: month.start, periodEnd: month.end })
@@ -64,7 +66,7 @@ export function AttendanceSection() {
                     aria-label={`Asistencia de ${r.staffName}`}
                     className="h-10 rounded-lg border border-line-strong bg-surface px-2 text-sm disabled:bg-ink-50"
                     value={entry?.status ?? ''}
-                    disabled={locked || save.isPending}
+                    disabled={!canWrite || locked || save.isPending}
                     title={locked ? 'Día incluido en una planilla aprobada' : undefined}
                     onChange={(e) => set(r, (e.target.value || null) as AttendanceStatus | null)}
                   >

@@ -1095,7 +1095,7 @@ export function createQaOperations(
         const mode = authorizationMode(s!.id)
         if (mode === 'requiere_otro')
           fail(
-            'Usted participó en el arqueo y hay más de un administrador activo: debe autorizar uno que no haya contado.',
+            'Usted participó en el arqueo y hay otra persona que puede autorizar: debe hacerlo alguien que no haya contado.',
           )
         if (mode === 'unico_administrador' && (!singleAdmin || text.length < 30))
           fail(
