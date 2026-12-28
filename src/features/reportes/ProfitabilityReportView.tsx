@@ -12,14 +12,19 @@ import { toAppError } from '@/data/errors'
 import { useCommerceAction, useItemCosts, useProfitabilityReport } from '@/data/queries'
 import { sheet } from '@/lib/export-excel'
 import { clinicDateKey, formatCurrency, formatDateKey } from '@/lib/format'
-import type { CostCatalogRow, ProfitabilityProduct, ProfitabilityService } from '@/types/operations'
+import type {
+  CostCatalogRow,
+  ProfitabilityProduct,
+  ProfitabilityService,
+  ProfitabilitySummary,
+} from '@/types/operations'
 import { parseMoney } from '../operacion/money'
 import { ReportActions } from './ReportActions'
 import { periodLabel, toExcelColumns, type ReportColumn } from './report-format'
 import { ReportTable } from './ReportTable'
 
 const DAY = { day: 'numeric', month: 'short', year: 'numeric' } as const
-const KIND_LABEL = { fabricacion: 'Fabricación', adquisicion: 'Compra' } as const
+const KIND_LABEL = { fabricacion: 'Fabricación', adquisicion: 'Adquisición' } as const
 
 const productCols: ReportColumn<ProfitabilityProduct>[] = [
   { header: 'Producto', value: (r) => r.name + (r.isManufactured ? ' (fabricación propia)' : ''), width: 34 },
@@ -46,15 +51,72 @@ const pct = (part: string | null, whole: string | null) =>
     : `${Math.round((Number(part) / Number(whole)) * 1000) / 10}%`
 
 const catalogCols: ReportColumn<CostCatalogRow>[] = [
-  { header: 'Producto', value: (r) => r.name, width: 30 },
+  { header: 'Producto', value: (r) => r.name + (r.isManufactured ? ' (fabricación propia)' : ''), width: 30 },
   { header: 'Precio venta', value: (r) => r.currentPrice, type: 'money' },
-  { header: 'Costo referencia', value: (r) => r.referenceCost, type: 'money' },
-  { header: 'Origen', value: (r) => (r.referenceCostKind ? KIND_LABEL[r.referenceCostKind] : '—'), width: 12 },
+  { header: 'Costo fabricación', value: (r) => r.manufacturingCost, type: 'money' },
+  { header: 'Costo adquisición', value: (r) => r.acquisitionCost, type: 'money' },
   { header: 'Mayorista', value: (r) => r.wholesalePrice, type: 'money' },
-  { header: 'Margen ref.', value: (r) => pct(diff(r.currentPrice, r.referenceCost), r.currentPrice), width: 10 },
+  {
+    header: 'Margen ref.',
+    value: (r) => pct(diff(r.currentPrice, r.referenceCost), r.currentPrice),
+    width: 10,
+  },
   { header: 'Existencia', value: (r) => (r.stockQuantity === null ? null : Number(r.stockQuantity)), type: 'number' },
-  { header: 'Costo promedio', value: (r) => r.stockAvgCost, type: 'money' },
+  { header: 'Costo promedio real', value: (r) => r.stockAvgCost, type: 'money' },
 ]
+
+interface SummaryRow {
+  concept: string
+  amount: string | null
+  note: string
+}
+
+const summaryCols: ReportColumn<SummaryRow>[] = [
+  { header: 'Concepto', value: (r) => r.concept, width: 34 },
+  { header: 'Importe', value: (r) => r.amount, type: 'money' },
+  { header: 'Observación', value: (r) => r.note, width: 44 },
+]
+
+const INCOMPLETE = 'Incompleto: hay ventas o consumos sin costo reconocido.'
+
+/** Filas del resumen: cada indicador por separado y sin presentar ganancias incompletas como reales. */
+function summaryRows(t: ProfitabilitySummary): SummaryRow[] {
+  return [
+    { concept: 'Venta neta', amount: t.salesNet, note: `Productos ${t.productsNet} · servicios ${t.servicesNet}` },
+    {
+      concept: 'Costo de inventario',
+      amount: t.inventoryCost,
+      note: `Productos vendidos ${t.productsCost} · insumos consumidos ${t.suppliesCost} (costo promedio real)`,
+    },
+    {
+      concept: 'Margen comercial',
+      amount: t.commercialMargin,
+      note: t.complete ? 'Venta neta − costo de inventario' : INCOMPLETE,
+    },
+    { concept: 'Comisiones del personal', amount: t.commissions, note: 'Devengadas en las ventas del período' },
+    {
+      concept: 'Contribución',
+      amount: t.contribution,
+      note: t.complete ? 'Margen comercial − comisiones' : INCOMPLETE,
+    },
+    { concept: 'Gastos del período', amount: t.expenses, note: 'Registrados, sin retenciones enteradas' },
+    { concept: 'Salarios del período', amount: t.salaries, note: 'Ordinario, extras y bonos de planillas aprobadas' },
+    {
+      concept: 'Resultado final',
+      amount: t.finalResult,
+      note: t.complete ? 'Contribución − gastos − salarios' : INCOMPLETE,
+    },
+    ...(t.complete
+      ? []
+      : [
+          {
+            concept: 'Margen parcial (solo con costo)',
+            amount: t.knownMargin,
+            note: `Excluye C$ ${t.netWithoutCost} vendidos sin costo; no es una ganancia real.`,
+          },
+        ]),
+  ]
+}
 
 function diff(a: string | null, b: string | null) {
   return a === null || b === null ? null : String(Number(a) - Number(b))
@@ -77,27 +139,39 @@ export function ProfitabilityReportView({ from, to }: { from: string; to: string
   return (
     <QueryState query={query}>
       {(data) => {
-        const net = sum<object>([...data.products, ...data.services], 'net')
-        const commissions = sum<object>([...data.products, ...data.services], 'commissions')
-        const productCost = sum(data.products, 'cost')
-        const withoutCost = data.products.reduce((s, p) => s + p.linesWithoutCost, 0)
+        const t = data.summary
+        const withoutCost = t.linesWithoutCost + t.suppliesWithoutCost
+        const pending = (v: string | null) => (v === null ? 'Incompleto' : formatCurrency(v))
         const kpis = [
-          { label: 'Venta neta', value: formatCurrency(net) },
-          { label: 'Costo real de productos', value: formatCurrency(productCost) },
-          { label: 'Comisiones', value: formatCurrency(commissions) },
+          { label: 'Venta neta', value: formatCurrency(t.salesNet) },
+          { label: 'Costo de inventario', value: formatCurrency(t.inventoryCost) },
           {
-            label: withoutCost ? 'Contribución (incompleta)' : 'Contribución',
-            value: formatCurrency(net - productCost - commissions),
-            strong: true,
+            label: 'Margen comercial',
+            value: pending(t.commercialMargin),
+            hint: t.complete ? undefined : `Parcial con costo: ${formatCurrency(t.knownMargin)}`,
           },
+          { label: 'Comisiones', value: formatCurrency(t.commissions) },
+          { label: 'Contribución', value: pending(t.contribution) },
+          { label: 'Resultado final', value: pending(t.finalResult), strong: true },
         ]
+        const productsComplete = data.products.every((p) => p.linesWithoutCost === 0)
         const body = (
           <>
             {withoutCost > 0 && (
-              <Alert tone="warning" title="Costo incompleto">
-                {withoutCost} línea(s) de venta no tienen costo registrado en inventario: su margen no se calcula.
+              <Alert tone="warning" title="Rentabilidad incompleta">
+                {t.linesWithoutCost > 0 &&
+                  `${t.linesWithoutCost} línea(s) de venta (${formatCurrency(t.netWithoutCost)}) no tienen costo reconocido en inventario. `}
+                {t.suppliesWithoutCost > 0 && `${t.suppliesWithoutCost} consumo(s) de insumos no tienen costo. `}
+                Margen comercial, contribución y resultado final no se presentan como ganancia real hasta registrar esos
+                costos.
               </Alert>
             )}
+            <ReportTable
+              caption="Resumen del período"
+              columns={summaryCols}
+              rows={summaryRows(t)}
+              getKey={(r) => r.concept}
+            />
             <ReportTable
               caption="Productos vendidos"
               columns={productCols}
@@ -109,10 +183,10 @@ export function ProfitabilityReportView({ from, to }: { from: string; to: string
                       'Total',
                       null,
                       sum(data.products, 'net'),
-                      productCost,
-                      sum(data.products, 'margin'),
+                      Number(t.productsCost),
+                      productsComplete ? sum(data.products, 'margin') : null,
                       sum(data.products, 'commissions'),
-                      sum(data.products, 'contribution'),
+                      productsComplete ? sum(data.products, 'contribution') : null,
                     ]
                   : undefined
               }
@@ -138,16 +212,17 @@ export function ProfitabilityReportView({ from, to }: { from: string; to: string
               empty="No se cobraron servicios en el período."
             />
             <ReportTable
-              caption="Costos y precios de referencia (hoy)"
+              caption="Costos y precios de referencia (al cierre del período)"
               columns={catalogCols}
               rows={data.catalog}
               getKey={(r) => r.itemId}
               empty="No hay productos activos."
             />
             <p className="text-xs text-ink-600">
-              El margen usa el costo real de inventario de cada venta. El costo de referencia (fabricación o compra) y
-              el precio mayorista son informativos: sirven para revisar precios, no cambian el costo reconocido. Las
-              participaciones de fabricación no son comisiones del personal y no se incluyen aquí.
+              El margen comercial usa el costo real de inventario (promedio ponderado) de cada venta y de los insumos
+              consumidos. Los costos de fabricación y de adquisición son de referencia, cada uno con su propia vigencia:
+              sirven para revisar precios y no cambian el costo promedio real. Las participaciones de fabricación no son
+              comisiones del personal y no se incluyen aquí.
             </p>
           </>
         )
@@ -174,11 +249,17 @@ export function ProfitabilityReportView({ from, to }: { from: string; to: string
                   to={to}
                   printContent={() => (
                     <>
-                      <DocumentKpis items={kpis} />
+                      <DocumentKpis items={kpis} columns={3} />
                       {body}
                     </>
                   )}
                   sheets={() => [
+                    sheet({
+                      name: 'Resumen',
+                      title: head('Resumen de rentabilidad'),
+                      columns: toExcelColumns(summaryCols),
+                      rows: summaryRows(t),
+                    }),
                     sheet({
                       name: 'Productos',
                       title: head('Rentabilidad por producto'),
@@ -201,7 +282,7 @@ export function ProfitabilityReportView({ from, to }: { from: string; to: string
                 />
               </div>
             </div>
-            <DocumentKpis items={kpis} />
+            <DocumentKpis items={kpis} columns={3} />
             {body}
             <ItemCostDialog open={registering} catalog={data.catalog} onClose={() => setRegistering(false)} />
           </div>
@@ -220,7 +301,9 @@ function ItemCostDialog({ open, catalog, onClose }: { open: boolean; catalog: Co
   const [wholesale, setWholesale] = useState('')
   const [validFrom, setValidFrom] = useState(today)
   const [notes, setNotes] = useState('')
+  const [classification, setClassification] = useState<'' | 'fabricacion' | 'adquisicion'>('')
   const [error, setError] = useState<string | null>(null)
+  const current = catalog.find((c) => c.itemId === itemId)
   const history = useItemCosts(open && itemId ? itemId : null)
   const save = useCommerceAction((g, v: Parameters<typeof g.operations.saveItemCost>[0]) =>
     g.operations.saveItemCost(v),
@@ -231,6 +314,7 @@ function ItemCostDialog({ open, catalog, onClose }: { open: boolean; catalog: Co
     setWholesale('')
     setNotes('')
     setValidFrom(today)
+    setClassification('')
     setError(null)
     onClose()
   }
@@ -243,7 +327,15 @@ function ItemCostDialog({ open, catalog, onClose }: { open: boolean; catalog: Co
     if (wholesale.trim() && whole === null) return setError('Revise el precio mayorista.')
     if (validFrom < today) return setError('La vigencia debe comenzar hoy o en una fecha futura.')
     save.mutate(
-      { itemId, costKind, unitCost: cost, wholesalePrice: whole, validFrom, notes: notes.trim() || null },
+      {
+        itemId,
+        costKind,
+        unitCost: cost,
+        wholesalePrice: whole,
+        validFrom,
+        notes: notes.trim() || null,
+        isManufactured: classification === '' ? null : classification === 'fabricacion',
+      },
       {
         onSuccess: () => {
           toast.success('Costo registrado', 'Se conserva el historial anterior.')
@@ -294,6 +386,18 @@ function ItemCostDialog({ open, catalog, onClose }: { open: boolean; catalog: Co
           <option value="fabricacion">Fabricación propia</option>
           <option value="adquisicion">Compra a proveedor</option>
         </SelectField>
+        <SelectField
+          label="Clasificación del producto"
+          value={classification}
+          onChange={(e) => setClassification(e.target.value as '' | 'fabricacion' | 'adquisicion')}
+          hint="Se guarda junto con el costo: ambos o ninguno."
+        >
+          <option value="">
+            Sin cambios{current ? ` (${current.isManufactured ? 'fabricación propia' : 'comprado'})` : ''}
+          </option>
+          <option value="fabricacion">Fabricación propia</option>
+          <option value="adquisicion">Comprado a proveedor</option>
+        </SelectField>
         <InputField
           label="Vigente desde"
           type="date"
@@ -321,6 +425,13 @@ function ItemCostDialog({ open, catalog, onClose }: { open: boolean; catalog: Co
           onChange={(e) => setNotes(e.target.value)}
           containerClassName="sm:col-span-2"
         />
+        {current && (
+          <p className="text-xs text-ink-600 sm:col-span-2">
+            Vigentes: fabricación {current.manufacturingCost ? formatCurrency(current.manufacturingCost) : '—'} ·
+            adquisición {current.acquisitionCost ? formatCurrency(current.acquisitionCost) : '—'} · costo promedio real
+            del inventario {current.stockAvgCost ? formatCurrency(current.stockAvgCost) : '—'}
+          </p>
+        )}
         {itemId && (history.data?.length ?? 0) > 0 && (
           <div className="text-xs text-ink-600 sm:col-span-2">
             <p className="font-medium text-ink-800">Historial</p>

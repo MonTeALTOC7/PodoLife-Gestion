@@ -56,6 +56,8 @@ export function toAppError(error: unknown): AppError {
     // la operación completa, así que repetirla es seguro.
     case '40P01':
     case '40001':
+      // La planilla detectó comisiones nuevas durante la aprobación: su mensaje indica a quién recalcular.
+      if (e.hint === 'comisiones_cambiaron') return new AppError('conflict', message, message)
       return new AppError(
         'conflict',
         'Otra operación simultánea afectó los mismos datos. Actualice e intente de nuevo.',
@@ -79,7 +81,8 @@ export function toAppError(error: unknown): AppError {
         e.hint === 'venta_precio' ||
         e.hint === 'inventario_insuficiente' ||
         e.hint === 'cita_cobrada' ||
-        e.hint === 'solicitud_distinta'
+        e.hint === 'solicitud_distinta' ||
+        e.hint === 'costo_duplicado'
       )
         return new AppError('conflict', message, message)
       return new AppError('invalid', message || 'La operación no cumple las reglas de la clínica.', message)

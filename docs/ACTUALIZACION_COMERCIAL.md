@@ -13,8 +13,8 @@ se entrega fuera de GitHub.
 | Venta | Una persona responsable por línea | Sin cambio: cada línea lleva su responsable. La comisión se calcula por línea sobre el neto, con la regla vigente de **esa** persona. Quien cobra no recibe la comisión por eso |
 | Planilla | Una cifra de comisiones | Comisiones separadas en **servicios**, **productos** y **anteriores pendientes**. Se agrega la **cuota de préstamo** con su concepto. La planilla sugerida es la quincena en curso (1–15 o 16–fin de mes) |
 | Colilla | Totales | Modalidad, desglose de comisiones, préstamo y **detalle por venta** (fecha, venta, concepto, base, %, comisión) |
-| Reportes | — | Nueva pestaña **Rentabilidad**: venta neta, costo real de inventario, comisiones y contribución por producto y servicio, y los costos de referencia vigentes. Se agrega **Por servicios / Por productos** al reporte de comisiones |
-| Costos | Solo costo promedio de inventario | **Costo de referencia** con historial (fabricación o adquisición) y precio mayorista. Es informativo: la rentabilidad usa siempre el costo real de la salida de inventario |
+| Reportes | — | Nueva pestaña **Rentabilidad**: por separado **venta neta**, **costo de inventario**, **margen comercial**, **comisiones**, **contribución**, gastos, salarios y **resultado final**, por producto y servicio, con los costos de referencia vigentes. Se agrega **Por servicios / Por productos** al reporte de comisiones |
+| Costos | Solo costo promedio de inventario | **Costo de fabricación** y **costo de adquisición** del mismo producto, cada uno con su propio historial de vigencias, y precio mayorista. Son de referencia: la rentabilidad usa siempre el costo promedio real de la salida de inventario, que no cambia por registrarlos |
 | Servicios | Sin categorías de origen | Categorías **Podología, Estética, Masajes**, creadas vacías: los servicios se cargan aparte, con autorización |
 
 Lo que no cambia: el motor de ventas (precio congelado, idempotencia, concurrencia, anulación con
@@ -37,14 +37,29 @@ reversa de comisiones), caja, inventario, permisos individuales, respaldos y tod
   - Una comisión liquidada no vuelve a aparecer en otra planilla.
   - Anular una venta crea la reversa. Si la comisión ya estaba liquidada, la reversa queda pendiente para la siguiente planilla.
 - **Pagos de planilla.** Pueden ser parciales. Se pagan desde caja o banco solo con fondos suficientes, y el gasto se reconoce una sola vez.
+- **Aprobación simultánea con ventas.** `approve_payroll` bloquea primero las comisiones pendientes de cada
+  persona, suma exactamente esas y liquida exactamente esas. Una venta confirmada durante la aprobación queda
+  pendiente para la siguiente planilla; nunca queda liquidada sin estar incluida en el importe. Si algo no
+  cuadra, la aprobación se deshace completa y pide recalcular. La vista previa puede diferir de lo aprobado si
+  entra una venta entre ambas: el comprobante aprobado siempre coincide con lo que liquidó. Prueba real con dos
+  conexiones: `supabase/tests/concurrencia_planilla.sh` (falla con la versión anterior del PR y pasa con esta).
+- **Rentabilidad.**
+  - Margen comercial = venta neta − costo de inventario (productos vendidos + insumos consumidos, al costo promedio real).
+  - Contribución = margen comercial − comisiones. Resultado final = contribución − gastos − salarios del período.
+  - Si alguna venta o consumo no tiene costo reconocido, margen comercial, contribución y resultado final se
+    muestran como **incompletos** (no como ganancia). Aparte se informa el margen parcial de lo que sí tiene costo
+    y el importe vendido sin costo.
+- **Costos de referencia.** Se guardan junto con la clasificación del producto (fabricación propia o comprado)
+  en una sola transacción (`save_item_cost`): o se guardan ambos o ninguno. El costo principal de referencia es
+  el de fabricación para los productos de fabricación propia y el de adquisición para los demás.
 
 Caso de aceptación (prueba automatizada `src/data/qa-comercial.test.ts` y `supabase/tests/test_comercial.sql`):
 servicio 580 × 15 % = 87 (persona A) + producto 250 × 20 % = 50 (persona B) → venta 830, comisiones 137, cada
 una en la planilla de su responsable.
 
-## 3. Conciliación de la primera quincena (referencia)
+## 3. Conciliación de la primera quincena: escenario condicionado, no liquidación definitiva
 
-| Concepto | Excel | Cálculo correcto | Diferencia |
+| Concepto | Excel (archivo final) | Escenario si se confirma el precio de 160 | Diferencia |
 |---|---:|---:|---:|
 | Ordinarios | 16,174 | 16,174 | 0 |
 | Comisiones | 10,033 | ≈ 9,729 | −304 |
@@ -54,16 +69,22 @@ una en la planilla de su responsable.
 
 Los ordinarios coinciden: salario ÷ 30 × 15 días.
 
-La diferencia en comisiones viene de un producto calculado en el Excel con un precio de 920 cuando su
-precio de venta es 160. Eso sumó 152 de comisión de más a cada una de dos personas. La aplicación calcula
-sobre el precio real de la línea, así que no reproduce ese error.
-
-La matriz privada registra además:
+**Esta tabla no es una liquidación.** La reducción de 304 solo aplica si se confirma que el ácido salicílico
+se vende a 160: el Excel lo rotula 160 en el encabezado, pero la fórmula usa 920, lo que suma 152 de
+comisión a cada una de dos personas. Mientras no se confirme, ninguna de las dos cifras se toma como
+definitiva. Además, la quincena tiene otras inconsistencias que pueden mover los totales y que la tabla no
+corrige:
 - un subtotal que omite una venta;
-- una promoción que la fórmula no sumaba;
+- una promoción que la fórmula no sumaba y se ajustó a mano;
 - una columna insertada que corre las referencias;
-- existencias negativas;
-- archivos de la segunda quincena rotulados como «1–15».
+- la misma columna usada para productos distintos según la hoja;
+- precios contradictorios de otros productos;
+- una venta de producto sin comisión, y una persona cuya regla de comisión no está definida;
+- existencias negativas, y archivos de la segunda quincena rotulados como «1–15».
+
+La aplicación no reproduce estos errores porque calcula cada comisión sobre el precio real de la línea. La
+liquidación de esa quincena la decide la clínica una vez confirmados los valores pendientes del punto 4. El
+detalle por persona está en la matriz privada, que se entrega fuera de GitHub.
 
 ## 4. Inconsistencias del Excel que requieren decisión
 
@@ -76,6 +97,7 @@ La matriz privada registra además:
 7. Duraciones de los servicios de estética y masajes. El Excel no las trae y no se inventan.
 8. Las participaciones de los socios de fabricación (incluida la clínica) son participaciones en la fabricación, no comisiones del personal. Hay que decidir si se registran, en un reporte aparte y fuera de este alcance.
 9. Divisor 30 para todo el personal.
+10. Costo de adquisición de los productos comprados: el Excel no lo trae; queda vacío hasta tener las facturas.
 
 Hasta que se confirmen, esos valores no se cargan. La persona sin datos en el Excel se conserva tal cual.
 
@@ -90,12 +112,21 @@ cambiar datos operativos:
 - **Reglas de comisión.** `effective_commission_rule` no devuelve regla para quien tiene salario fijo y reconoce las excepciones por producto.
 - **Planilla.**
   - `payroll_lines` gana columnas: modalidad, comisiones por servicios / productos / anteriores, préstamo y su concepto.
-  - Las planillas aprobadas reciben un relleno compatible: todo su monto de comisión queda como «servicios» y nada cambia en sus totales.
-  - `payroll_preview` y `approve_payroll` incorporan el desglose y el préstamo.
+  - Las planillas ya aprobadas se desglosan **a partir de las comisiones que liquidaron**, sin cambiar ningún
+    importe: servicios y productos del período según el destino de cada comisión, y «anteriores» las de fecha
+    previa al inicio del período.
+  - Si la suma de lo liquidado no coincide con el importe de comisiones del comprobante (o no tiene comisiones
+    vinculadas), el importe pagado se conserva íntegro como «servicios», sin inventar un reparto, y la migración
+    informa cuántos comprobantes quedaron así. Antes de aplicarla en producción se cuenta con una consulta de
+    solo lectura (punto 6) para saberlo de antemano.
+  - `payroll_preview` y `approve_payroll` incorporan el desglose y el préstamo. `approve_payroll` liquida
+    exactamente las comisiones que sumó (ver «Aprobación simultánea con ventas»).
   - Nueva función `payroll_line_commissions` para el detalle de la colilla.
 - **Costos.**
-  - Nueva tabla `item_costs`: costo de referencia con historial no retroactivo, y RLS con permisos de finanzas y catálogo.
-  - Nuevas columnas y funciones: `items.is_manufactured`, `current_item_cost()`, `report_profitability()`.
+  - Nueva tabla `item_costs`: costo de referencia con historial no retroactivo **por origen** (única por producto,
+    origen y fecha), y RLS con permisos de finanzas y catálogo.
+  - Nuevas columnas y funciones: `items.is_manufactured`, `current_item_cost()` (por origen o el principal),
+    `save_item_cost()` (costo y clasificación en una transacción) y `report_profitability()` (con resumen).
   - `admin_import_item_costs()` está restringida a la clave de servicio.
 - **Otros.**
   - `report_commissions` devuelve también si la comisión es de servicio o de producto.
@@ -103,28 +134,45 @@ cambiar datos operativos:
 
 Pruebas: la suite SQL completa (`npm run test:db`) aplica todas las migraciones sobre una base limpia. Después
 verifica:
-- `test_comercial.sql`;
-- que la actualización desde la versión de producción conserva datos y catálogos;
+- `test_comercial.sql`: comisiones, planilla, rentabilidad completa e incompleta, costos de fabricación y de
+  adquisición con vigencias propias, y atomicidad de costo + clasificación;
+- `concurrencia_planilla.sh`: venta confirmada durante la aprobación y venta en curso al aprobar, con dos conexiones reales;
+- la actualización desde la versión de producción con planillas aprobadas que tienen comisiones de servicios,
+  de productos y de períodos anteriores, y un comprobante descuadrado: conserva datos, catálogos e importes;
 - que el respaldo y la restauración quedan idénticos.
 
-## 6. Plan de producción (cada paso requiere autorización)
+## 6. Plan de producción (cada paso requiere autorización; si una comprobación falla, se detiene)
 
-1. Confirmar que no hay operaciones en curso: caja cerrada y nadie usando el sistema.
-2. Actions → «Supabase en la nube» → `aplicar-migraciones` (confirmar = id del proyecto). El flujo:
-   - hace un respaldo cifrado;
-   - lo restaura en una base aislada para verificarlo y se detiene si falla;
-   - aplica solo `20261228000100_comisiones_planilla_costos.sql`.
-3. Verificar en producción, sin crear datos:
-   - que la migración quedó registrada;
-   - los conteos de tablas antes y después;
-   - los permisos de `item_costs`;
-   - que las planillas aprobadas conservan sus totales.
-4. Fusionar el PR en `main`. Netlify construye y deja el despliegue listo, con la publicación automática bloqueada.
-5. Publicar el despliegue en una sola publicación, con autorización final (≈ 15 créditos).
-6. Carga comercial, con autorización y una vez resueltas las decisiones del punto 4. Se hace por el proceso automatizado (`admin_import_catalog` y `admin_import_item_costs`) o desde la interfaz:
+1. **Respaldo verificado.** Actions → «Respaldo de la base de datos», ejecución manual: respaldo cifrado y restauración comprobada en una base
+   aislada. Sin restauración comprobada no se sigue.
+2. **Caja cerrada.** Confirmar que no hay cajas abiertas ni nadie usando el sistema.
+3. **Publicación automática de Netlify bloqueada.** Confirmar que sigue bloqueada antes de fusionar, para que
+   la fusión no publique nada.
+4. **Fusionar el PR en `main`**, solo con autorización expresa. Netlify construye y deja el despliegue listo,
+   sin publicarlo.
+5. **Aplicar la migración desde `main`.** Actions → «Supabase en la nube (manual)» → `aplicar-migraciones` sobre `main`
+   (confirmar = id del proyecto). El flujo vuelve a respaldar y verificar, y aplica solo
+   `20261228000100_comisiones_planilla_costos.sql`. Antes, una consulta de solo lectura cuenta los
+   comprobantes cuyo importe de comisiones no coincide con lo liquidado:
+
+   ```sql
+   select count(*) from public.payroll_lines l
+    where l.commissions_amount <> coalesce((select sum(c.amount) from public.commission_entries c
+                                             where c.payroll_settlement_id = l.id), 0);
+   ```
+6. **Verificar en producción**, sin crear datos: migración registrada; conteos de tablas antes y después;
+   planillas aprobadas con los mismos totales y desglose que cuadra; permisos de `item_costs` y
+   `save_item_cost`; reporte de rentabilidad y de comisiones.
+7. **Publicar una sola vez** el despliegue ya construido, con autorización final (≈ 15 créditos).
+8. **Carga comercial**, con autorización y una vez resueltas las decisiones del punto 4, por el proceso
+   automatizado (`admin_import_catalog` y `admin_import_item_costs`):
    - servicios de estética y masajes con sus precios;
    - modalidades y salarios con vigencia;
    - reglas de comisión por persona;
    - costos de fabricación.
 
-   No toca existencias ni transacciones, y no repite la carga de inventario ficticio.
+   La vista previa de esa carga (registros nuevos, actualizaciones y valores pendientes) se preparó en privado
+   y no se ejecutó. No toca existencias ni transacciones, y no repite la carga de inventario ficticio.
+
+Se mantienen: una sola clínica y un solo almacén, infraestructura en planes gratuitos (Netlify, Supabase y
+GitHub, sin Cloudflare), permisos individuales, respaldo automático diario y todas las funcionalidades existentes.

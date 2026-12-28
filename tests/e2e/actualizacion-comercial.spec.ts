@@ -58,15 +58,32 @@ test('venta → planilla con desglose y préstamo → colilla con detalle → re
   await expect(page.getByRole('region', { name: 'Productos vendidos' })).toContainText(
     'Producto demo2C$150.00C$80.00C$70.00C$15.00C$55.00',
   )
+  // Resumen con cada indicador por separado (todas las ventas tienen costo reconocido).
+  const summary = page.getByRole('region', { name: 'Resumen del período' })
+  await expect(summary.getByRole('row', { name: /^Costo de inventario C\$/ })).toContainText('C$80.00')
+  await expect(summary.getByRole('row', { name: /^Margen comercial C\$/ })).toContainText('C$170.00')
+  await expect(summary).not.toContainText('Incompleto')
   await page.getByRole('button', { name: 'Registrar costo' }).click()
   const cost = page.getByRole('dialog', { name: 'Registrar costo de referencia' })
-  await cost.getByLabel('Producto').selectOption({ label: 'Producto demo' })
+  await cost.getByRole('combobox', { name: /^Producto/ }).selectOption({ label: 'Producto demo' })
   await cost.getByLabel('Costo unitario (C$)').fill('44.18')
   await cost.getByLabel('Precio mayorista (C$)').fill('81.37')
+  await cost.getByLabel('Clasificación del producto').selectOption('fabricacion')
   await expectAccessible(page)
   await cost.getByRole('button', { name: 'Guardar' }).click()
   await expect(cost).toHaveCount(0)
-  await expect(page.getByRole('region', { name: /Costos y precios de referencia/ })).toContainText('44.18')
+  const refCosts = page.getByRole('region', { name: /Costos y precios de referencia/ })
+  await expect(refCosts.locator('tr').filter({ hasText: 'Producto demo (fabricación propia)' })).toContainText('44.18')
+  // Segundo origen del mismo producto: adquisición, con su propia vigencia.
+  await page.getByRole('button', { name: 'Registrar costo' }).click()
+  await cost.getByRole('combobox', { name: /^Producto/ }).selectOption({ label: 'Producto demo' })
+  await cost.getByLabel('Origen del costo').selectOption('adquisicion')
+  await cost.getByLabel('Costo unitario (C$)').fill('70')
+  await cost.getByRole('button', { name: 'Guardar' }).click()
+  await expect(cost).toHaveCount(0)
+  await expect(refCosts.locator('tr').filter({ hasText: 'Producto demo (fabricación propia)' })).toContainText(
+    'C$44.18C$70.00',
+  )
   await expectNoHorizontalOverflow(page)
   if (shots) await page.screenshot({ path: `${shots}/rentabilidad-${info.project.name}.png`, fullPage: true })
 
@@ -74,6 +91,6 @@ test('venta → planilla con desglose y préstamo → colilla con detalle → re
   await page.getByRole('button', { name: 'Excel' }).click()
   const workbook = new ExcelJS.Workbook()
   await workbook.xlsx.readFile(await (await download).path())
-  expect(workbook.worksheets.length).toBe(3)
+  expect(workbook.worksheets.map((w) => w.name)).toEqual(['Resumen', 'Productos', 'Servicios', 'Costos y precios'])
   expect(errors).toEqual([])
 })

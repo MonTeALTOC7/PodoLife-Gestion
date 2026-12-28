@@ -1562,12 +1562,20 @@ export function createQaOperations(
       await io.guard()
       need('finance.read')
       need('catalog.write')
+      // Réplica de save_item_cost: costo y clasificación en una sola transacción.
       tx(() => {
-        if (input.validFrom < io.today()) fail('Los costos se registran con vigencia desde hoy o una fecha futura.')
-        if (!(isMoney(input.unitCost) && input.unitCost >= 0)) fail('Indique el costo unitario.')
+        if (input.costKind !== 'fabricacion' && input.costKind !== 'adquisicion')
+          fail('Indique si el costo es de fabricación o de adquisición.')
+        if (!(isMoney(input.unitCost) && input.unitCost >= 0)) fail('Importes inválidos.')
+        if (input.wholesalePrice != null && !(isMoney(input.wholesalePrice) && input.wholesalePrice >= 0))
+          fail('Importes inválidos.')
+        if (input.validFrom < io.today()) fail('Las vigencias se registran desde hoy o una fecha futura.')
         const list = ((o().itemCosts ??= {})[input.itemId] ??= [])
-        if (list.some((v) => v.validFrom === input.validFrom))
-          fail('Ya existe un costo con esa fecha de vigencia.', 'conflict')
+        if (list.some((v) => v.validFrom === input.validFrom && v.costKind === input.costKind))
+          fail(
+            `Ya hay un costo de ${input.costKind === 'fabricacion' ? 'fabricación' : 'adquisición'} con esa vigencia para este producto.`,
+            'conflict',
+          )
         list.push({
           id: io.newId(),
           validFrom: input.validFrom,
@@ -1576,7 +1584,7 @@ export function createQaOperations(
           wholesalePrice: input.wholesalePrice == null ? null : money(input.wholesalePrice),
           notes: input.notes?.trim() || null,
         })
-        if (input.costKind === 'fabricacion') (o().manufactured ??= {})[input.itemId] = true
+        if (input.isManufactured != null) (o().manufactured ??= {})[input.itemId] = input.isManufactured
       })
     },
     async managementReport({ from, to }) {
@@ -1633,10 +1641,17 @@ export function createQaOperations(
     const commissionOf = (saleId: string, lineNo: number) =>
       commissions.filter((c) => c.saleId === saleId && c.lineNo === lineNo).reduce((a, c) => a + c.amount, 0)
     const stock = h.commerce.stock()
+    // Réplica de current_item_cost: vigente por origen y, sin origen, el principal según la clasificación.
+    const costOf = (itemId: string, kind?: 'fabricacion' | 'adquisicion') => {
+      const main = o().manufactured?.[itemId] ? 'fabricacion' : 'adquisicion'
+      return [...(o().itemCosts?.[itemId] ?? [])]
+        .filter((v) => v.validFrom <= to && (!kind || v.costKind === kind))
+        .sort(
+          (a, b) => Number(b.costKind === main) - Number(a.costKind === main) || b.validFrom.localeCompare(a.validFrom),
+        )[0]
+    }
     const catalogRow = (item: ItemRow) => {
-      const rc = [...(o().itemCosts?.[item.id] ?? [])]
-        .filter((v) => v.validFrom <= today)
-        .sort((a, b) => b.validFrom.localeCompare(a.validFrom))[0]
+      const rc = costOf(item.id)
       const st = stock.filter((b) => b.itemId === item.id)
       const qty = st.reduce((a, b) => a + b.quantity, 0)
       const valued = st.filter((b) => b.avgUnitCost !== null && b.quantity > 0)
@@ -1650,22 +1665,29 @@ export function createQaOperations(
         referenceCost: rc?.unitCost ?? null,
         referenceCostKind: rc?.costKind ?? null,
         wholesalePrice: rc?.wholesalePrice ?? null,
+        manufacturingCost: costOf(item.id, 'fabricacion')?.unitCost ?? null,
+        acquisitionCost: costOf(item.id, 'adquisicion')?.unitCost ?? null,
         stockQuantity: st.length ? String(qty) : null,
         stockAvgCost:
           valuedQty > 0 ? money(valued.reduce((a, b) => a + b.quantity * b.avgUnitCost!, 0) / valuedQty) : null,
       }
     }
-    const products = new Map<string, { units: number; net: number; cost: number; noCost: number; comm: number }>()
+    const products = new Map<
+      string,
+      { units: number; net: number; cost: number; noCost: number; netNoCost: number; comm: number }
+    >()
     const services = new Map<string, { count: number; net: number; comm: number }>()
     for (const s of sales)
       for (const l of s.lines) {
         const comm = commissionOf(s.id, l.lineNo)
         if (l.kind === 'producto' && l.itemId) {
-          const p = products.get(l.itemId) ?? { units: 0, net: 0, cost: 0, noCost: 0, comm: 0 }
+          const p = products.get(l.itemId) ?? { units: 0, net: 0, cost: 0, noCost: 0, netNoCost: 0, comm: 0 }
           p.units += l.quantity
           p.net += l.lineTotal
-          if (l.costTotal === null) p.noCost += 1
-          else p.cost += l.costTotal
+          if (l.costTotal === null) {
+            p.noCost += 1
+            p.netNoCost += l.lineTotal
+          } else p.cost += l.costTotal
           p.comm += comm
           products.set(l.itemId, p)
         } else if (l.kind === 'servicio' && l.serviceId) {
@@ -1676,18 +1698,58 @@ export function createQaOperations(
           services.set(l.serviceId, v)
         }
       }
+    // Resumen: mismo criterio que report_profitability (sin costo reconocido → ganancia nula).
+    const m = managementReport(from, to).results
+    const sum = (f: (p: { net: number; cost: number; noCost: number; netNoCost: number; comm: number }) => number) =>
+      [...products.values()].reduce((a, p) => a + f(p), 0)
+    const productsNet = round2(sum((p) => p.net))
+    const servicesNet = round2([...services.values()].reduce((a, v) => a + v.net, 0))
+    const productsCost = round2(sum((p) => p.cost))
+    const linesWithoutCost = sum((p) => p.noCost)
+    const netWithoutCost = round2(sum((p) => p.netNoCost))
+    const suppliesCost = Number(m.suppliesCost)
+    const suppliesWithoutCost = host()
+      .commerce.consumption(from, to)
+      .filter((x) => x.unitCost === null).length
+    const salesNet = round2(productsNet + servicesNet)
+    const inventoryCost = round2(productsCost + suppliesCost)
+    const totalCommissions = round2(commissions.reduce((a, c) => a + c.amount, 0))
+    const complete = linesWithoutCost === 0 && suppliesWithoutCost === 0
+    const commercialMargin = round2(salesNet - inventoryCost)
+    const contribution = round2(commercialMargin - totalCommissions)
+    const finalResult = round2(contribution - Number(m.expenses) - Number(m.salaries))
     return {
+      summary: {
+        salesNet: money(salesNet),
+        productsNet: money(productsNet),
+        servicesNet: money(servicesNet),
+        productsCost: money(productsCost),
+        suppliesCost: money(suppliesCost),
+        inventoryCost: money(inventoryCost),
+        linesWithoutCost,
+        netWithoutCost: money(netWithoutCost),
+        suppliesWithoutCost,
+        complete,
+        commissions: money(totalCommissions),
+        expenses: m.expenses,
+        salaries: m.salaries,
+        commercialMargin: complete ? money(commercialMargin) : null,
+        contribution: complete ? money(contribution) : null,
+        finalResult: complete ? money(finalResult) : null,
+        knownMargin: money(salesNet - netWithoutCost - inventoryCost),
+      },
       products: [...products.entries()]
         .map(([itemId, p]) => {
           const item = h.items.find((i) => i.id === itemId)!
           const cost = p.noCost > 0 && p.cost === 0 ? null : round2(p.cost)
-          const margin = cost === null ? null : round2(p.net - cost)
+          const margin = p.noCost > 0 || cost === null ? null : round2(p.net - cost)
           return {
             ...catalogRow(item),
             units: String(p.units),
             net: money(p.net),
             cost: cost === null ? null : money(cost),
             linesWithoutCost: p.noCost,
+            netWithoutCost: money(p.netNoCost),
             margin: margin === null ? null : money(margin),
             commissions: money(p.comm),
             contribution: margin === null ? null : money(margin - p.comm),

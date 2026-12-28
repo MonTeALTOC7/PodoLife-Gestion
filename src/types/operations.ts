@@ -500,14 +500,23 @@ export interface ProfitabilityProduct {
   net: string
   cost: string | null
   linesWithoutCost: number
+  /** Venta neta de las líneas sin costo reconocido. */
+  netWithoutCost: string
+  /** Nulo si alguna línea no tiene costo reconocido: no se presenta un margen incompleto como real. */
   margin: string | null
   commissions: string
   contribution: string | null
   currentPrice: string | null
+  /** Costo de referencia principal (fabricación si es de fabricación propia; si no, adquisición). */
   referenceCost: string | null
   referenceCostKind: 'fabricacion' | 'adquisicion' | null
   wholesalePrice: string | null
+  /** Costo de fabricación vigente, independiente del de adquisición. */
+  manufacturingCost: string | null
+  /** Costo de adquisición vigente, independiente del de fabricación. */
+  acquisitionCost: string | null
   stockQuantity: string | null
+  /** Costo promedio real del inventario (ponderado); no cambia por los costos de referencia. */
   stockAvgCost: string | null
 }
 
@@ -531,11 +540,43 @@ export type CostCatalogRow = Pick<
   | 'referenceCost'
   | 'referenceCostKind'
   | 'wholesalePrice'
+  | 'manufacturingCost'
+  | 'acquisitionCost'
   | 'stockQuantity'
   | 'stockAvgCost'
 >
 
+/**
+ * Resumen del período. Si alguna venta o consumo no tiene costo reconocido (`complete` falso), margen
+ * comercial, contribución y resultado final son nulos y `knownMargin` informa solo lo que tiene costo.
+ */
+export interface ProfitabilitySummary {
+  salesNet: string
+  productsNet: string
+  servicesNet: string
+  productsCost: string
+  suppliesCost: string
+  /** Costo de inventario reconocido: productos vendidos + insumos consumidos (promedio ponderado). */
+  inventoryCost: string
+  linesWithoutCost: number
+  netWithoutCost: string
+  suppliesWithoutCost: number
+  complete: boolean
+  commissions: string
+  expenses: string
+  salaries: string
+  /** Venta neta − costo de inventario. */
+  commercialMargin: string | null
+  /** Margen comercial − comisiones. */
+  contribution: string | null
+  /** Contribución − gastos − salarios. */
+  finalResult: string | null
+  /** Margen de lo que sí tiene costo reconocido (parcial). */
+  knownMargin: string
+}
+
 export interface ProfitabilityReport {
+  summary: ProfitabilitySummary
   products: ProfitabilityProduct[]
   services: ProfitabilityService[]
   catalog: CostCatalogRow[]
@@ -548,6 +589,8 @@ export interface ItemCostInput {
   unitCost: number
   wholesalePrice?: number | null
   notes?: string | null
+  /** Clasificación del producto, guardada en la misma transacción que el costo. Omitida: no cambia. */
+  isManufactured?: boolean | null
 }
 
 export interface ItemCostVersion {

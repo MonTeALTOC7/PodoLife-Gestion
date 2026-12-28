@@ -724,16 +724,39 @@ export function createSupabaseOperations(client: SupabaseClient): OperationsGate
         referenceCost: opt(r.reference_cost),
         referenceCostKind: (r.reference_cost_kind as 'fabricacion' | 'adquisicion' | null) ?? null,
         wholesalePrice: opt(r.wholesale_price),
+        manufacturingCost: opt(r.manufacturing_cost),
+        acquisitionCost: opt(r.acquisition_cost),
         stockQuantity: opt(r.stock_quantity),
         stockAvgCost: opt(r.stock_avg_cost),
       })
+      const t = (j.summary as Row | null) ?? {}
       return {
+        summary: {
+          salesNet: num(t.sales_net),
+          productsNet: num(t.products_net),
+          servicesNet: num(t.services_net),
+          productsCost: num(t.products_cost),
+          suppliesCost: num(t.supplies_cost),
+          inventoryCost: num(t.inventory_cost),
+          linesWithoutCost: Number(t.lines_without_cost ?? 0),
+          netWithoutCost: num(t.net_without_cost),
+          suppliesWithoutCost: Number(t.supplies_without_cost ?? 0),
+          complete: Boolean(t.complete),
+          commissions: num(t.commissions),
+          expenses: num(t.expenses),
+          salaries: num(t.salaries),
+          commercialMargin: opt(t.commercial_margin),
+          contribution: opt(t.contribution),
+          finalResult: opt(t.final_result),
+          knownMargin: num(t.known_margin),
+        },
         products: ((j.products as Row[]) ?? []).map((r) => ({
           ...catalogRow(r),
           units: num(r.units),
           net: num(r.net),
           cost: opt(r.cost),
           linesWithoutCost: Number(r.lines_without_cost ?? 0),
+          netWithoutCost: num(r.net_without_cost),
           margin: opt(r.margin),
           commissions: num(r.commissions),
           contribution: opt(r.contribution),
@@ -768,19 +791,18 @@ export function createSupabaseOperations(client: SupabaseClient): OperationsGate
       }))
     },
     async saveItemCost(input) {
+      // Costo y clasificación del producto en una sola transacción (función save_item_cost).
       await run(
-        client.from('item_costs').insert({
-          item_id: input.itemId,
-          valid_from: input.validFrom,
-          cost_kind: input.costKind,
-          unit_cost: input.unitCost,
-          wholesale_price: input.wholesalePrice ?? null,
-          notes: input.notes?.trim() || null,
+        client.rpc('save_item_cost', {
+          p_item_id: input.itemId,
+          p_cost_kind: input.costKind,
+          p_valid_from: input.validFrom,
+          p_unit_cost: input.unitCost,
+          p_wholesale_price: input.wholesalePrice ?? null,
+          p_notes: input.notes?.trim() || null,
+          p_is_manufactured: input.isManufactured ?? null,
         }),
       )
-      if (input.costKind === 'fabricacion') {
-        await run(client.from('items').update({ is_manufactured: true }).eq('id', input.itemId))
-      }
     },
     async payPayroll(input) {
       return run<string>(

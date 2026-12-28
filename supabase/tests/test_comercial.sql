@@ -388,6 +388,109 @@ begin
   assert (public.current_item_cost('e7000000-0000-4000-8000-000000000001', public.clinic_today() + 1)).unit_cost = 46;
 end $$;
 
+-- ───────────── 11b. Resumen de rentabilidad: margen comercial, costo de inventario, comisiones y resultado.
+do $$
+declare
+  v jsonb := public.report_profitability(public.clinic_today(), public.clinic_today());
+  t jsonb := v -> 'summary';
+begin
+  assert (t ->> 'complete')::boolean and (t ->> 'lines_without_cost')::int = 0, t::text;
+  assert (t ->> 'sales_net')::numeric = (t ->> 'products_net')::numeric + (t ->> 'services_net')::numeric, t::text;
+  assert (t ->> 'inventory_cost')::numeric = (t ->> 'products_cost')::numeric + (t ->> 'supplies_cost')::numeric, t::text;
+  assert (t ->> 'commercial_margin')::numeric = (t ->> 'sales_net')::numeric - (t ->> 'inventory_cost')::numeric, t::text;
+  assert (t ->> 'contribution')::numeric = (t ->> 'commercial_margin')::numeric - (t ->> 'commissions')::numeric, t::text;
+  assert (t ->> 'final_result')::numeric = (t ->> 'contribution')::numeric - (t ->> 'expenses')::numeric
+                                           - (t ->> 'salaries')::numeric, t::text;
+  assert (t ->> 'known_margin')::numeric = (t ->> 'commercial_margin')::numeric, t::text;
+end $$;
+
+-- Una venta sin costo reconocido (la línea se marca sin costo dentro de un punto de guardado que se deshace):
+-- ningún indicador de ganancia se presenta como real.
+savepoint sin_costo;
+reset role;
+do $$
+declare
+  v_line public.sale_lines;
+begin
+  select sl.* into v_line from public.sale_lines sl join public.sales s on s.id = sl.sale_id
+   where s.status = 'confirmada' and sl.item_id = 'e7000000-0000-4000-8000-000000000001' limit 1;
+  perform set_config('app.sale_draft', v_line.sale_id::text, true);
+  update public.sale_lines set cost_total = null where id = v_line.id;
+  perform set_config('app.sale_draft', '', true);
+end $$;
+set local role authenticated;
+do $$
+declare
+  v jsonb := public.report_profitability(public.clinic_today(), public.clinic_today());
+  t jsonb := v -> 'summary';
+  b jsonb := (select x from jsonb_array_elements(v -> 'products') x where x ->> 'sku' = 'QA-CO-BZ');
+begin
+  assert not (t ->> 'complete')::boolean and (t ->> 'lines_without_cost')::int = 1, t::text;
+  assert t -> 'commercial_margin' = 'null'::jsonb and t -> 'contribution' = 'null'::jsonb
+         and t -> 'final_result' = 'null'::jsonb, t::text;
+  assert (t ->> 'net_without_cost')::numeric = 250, t::text;
+  -- Parcial: solo lo que tiene costo (venta neta − venta sin costo − costo reconocido).
+  assert (t ->> 'known_margin')::numeric = (t ->> 'sales_net')::numeric - 250 - (t ->> 'inventory_cost')::numeric, t::text;
+  assert b -> 'margin' = 'null'::jsonb and b -> 'contribution' = 'null'::jsonb, b::text;
+  assert (b ->> 'lines_without_cost')::int = 1 and (b ->> 'net_without_cost')::numeric = 250, b::text;
+end $$;
+rollback to savepoint sin_costo;
+do $$
+begin
+  assert (public.report_profitability(public.clinic_today(), public.clinic_today()) -> 'summary' ->> 'complete')::boolean;
+end $$;
+
+-- ───────────── 11c. Costo de fabricación y de adquisición del mismo producto, con vigencias propias.
+do $$
+declare
+  v_bz constant uuid := 'e7000000-0000-4000-8000-000000000001';
+  v_yo constant uuid := 'e7000000-0000-4000-8000-000000000002';
+  v jsonb;
+  b jsonb;
+begin
+  -- Mismo producto y misma fecha, distinto origen: permitido; el mismo origen y fecha, no.
+  perform public.save_item_cost(v_bz, 'adquisicion', public.clinic_today() + 1, 70, null, 'Compra a tercero');
+  begin
+    perform public.save_item_cost(v_bz, 'adquisicion', public.clinic_today() + 1, 71);
+    raise exception 'duplicó la vigencia';
+  exception when raise_exception then assert sqlerrm like 'Ya hay un costo de adquisición%', sqlerrm; end;
+  perform public.save_item_cost(v_bz, 'adquisicion', public.clinic_today() + 5, 72);
+  -- El principal de un producto de fabricación propia es el de fabricación; cada origen conserva su historial.
+  assert (public.current_item_cost(v_bz, public.clinic_today() + 1)).unit_cost = 46;
+  assert (public.current_item_cost(v_bz, public.clinic_today() + 1, 'adquisicion')).unit_cost = 70;
+  assert (public.current_item_cost(v_bz, public.clinic_today() + 6, 'adquisicion')).unit_cost = 72;
+  assert (public.current_item_cost(v_bz, public.clinic_today() + 6, 'fabricacion')).unit_cost = 46;
+  assert (public.current_item_cost(v_bz, public.clinic_today(), 'adquisicion')) is null
+         or (public.current_item_cost(v_bz, public.clinic_today(), 'adquisicion')).id is null;
+  v := public.report_profitability(public.clinic_today() + 1, public.clinic_today() + 1);
+  b := (select x from jsonb_array_elements(v -> 'catalog') x where x ->> 'sku' = 'QA-CO-BZ');
+  assert (b ->> 'manufacturing_cost')::numeric = 46 and (b ->> 'acquisition_cost')::numeric = 70, b::text;
+  assert (b ->> 'reference_cost_kind') = 'fabricacion', b::text;
+  -- El costo promedio real del inventario no cambia por registrar costos de referencia.
+  assert (b ->> 'stock_avg_cost')::numeric = 40, b::text;
+  -- Atomicidad: el costo y la clasificación se guardan juntos o no se guarda ninguno.
+  perform public.save_item_cost(v_yo, 'fabricacion', public.clinic_today() + 1, 20, null, null, true);
+  assert (select is_manufactured from public.items where id = v_yo);
+  assert (public.current_item_cost(v_yo, public.clinic_today() + 1)).cost_kind = 'fabricacion';
+  begin
+    perform public.save_item_cost(v_yo, 'fabricacion', public.clinic_today() + 1, 21, null, null, false);
+    raise exception 'guardó un duplicado';
+  exception when raise_exception then assert sqlerrm like 'Ya hay un costo de fabricación%', sqlerrm; end;
+  assert (select is_manufactured from public.items where id = v_yo), 'cambió la clasificación sin guardar el costo';
+  begin
+    perform public.save_item_cost(v_yo, 'fabricacion', public.clinic_today() - 1, 21, null, null, false);
+    raise exception 'guardó una vigencia pasada';
+  exception when raise_exception then assert sqlerrm like 'Las vigencias se registran%', sqlerrm; end;
+  assert (select is_manufactured from public.items where id = v_yo), 'cambió la clasificación con un costo rechazado';
+  begin
+    perform public.save_item_cost(v_yo, 'otro', public.clinic_today() + 2, 1);
+    raise exception 'aceptó un origen inválido';
+  exception when raise_exception then assert sqlerrm like 'Indique si el costo%', sqlerrm; end;
+  perform public.save_item_cost(v_yo, 'adquisicion', public.clinic_today() + 2, 18, null, null, false);
+  assert not (select is_manufactured from public.items where id = v_yo);
+  assert (public.current_item_cost(v_yo, public.clinic_today() + 2)).cost_kind = 'adquisicion';
+end $$;
+
 -- ───────────── 12. Restricciones: recepción y técnico.
 create or replace function pg_temp.denied(p_sql text) returns void language plpgsql as $f$
 begin
@@ -405,6 +508,7 @@ begin
     perform pg_temp.denied($q$select public.approve_payroll(gen_random_uuid(), '{"period_start":"2027-03-01","period_end":"2027-03-15","lines":[{"staff_id":"e4000000-0000-4000-8000-000000000004","days":15}]}')$q$);
     perform pg_temp.denied(format('select * from public.payroll_line_commissions(%L)', (select v from ids where k = 'lineA')));
     perform pg_temp.denied($q$select public.report_profitability(public.clinic_today(), public.clinic_today())$q$);
+    perform pg_temp.denied($q$select public.save_item_cost('e7000000-0000-4000-8000-000000000002', 'adquisicion', public.clinic_today() + 3, 1)$q$);
     assert (select count(*) from public.item_costs) = 0, 'costos ocultos';
     assert (select count(*) from public.staff_compensation) = 0, 'salarios ocultos';
     assert (select count(*) from public.commission_rules) = 0, 'reglas ocultas';

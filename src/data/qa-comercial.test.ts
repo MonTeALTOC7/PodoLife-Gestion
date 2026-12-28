@@ -192,6 +192,7 @@ describe('planilla: desglose, préstamo, colilla y rentabilidad', () => {
       costKind: 'fabricacion',
       unitCost: 44.18,
       wholesalePrice: 81.37,
+      isManufactured: true,
     })
     await expect(
       g.operations.saveItemCost({ itemId: 'qa-i1', validFrom: today, costKind: 'fabricacion', unitCost: 50 }),
@@ -209,5 +210,117 @@ describe('planilla: desglose, préstamo, colilla y rentabilidad', () => {
     // El margen usa el costo real de inventario de la venta, no el de referencia.
     expect(Number(p.margin)).toBe(500 - Number(p.cost))
     expect(report.services).toEqual([])
+  })
+
+  it('resumen: margen comercial, costo de inventario, comisiones y resultado por separado', async () => {
+    const g = await setup()
+    await g.commerce.confirmSale(
+      sale(
+        [
+          { kind: 'servicio', serviceId: 'qa-sv1', staffId: 'qa-s1', quantity: 1, unitPrice: 580, discount: 0 },
+          { kind: 'producto', itemId: 'qa-i1', staffId: 'qa-s2', quantity: 1, unitPrice: 250, discount: 0 },
+        ],
+        830,
+      ),
+    )
+    const t = (await g.operations.profitabilityReport({ from: today, to: today })).summary
+    // Costo real de inventario del producto demo: 40 (apertura ficticia).
+    expect([t.salesNet, t.productsNet, t.servicesNet, t.productsCost, t.inventoryCost]).toEqual([
+      '830.00',
+      '250.00',
+      '580.00',
+      '40.00',
+      '40.00',
+    ])
+    expect([t.complete, t.commercialMargin, t.commissions, t.contribution]).toEqual([
+      true,
+      '790.00',
+      '137.00',
+      '653.00',
+    ])
+    expect(Number(t.finalResult)).toBe(653 - Number(t.expenses) - Number(t.salaries))
+  })
+
+  it('una venta sin costo reconocido deja los indicadores de ganancia incompletos', async () => {
+    const g = await setup()
+    await g.catalog.setItemPrice('qa-i2', 100, today)
+    // Existencia sin costo (pendiente de valorar).
+    await g.commerce.postInventory({
+      requestId: crypto.randomUUID(),
+      kind: 'apertura',
+      warehouseId: 'qa-w1',
+      lines: [{ itemId: 'qa-i2', quantity: 3 }],
+    })
+    await g.commerce.confirmSale(
+      sale(
+        [
+          { kind: 'producto', itemId: 'qa-i1', staffId: 'qa-s2', quantity: 1, unitPrice: 250, discount: 0 },
+          { kind: 'producto', itemId: 'qa-i2', staffId: 'qa-s2', quantity: 1, unitPrice: 100, discount: 0 },
+        ],
+        350,
+      ),
+    )
+    const r = await g.operations.profitabilityReport({ from: today, to: today })
+    const t = r.summary
+    expect([t.complete, t.linesWithoutCost, t.netWithoutCost]).toEqual([false, 1, '100.00'])
+    expect([t.commercialMargin, t.contribution, t.finalResult]).toEqual([null, null, null])
+    // Parcial: solo lo que tiene costo (250 − 40), sin presentarlo como ganancia real.
+    expect(t.knownMargin).toBe('210.00')
+    const p2 = r.products.find((x) => x.itemId === 'qa-i2')!
+    expect([p2.margin, p2.contribution, p2.linesWithoutCost]).toEqual([null, null, 1])
+  })
+
+  it('costo de fabricación y de adquisición por separado, con vigencias propias y guardado atómico', async () => {
+    const g = await setup()
+    const tomorrow = new Date(`${today}T12:00:00Z`)
+    tomorrow.setUTCDate(tomorrow.getUTCDate() + 1)
+    const next = tomorrow.toISOString().slice(0, 10)
+    await g.operations.saveItemCost({ itemId: 'qa-i1', validFrom: today, costKind: 'fabricacion', unitCost: 44.18 })
+    // Mismo producto y fecha, otro origen: permitido.
+    await g.operations.saveItemCost({ itemId: 'qa-i1', validFrom: today, costKind: 'adquisicion', unitCost: 70 })
+    await g.operations.saveItemCost({ itemId: 'qa-i1', validFrom: next, costKind: 'adquisicion', unitCost: 72 })
+    await expect(
+      g.operations.saveItemCost({ itemId: 'qa-i1', validFrom: today, costKind: 'adquisicion', unitCost: 71 }),
+    ).rejects.toMatchObject({ kind: 'conflict' })
+    let c = (await g.operations.profitabilityReport({ from: today, to: today })).catalog.find(
+      (x) => x.itemId === 'qa-i1',
+    )!
+    expect([c.manufacturingCost, c.acquisitionCost, c.referenceCostKind, c.isManufactured]).toEqual([
+      '44.18',
+      '70.00',
+      'adquisicion',
+      false,
+    ])
+    // El costo promedio real del inventario no cambia por los costos de referencia.
+    expect(c.stockAvgCost).toBe('40.00')
+    // Clasificación y costo juntos; si el costo se rechaza, la clasificación no cambia.
+    await expect(
+      g.operations.saveItemCost({
+        itemId: 'qa-i1',
+        validFrom: today,
+        costKind: 'fabricacion',
+        unitCost: 45,
+        isManufactured: true,
+      }),
+    ).rejects.toMatchObject({ kind: 'conflict' })
+    c = (await g.operations.profitabilityReport({ from: today, to: today })).catalog.find((x) => x.itemId === 'qa-i1')!
+    expect(c.isManufactured).toBe(false)
+    await g.operations.saveItemCost({
+      itemId: 'qa-i1',
+      validFrom: next,
+      costKind: 'fabricacion',
+      unitCost: 46,
+      isManufactured: true,
+    })
+    const r = await g.operations.profitabilityReport({ from: next, to: next })
+    c = r.catalog.find((x) => x.itemId === 'qa-i1')!
+    expect([c.isManufactured, c.referenceCostKind, c.referenceCost, c.manufacturingCost, c.acquisitionCost]).toEqual([
+      true,
+      'fabricacion',
+      '46.00',
+      '46.00',
+      '72.00',
+    ])
+    expect((await g.operations.itemCosts('qa-i1')).length).toBe(4)
   })
 })

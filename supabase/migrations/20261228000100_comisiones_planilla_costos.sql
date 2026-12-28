@@ -100,21 +100,41 @@ alter table public.payroll_lines
 
 -- Desglose de los comprobantes ya aprobados a partir de las comisiones que liquidaron.
 -- No cambia ningún importe: solo reparte commissions_amount en sus componentes.
+--  · Si las comisiones liquidadas suman exactamente commissions_amount, se reparten por destino y fecha:
+--    servicios y productos del período, y «períodos anteriores» las de fecha previa al inicio.
+--  · Si no suman lo mismo (o el comprobante no tiene comisiones vinculadas), el importe pagado se conserva
+--    íntegro como «servicios» y se informa cuántos comprobantes quedaron así para revisarlos.
 alter table public.payroll_lines disable trigger payroll_lines_guard;
 update public.payroll_lines l
-   set commissions_services = s.services, commissions_products = s.products, commissions_prior = s.prior,
+   set commissions_services = case when s.total = l.commissions_amount then s.services else l.commissions_amount end,
+       commissions_products = case when s.total = l.commissions_amount then s.products else 0 end,
+       commissions_prior = case when s.total = l.commissions_amount then s.prior else 0 end,
        pay_mode = 'salario_comision'
   from (
-    select c.payroll_settlement_id as line_id,
+    select pl.id as line_id,
+           coalesce(sum(c.amount), 0) as total,
            coalesce(sum(c.amount) filter (where c.business_date >= pl.period_start and c.applies_to = 'servicio'), 0) as services,
            coalesce(sum(c.amount) filter (where c.business_date >= pl.period_start and c.applies_to = 'producto'), 0) as products,
            coalesce(sum(c.amount) filter (where c.business_date < pl.period_start), 0) as prior
-      from public.commission_entries c
-      join public.payroll_lines pl on pl.id = c.payroll_settlement_id
-     group by c.payroll_settlement_id
+      from public.payroll_lines pl
+      left join public.commission_entries c on c.payroll_settlement_id = pl.id
+     where pl.pay_mode is null
+     group by pl.id
   ) s
  where s.line_id = l.id;
-update public.payroll_lines set pay_mode = 'salario_comision' where pay_mode is null;
+do $$
+declare
+  v_mismatch integer;
+begin
+  select count(*) into v_mismatch
+    from public.payroll_lines l
+   where l.commissions_amount <> coalesce((select sum(c.amount) from public.commission_entries c
+                                            where c.payroll_settlement_id = l.id), 0);
+  if v_mismatch > 0 then
+    raise notice 'Comprobantes cuyo importe de comisiones no coincide con lo liquidado (conservado como servicios): %',
+      v_mismatch;
+  end if;
+end $$;
 alter table public.payroll_lines enable trigger payroll_lines_guard;
 
 alter table public.payroll_lines
@@ -226,6 +246,8 @@ declare
   v_com_products numeric;
   v_com_prior numeric;
   v_commissions numeric;
+  v_entry_ids uuid[];
+  v_settled integer;
   v_extras numeric;
   v_bonus numeric;
   v_other numeric;
@@ -309,14 +331,18 @@ begin
 
     -- Comisiones pendientes hasta el cierre (bloqueadas para esta aprobación). Provienen de las ventas:
     -- no se digitan. Las de períodos anteriores aún no liquidadas se muestran por separado.
-    perform 1 from public.commission_entries c
-     where c.staff_id = v_staff.id and c.payroll_settlement_id is null and c.business_date <= v_end for update;
+    -- Se fija el conjunto exacto de registros: cada sentencia en READ COMMITTED ve una foto nueva, así
+    -- que una venta confirmada entre la suma y la liquidación no debe quedar liquidada sin sumarse.
+    select coalesce(array_agg(x.id), '{}') into v_entry_ids
+      from (select c.id from public.commission_entries c
+             where c.staff_id = v_staff.id and c.payroll_settlement_id is null and c.business_date <= v_end
+             for update) x;
     select coalesce(sum(amount) filter (where business_date >= v_start and applies_to = 'servicio'), 0),
            coalesce(sum(amount) filter (where business_date >= v_start and applies_to = 'producto'), 0),
            coalesce(sum(amount) filter (where business_date < v_start), 0)
       into v_com_services, v_com_products, v_com_prior
       from public.commission_entries c
-     where c.staff_id = v_staff.id and c.payroll_settlement_id is null and c.business_date <= v_end;
+     where c.id = any(v_entry_ids);
     v_commissions := v_com_services + v_com_products + v_com_prior;
 
     select coalesce(sum(public._advance_balance(a2.id)), 0) into v_adv_pending
@@ -359,7 +385,15 @@ begin
     end;
 
     update public.commission_entries set payroll_settlement_id = v_line_id
-     where staff_id = v_staff.id and payroll_settlement_id is null and business_date <= v_end;
+     where id = any(v_entry_ids) and payroll_settlement_id is null;
+    get diagnostics v_settled = row_count;
+    -- Lo liquidado es exactamente lo sumado en el comprobante.
+    if v_settled <> cardinality(v_entry_ids)
+       or (select coalesce(sum(amount), 0) from public.commission_entries where payroll_settlement_id = v_line_id)
+          <> v_commissions then
+      raise exception 'Las comisiones de % cambiaron durante la aprobación; vuelva a calcular la planilla.',
+        v_staff.full_name using errcode = '40001', hint = 'comisiones_cambiaron';
+    end if;
 
     -- Adelantos: del más antiguo al más reciente, una sola vez.
     v_left := v_adv;
@@ -445,7 +479,8 @@ create table if not exists public.item_costs (
   user_edited boolean not null default false,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
-  unique (item_id, valid_from)
+  -- Fabricación y adquisición llevan vigencias independientes para el mismo producto.
+  unique (item_id, cost_kind, valid_from)
 );
 comment on table public.item_costs is
   'Costo unitario de referencia (fabricación o adquisición) por vigencia. Informativo: el costo reconocido '
@@ -473,22 +508,75 @@ create policy item_costs_perm_write on public.item_costs for all to authenticate
   using ((select public.has_permission('finance.read')) and (select public.has_permission('catalog.write')))
   with check ((select public.has_permission('finance.read')) and (select public.has_permission('catalog.write')));
 
-create or replace function public.current_item_cost(p_item_id uuid, p_on date default null)
+-- Costo de referencia vigente. Con p_kind elige ese origen; sin él, el principal: fabricación para los
+-- productos de fabricación propia y adquisición para los demás (si falta, el otro origen).
+create or replace function public.current_item_cost(p_item_id uuid, p_on date default null, p_kind text default null)
 returns public.item_costs
 language sql
 stable
 set search_path = ''
 as $$
   select c.* from public.item_costs c
+    join public.items i on i.id = c.item_id
    where c.item_id = p_item_id and c.valid_from <= coalesce(p_on, public.clinic_today())
-   order by c.valid_from desc
+     and (p_kind is null or c.cost_kind = p_kind)
+   order by (c.cost_kind = case when i.is_manufactured then 'fabricacion' else 'adquisicion' end) desc, c.valid_from desc
    limit 1
 $$;
-revoke execute on function public.current_item_cost(uuid, date) from public, anon;
-grant execute on function public.current_item_cost(uuid, date) to authenticated;
+revoke execute on function public.current_item_cost(uuid, date, text) from public, anon;
+grant execute on function public.current_item_cost(uuid, date, text) to authenticated;
+
+-- Guardar un costo de referencia y, si se indica, la clasificación del producto, en una sola transacción.
+create or replace function public.save_item_cost(
+  p_item_id uuid, p_cost_kind text, p_valid_from date, p_unit_cost numeric,
+  p_wholesale_price numeric default null, p_notes text default null, p_is_manufactured boolean default null)
+returns uuid
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_id uuid;
+begin
+  if not (public.has_permission('finance.read') and public.has_permission('catalog.write')) then
+    raise exception 'Su usuario no tiene permiso para esta operación.' using errcode = '42501';
+  end if;
+  if not exists (select 1 from public.items where id = p_item_id and kind = 'producto') then
+    raise exception 'Producto no encontrado.' using errcode = 'P0001';
+  end if;
+  if p_cost_kind is null or p_cost_kind not in ('fabricacion', 'adquisicion') then
+    raise exception 'Indique si el costo es de fabricación o de adquisición.' using errcode = 'P0001';
+  end if;
+  if p_unit_cost is null or p_unit_cost < 0 or p_unit_cost <> round(p_unit_cost, 2)
+     or (p_wholesale_price is not null and (p_wholesale_price < 0 or p_wholesale_price <> round(p_wholesale_price, 2))) then
+    raise exception 'Importes inválidos.' using errcode = 'P0001';
+  end if;
+  begin
+    insert into public.item_costs (item_id, valid_from, cost_kind, unit_cost, wholesale_price, notes)
+    values (p_item_id, coalesce(p_valid_from, public.clinic_today()), p_cost_kind, p_unit_cost, p_wholesale_price,
+            nullif(trim(p_notes), ''))
+    returning id into v_id;
+  exception when unique_violation then
+    raise exception 'Ya hay un costo de % con esa vigencia para este producto.',
+      case p_cost_kind when 'fabricacion' then 'fabricación' else 'adquisición' end
+      using errcode = 'P0001', hint = 'costo_duplicado';
+  end;
+  if p_is_manufactured is not null then
+    update public.items set is_manufactured = p_is_manufactured
+     where id = p_item_id and is_manufactured is distinct from p_is_manufactured;
+  end if;
+  return v_id;
+end;
+$$;
+revoke execute on function public.save_item_cost(uuid, text, date, numeric, numeric, text, boolean) from public, anon;
+grant execute on function public.save_item_cost(uuid, text, date, numeric, numeric, text, boolean) to authenticated;
 
 -- Rentabilidad por producto y por servicio en un período, con el costo real reconocido
 -- en las ventas (promedio ponderado del inventario), no con el costo teórico de fabricación.
+-- Resumen separado: venta neta, costo de inventario (productos vendidos e insumos consumidos), margen
+-- comercial, comisiones, contribución, gastos y salarios, y resultado final. Si alguna venta o consumo no
+-- tiene costo reconocido, los indicadores de ganancia quedan nulos (incompletos) y se informan aparte los
+-- importes parciales: nunca se presenta una ganancia incompleta como real.
 create or replace function public.report_profitability(p_from date, p_to date)
 returns jsonb
 language plpgsql
@@ -519,6 +607,7 @@ begin
              sum(l.line_total) as net,
              sum(l.cost_total) as cost,
              count(*) filter (where l.cost_total is null) as lines_without_cost,
+             coalesce(sum(l.line_total) filter (where l.cost_total is null), 0) as net_without_cost,
              coalesce(sum(com.amount), 0) as commissions
         from lines l join public.items i on i.id = l.item_id
         left join com on com.sale_line_id = l.id
@@ -533,23 +622,63 @@ begin
         left join com on com.sale_line_id = l.id
        where l.kind = 'servicio'
        group by sv.id, sc.name
+    ), used as (
+      select m.quantity, m.unit_cost from public.inventory_movements m
+        join public.inventory_documents d on d.id = m.document_id
+       where d.kind in ('consumo', 'merma') and m.business_date between p_from and p_to
     ), stock as (
       select sb.item_id, sum(sb.quantity) as quantity,
              case when sum(sb.quantity) > 0 and bool_and(sb.cost_status <> 'pendiente')
                   then round(sum(sb.quantity * coalesce(sb.avg_unit_cost, 0)) / sum(sb.quantity), 4) end as avg_cost
         from public.stock_balances sb group by sb.item_id
+    ), t as (
+      select coalesce((select sum(net) from prod), 0) as products_net,
+             coalesce((select sum(net) from serv), 0) as services_net,
+             coalesce((select round(sum(cost), 2) from prod), 0) as products_cost,
+             coalesce((select sum(lines_without_cost) from prod), 0) as lines_without_cost,
+             coalesce((select sum(net_without_cost) from prod), 0) as net_without_cost,
+             coalesce((select round(sum(-quantity * unit_cost), 2) from used), 0) as supplies_cost,
+             (select count(*) from used where unit_cost is null) as supplies_without_cost,
+             coalesce((select sum(amount) from com), 0) as commissions,
+             coalesce((select sum(amount) from public.expenses
+                        where status = 'registrado' and business_date between p_from and p_to
+                          and category <> public._withholding_category()), 0) as expenses,
+             coalesce((select sum(ordinary_amount + extras_amount + bonus_amount) from public.payroll_lines
+                        where not voided and period_end between p_from and p_to), 0) as salaries
+    ), r as (
+      select t.*, t.products_net + t.services_net as sales_net,
+             t.products_cost + t.supplies_cost as inventory_cost,
+             (t.lines_without_cost = 0 and t.supplies_without_cost = 0) as complete,
+             -- Parcial: solo lo que tiene costo reconocido (no es una ganancia real si está incompleto).
+             t.products_net + t.services_net - t.net_without_cost - t.products_cost - t.supplies_cost as known_margin
+        from t
     )
     select jsonb_build_object(
+      'summary', (select jsonb_build_object(
+          'sales_net', r.sales_net, 'products_net', r.products_net, 'services_net', r.services_net,
+          'products_cost', r.products_cost, 'supplies_cost', r.supplies_cost, 'inventory_cost', r.inventory_cost,
+          'lines_without_cost', r.lines_without_cost, 'net_without_cost', r.net_without_cost,
+          'supplies_without_cost', r.supplies_without_cost, 'complete', r.complete,
+          'commissions', r.commissions, 'expenses', r.expenses, 'salaries', r.salaries,
+          'commercial_margin', case when r.complete then r.sales_net - r.inventory_cost end,
+          'contribution', case when r.complete then r.sales_net - r.inventory_cost - r.commissions end,
+          'final_result', case when r.complete
+                               then r.sales_net - r.inventory_cost - r.commissions - r.expenses - r.salaries end,
+          'known_margin', r.known_margin)
+        from r),
       'products', coalesce((
         select jsonb_agg(jsonb_build_object(
                  'item_id', p.id, 'sku', p.sku, 'name', p.name, 'is_manufactured', p.is_manufactured,
                  'units', p.units, 'net', p.net, 'cost', p.cost, 'lines_without_cost', p.lines_without_cost,
+                 'net_without_cost', p.net_without_cost,
                  'margin', case when p.lines_without_cost = 0 then p.net - coalesce(p.cost, 0) end,
                  'commissions', p.commissions,
                  'contribution', case when p.lines_without_cost = 0 then p.net - coalesce(p.cost, 0) - p.commissions end,
                  'current_price', (public.current_item_price(p.id, p_to)),
                  'reference_cost', rc.unit_cost, 'reference_cost_kind', rc.cost_kind,
                  'wholesale_price', rc.wholesale_price,
+                 'manufacturing_cost', (public.current_item_cost(p.id, p_to, 'fabricacion')).unit_cost,
+                 'acquisition_cost', (public.current_item_cost(p.id, p_to, 'adquisicion')).unit_cost,
                  'stock_quantity', st.quantity, 'stock_avg_cost', st.avg_cost)
                order by p.net desc, p.name)
           from prod p
@@ -566,7 +695,10 @@ begin
                  'item_id', i.id, 'sku', i.sku, 'name', i.name, 'is_manufactured', i.is_manufactured,
                  'current_price', public.current_item_price(i.id, p_to),
                  'reference_cost', rc.unit_cost, 'reference_cost_kind', rc.cost_kind,
-                 'wholesale_price', rc.wholesale_price, 'stock_quantity', st.quantity, 'stock_avg_cost', st.avg_cost)
+                 'wholesale_price', rc.wholesale_price,
+                 'manufacturing_cost', (public.current_item_cost(i.id, p_to, 'fabricacion')).unit_cost,
+                 'acquisition_cost', (public.current_item_cost(i.id, p_to, 'adquisicion')).unit_cost,
+                 'stock_quantity', st.quantity, 'stock_avg_cost', st.avg_cost)
                order by i.name)
           from public.items i
           left join lateral (select * from public.current_item_cost(i.id, p_to)) rc on rc.id is not null
