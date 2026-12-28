@@ -9,7 +9,7 @@ import { Dialog } from '@/components/ui/Dialog'
 import { EmptyState } from '@/components/ui/EmptyState'
 import { InputField, SelectField, Switch, TextareaField } from '@/components/ui/Field'
 import { QueryState } from '@/components/ui/QueryState'
-import { queryKeys, useCatalogAction, useCommissionRules, useServices, useStaff } from '@/data/queries'
+import { queryKeys, useCatalogAction, useCommissionRules, useItems, useServices, useStaff } from '@/data/queries'
 import { addDays, clinicDateKey, formatDateKey } from '@/lib/format'
 import type { CommissionRule, CommissionRuleInput, CommissionTarget } from '@/types/domain'
 import { ActiveBadge } from '../catalogs/StatusBadge'
@@ -60,7 +60,13 @@ const columns: Column<CommissionRule>[] = [
     header: 'Aplica a',
     cell: (r) => (
       <span className="flex flex-col">
-        <span>{r.serviceName ? `Servicio: ${r.serviceName}` : TARGET_LABEL[r.appliesTo]}</span>
+        <span>
+          {r.serviceName
+            ? `Servicio: ${r.serviceName}`
+            : r.itemName
+              ? `Producto: ${r.itemName}`
+              : TARGET_LABEL[r.appliesTo]}
+        </span>
         <span className="text-xs text-ink-500">{r.staffName ? `Solo ${r.staffName}` : 'Todo el personal'}</span>
       </span>
     ),
@@ -299,6 +305,7 @@ function CommissionForm({
   onValid: (input: CommissionRuleInput) => void
 }) {
   const services = useServices()
+  const items = useItems()
   const staff = useStaff()
   const today = clinicDateKey()
   // Una regla que ya entró en vigencia es historial: solo se editan nombre, notas, estado y cierre.
@@ -308,6 +315,7 @@ function CommissionForm({
     appliesTo: (row?.appliesTo ?? 'servicio') as CommissionTarget,
     ratePercent: row ? percentFromRate(row.rate) : '',
     serviceId: row?.serviceId ?? '',
+    itemId: row?.itemId ?? '',
     staffId: row?.staffId ?? '',
     validFrom: row?.validFrom ?? clinicDateKey(),
     validTo: row?.validTo ?? '',
@@ -398,6 +406,25 @@ function CommissionForm({
               {s.name}
             </option>
           ))}
+        </SelectField>
+      )}
+      {v.appliesTo === 'producto' && (
+        <SelectField
+          label="Producto"
+          disabled={locked}
+          value={v.itemId}
+          onChange={(e) => setV({ ...v, itemId: e.target.value })}
+          hint="Vacío = todos los productos. Un producto concreto es una excepción a la regla general."
+          containerClassName="sm:col-span-2"
+        >
+          <option value="">Todos los productos</option>
+          {(items.data ?? [])
+            .filter((i) => i.kind === 'producto' && (i.isActive || i.id === v.itemId))
+            .map((i) => (
+              <option key={i.id} value={i.id}>
+                {i.name}
+              </option>
+            ))}
         </SelectField>
       )}
       <InputField

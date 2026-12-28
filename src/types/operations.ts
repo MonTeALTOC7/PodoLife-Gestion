@@ -2,6 +2,7 @@
  * Tipos de las fases 4 y 5: compras, gastos, caja, adelantos y planilla.
  * Los importes viajan como texto decimal (igual que el resto del dominio) para no perder céntimos.
  */
+import type { PayMode } from './domain'
 
 export interface Supplier {
   id: string
@@ -319,7 +320,14 @@ export interface PayrollPreviewRow {
   salaryDayDivisor: number | null
   days: string | null
   ordinary: string | null
+  /** Modalidad de pago vigente (null si la persona no tiene salario registrado). */
+  payMode: PayMode | null
   commissions: string
+  /** Comisiones devengadas en el período, por servicios y por productos. */
+  commissionsServices: string
+  commissionsProducts: string
+  /** Comisiones de períodos anteriores todavía no liquidadas (incluye reversas). */
+  commissionsPrior: string
   advancesPending: string
   alreadyPaid: boolean
   attendance: AttendanceCounts
@@ -387,6 +395,9 @@ export interface PayrollLineInput {
   otherDeductions?: number
   otherDeductionsNote?: string | null
   advanceDeduction?: number
+  /** Cuota de préstamo descontada (requiere concepto). */
+  loan?: number
+  loanNote?: string | null
   inss?: number
   ir?: number
 }
@@ -412,7 +423,11 @@ export interface PayrollLine {
   salaryDayDivisor: number
   days: string
   ordinaryAmount: string
+  payMode: PayMode | null
   commissionsAmount: string
+  commissionsServices: string
+  commissionsProducts: string
+  commissionsPrior: string
   extrasAmount: string
   extrasNote: string | null
   bonusAmount: string
@@ -420,6 +435,8 @@ export interface PayrollLine {
   /** Asistencia al aprobar; null en planillas anteriores. */
   attendance: AttendanceCounts | null
   advancesAmount: string
+  loanAmount: string
+  loanNote: string | null
   inssAmount: string
   irAmount: string
   otherDeductions: string
@@ -454,4 +471,90 @@ export interface PayrollPaymentInput {
   amount: number
   branchId: string
   reference?: string | null
+}
+
+/** Comisión liquidada en un comprobante, con la venta que la generó. */
+export interface PayrollLineCommission {
+  id: string
+  businessDate: string
+  saleId: string
+  saleNumber: string
+  description: string | null
+  appliesTo: 'servicio' | 'producto'
+  entryType: 'devengo' | 'reversa'
+  ruleName: string
+  rate: string
+  baseAmount: string
+  amount: string
+  /** Venta de un período anterior al del comprobante. */
+  priorPeriod: boolean
+}
+
+/** Rentabilidad: costo real reconocido (inventario), no el costo teórico de fabricación. */
+export interface ProfitabilityProduct {
+  itemId: string
+  sku: string | null
+  name: string
+  isManufactured: boolean
+  units: string
+  net: string
+  cost: string | null
+  linesWithoutCost: number
+  margin: string | null
+  commissions: string
+  contribution: string | null
+  currentPrice: string | null
+  referenceCost: string | null
+  referenceCostKind: 'fabricacion' | 'adquisicion' | null
+  wholesalePrice: string | null
+  stockQuantity: string | null
+  stockAvgCost: string | null
+}
+
+export interface ProfitabilityService {
+  serviceId: string
+  name: string
+  category: string | null
+  count: number
+  net: string
+  commissions: string
+  contribution: string
+}
+
+export type CostCatalogRow = Pick<
+  ProfitabilityProduct,
+  | 'itemId'
+  | 'sku'
+  | 'name'
+  | 'isManufactured'
+  | 'currentPrice'
+  | 'referenceCost'
+  | 'referenceCostKind'
+  | 'wholesalePrice'
+  | 'stockQuantity'
+  | 'stockAvgCost'
+>
+
+export interface ProfitabilityReport {
+  products: ProfitabilityProduct[]
+  services: ProfitabilityService[]
+  catalog: CostCatalogRow[]
+}
+
+export interface ItemCostInput {
+  itemId: string
+  validFrom: string
+  costKind: 'fabricacion' | 'adquisicion'
+  unitCost: number
+  wholesalePrice?: number | null
+  notes?: string | null
+}
+
+export interface ItemCostVersion {
+  id: string
+  validFrom: string
+  costKind: 'fabricacion' | 'adquisicion'
+  unitCost: string
+  wholesalePrice: string | null
+  notes: string | null
 }

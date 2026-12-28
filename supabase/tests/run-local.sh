@@ -294,6 +294,51 @@ begin
   assert (select count(*) from verif.accesos) = 2 and not exists (select 1 from public.app_user_permissions);
 end $$;
 SQL
+  # Quinta actualización: una venta con comisión ya liquidada en una planilla aprobada. La actualización
+  # comercial no cambia ningún importe ni fila existente; solo desglosa la comisión ya liquidada.
+  "${UPG[@]}" <<'SQL' || ok=0
+select set_config('app.importing', 'on', false);
+insert into public.staff_members (id, full_name, is_technician) values ('74000000-0000-4000-8000-000000000002', 'Técnica UP', true);
+insert into public.staff_compensation (staff_id, valid_from, monthly_base_salary, salary_day_divisor)
+values ('74000000-0000-4000-8000-000000000002', public.clinic_today(), 6000, 30);
+insert into public.services (id, name) values ('75000000-0000-4000-8000-000000000001', 'Servicio UP');
+insert into public.commission_rules (source_key, name, applies_to, rate, staff_id, valid_from)
+values ('up:servicio', 'Servicios UP', 'servicio', 0.15, '74000000-0000-4000-8000-000000000002', public.clinic_today());
+select set_config('app.importing', 'off', false);
+set role authenticated;
+set request.jwt.claim.sub = '00000000-0000-4000-8000-0000000000a1';
+select public.confirm_sale(gen_random_uuid(), jsonb_build_object('branch_id', '71000000-0000-4000-8000-000000000001',
+  'lines', jsonb_build_array(jsonb_build_object('kind', 'servicio', 'service_id', '75000000-0000-4000-8000-000000000001',
+    'staff_id', '74000000-0000-4000-8000-000000000002', 'quantity', 1, 'unit_price', 580)),
+  'payments', jsonb_build_array(jsonb_build_object('payment_method_id', '73000000-0000-4000-8000-000000000002', 'amount', 580))))
+  is not null as venta \gset
+select public.approve_payroll(gen_random_uuid(), jsonb_build_object('period_start', public.clinic_today(), 'period_end', public.clinic_today(),
+  'lines', jsonb_build_array(jsonb_build_object('staff_id', '74000000-0000-4000-8000-000000000002', 'days', 1)))) is not null as planilla5 \gset
+reset role;
+create table verif.huellas5 as
+  select c.tabla, c.columnas, verif.huella(c.tabla, c.columnas) as huella
+    from (select r.relname::text as tabla, array_agg(a.attname::text) as columnas
+            from pg_class r join pg_attribute a on a.attrelid = r.oid and a.attnum > 0 and not a.attisdropped
+           where r.relnamespace = 'public'::regnamespace and r.relkind = 'r' group by 1) c;
+SQL
+  for f in "$ROOT"/supabase/migrations/20261228*.sql; do "${UPG[@]}" -f "$f" || ok=0; done
+  "${UPG[@]}" <<'SQL' || ok=0
+do $$
+declare
+  r record;
+begin
+  -- service_categories recibe las tres categorías predeterminadas; nada más cambia.
+  for r in select * from verif.huellas5 where tabla <> 'service_categories' loop
+    assert verif.huella(r.tabla, r.columnas) = r.huella, 'la tabla ' || r.tabla || ' cambió con la actualización comercial';
+  end loop;
+  assert (select count(*) from public.service_categories) = 3;
+  assert (select commissions_amount = 87 and commissions_services = 87 and commissions_products = 0 and commissions_prior = 0
+            and loan_amount = 0 and pay_mode = 'salario_comision'
+            from public.payroll_lines where staff_id = '74000000-0000-4000-8000-000000000002'), 'desglose de la comisión liquidada';
+  assert (select net_amount from public.payroll_lines where staff_id = '74000000-0000-4000-8000-000000000001') = 280;
+  assert (select count(*) from public.staff_compensation where pay_mode <> 'salario_comision') = 0;
+end $$;
+SQL
   if [ "$ok" = 1 ]; then
     echo "✓ actualización: las migraciones pendientes preservan datos y catálogos"
   else

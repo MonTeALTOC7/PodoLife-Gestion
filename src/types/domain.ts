@@ -80,11 +80,23 @@ export interface Compensation {
   validFrom: string
   monthlyBaseSalary: string | null
   salaryDayDivisor: number
+  payMode: PayMode
+}
+
+/** Modalidad de pago: solo salario, salario más comisiones o solo comisiones. */
+export type PayMode = 'fijo' | 'salario_comision' | 'solo_comision'
+
+export const PAY_MODE_LABEL: Record<PayMode, string> = {
+  fijo: 'Salario fijo (sin comisiones)',
+  salario_comision: 'Salario más comisiones',
+  solo_comision: 'Solo comisiones',
 }
 
 export interface CompensationInput {
   monthlyBaseSalary: number | null
   salaryDayDivisor: number
+  /** Por defecto, salario más comisiones. */
+  payMode?: PayMode
   /** Inicio de la vigencia (AAAA-MM-DD); por defecto, hoy. Nunca anterior a hoy. */
   validFrom?: string
 }
@@ -168,6 +180,9 @@ export interface CommissionRule {
   rate: string
   serviceId: string | null
   serviceName: string | null
+  /** Excepción por producto (solo reglas de productos). */
+  itemId: string | null
+  itemName: string | null
   /** Regla individual de un empleado (null = general). */
   staffId: string | null
   staffName: string | null
@@ -184,6 +199,7 @@ export interface CommissionRuleInput {
   appliesTo: CommissionTarget
   rate: number
   serviceId: string | null
+  itemId?: string | null
   staffId?: string | null
   validFrom: string
   validTo?: string | null
@@ -654,6 +670,8 @@ export interface CommissionEntryRow {
    */
   attentionDate: string | null
   entryType: 'devengo' | 'reversa'
+  /** Comisión por servicio o por producto. */
+  appliesTo: 'servicio' | 'producto'
   ruleName: string
   ruleValidFrom: string
   rate: string

@@ -10,6 +10,7 @@ import type {
   ImportRun,
   PaymentMethod,
   PaymentMethodInput,
+  PayMode,
   ReviewFlag,
   SessionUser,
   Warehouse,
@@ -592,6 +593,7 @@ export function createSupabaseGateway(
                   valid_from: comp.validFrom ?? clinicDateKey(),
                   monthly_base_salary: comp.monthlyBaseSalary,
                   salary_day_divisor: comp.salaryDayDivisor,
+                  pay_mode: comp.payMode ?? 'salario_comision',
                 }
               : null,
           }),
@@ -601,7 +603,7 @@ export function createSupabaseGateway(
         const rows = await run<Row[]>(
           client
             .from('staff_compensation')
-            .select('valid_from, monthly_base_salary, salary_day_divisor')
+            .select('valid_from, monthly_base_salary, salary_day_divisor, pay_mode')
             .eq('staff_id', staffId)
             .lte('valid_from', clinicDateKey())
             .order('valid_from', { ascending: false })
@@ -613,6 +615,7 @@ export function createSupabaseGateway(
               validFrom: r.valid_from as string,
               monthlyBaseSalary: r.monthly_base_salary === null ? null : String(r.monthly_base_salary),
               salaryDayDivisor: r.salary_day_divisor as number,
+              payMode: ((r.pay_mode as PayMode | null) ?? 'salario_comision') as PayMode,
             }
           : null
       },
@@ -624,8 +627,10 @@ export function createSupabaseGateway(
               {
                 staff_id: staffId,
                 valid_from: input.validFrom ?? clinicDateKey(),
-                monthly_base_salary: input.monthlyBaseSalary,
+                monthly_base_salary:
+                  input.payMode === 'solo_comision' ? (input.monthlyBaseSalary ?? 0) : input.monthlyBaseSalary,
                 salary_day_divisor: input.salaryDayDivisor,
+                pay_mode: input.payMode ?? 'salario_comision',
               },
               { onConflict: 'staff_id,valid_from' },
             )
@@ -637,7 +642,7 @@ export function createSupabaseGateway(
           client
             .from('commission_rules')
             .select(
-              'id, name, applies_to, rate, service_id, staff_id, valid_from, valid_to, notes, is_active, source_key, services(name), staff_members(full_name)',
+              'id, name, applies_to, rate, service_id, item_id, staff_id, valid_from, valid_to, notes, is_active, source_key, services(name), items(name), staff_members(full_name)',
             )
             .order('applies_to')
             .order('name'),
@@ -650,6 +655,8 @@ export function createSupabaseGateway(
             rate: String(r.rate),
             serviceId: (r.service_id as string | null) ?? null,
             serviceName: (r.services as { name: string } | null)?.name ?? null,
+            itemId: (r.item_id as string | null) ?? null,
+            itemName: (r.items as { name: string } | null)?.name ?? null,
             staffId: (r.staff_id as string | null) ?? null,
             staffName: (r.staff_members as { full_name: string } | null)?.full_name ?? null,
             validFrom: r.valid_from as string,
@@ -667,6 +674,7 @@ export function createSupabaseGateway(
           applies_to: input.appliesTo,
           rate: input.rate,
           service_id: input.appliesTo === 'servicio' ? input.serviceId : null,
+          item_id: input.appliesTo === 'producto' ? (input.itemId ?? null) : null,
           ...(input.staffId !== undefined ? { staff_id: input.staffId } : {}),
           valid_from: input.validFrom,
           ...(input.validTo !== undefined ? { valid_to: input.validTo } : {}),

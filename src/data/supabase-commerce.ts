@@ -417,6 +417,7 @@ export function createSupabaseCommerce(client: SupabaseClient, pageSize = DEFAUL
             description: r.description as string,
             attentionDate: attention.get(r.sale_id as string) ?? null,
             entryType: r.entry_type as CommissionEntryRow['entryType'],
+            appliesTo: ((r.applies_to as string | null) ?? 'servicio') as CommissionEntryRow['appliesTo'],
             ruleName: r.rule_name as string,
             ruleValidFrom: r.rule_valid_from as string,
             rate: num(r.rate),

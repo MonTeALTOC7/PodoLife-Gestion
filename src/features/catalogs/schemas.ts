@@ -74,6 +74,10 @@ export const commissionSchema = z
       .transform((v) => v.replace(',', '.').replace(/\s*%$/, ''))
       .refine((v) => /^\d{1,3}(\.\d{1,4})?$/.test(v) && Number(v) <= 100, 'Porcentaje entre 0 y 100.'),
     serviceId: z.string().transform((v) => (v === '' ? null : v)),
+    itemId: z
+      .string()
+      .optional()
+      .transform((v) => (v ? v : null)),
     staffId: z.string().transform((v) => (v === '' ? null : v)),
     validFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Fecha no válida.'),
     validTo: z
@@ -90,6 +94,7 @@ export const commissionSchema = z
   .transform(({ ratePercent, ...rest }) => ({
     ...rest,
     serviceId: rest.appliesTo === 'servicio' ? rest.serviceId : null,
+    itemId: rest.appliesTo === 'producto' ? rest.itemId : null,
     // Fracción exacta con 6 decimales (numeric(7,6) en la base).
     rate: Math.round(Number(ratePercent) * 10_000) / 1_000_000,
   }))

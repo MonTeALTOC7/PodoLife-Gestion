@@ -22,6 +22,7 @@ import type {
   ImportRun,
   ItemRow,
   PaymentMethod,
+  PayMode,
   PaymentMethodInput,
   ReviewFlag,
   ServiceRow,
@@ -59,7 +60,7 @@ interface QaState {
   /** Historiales con vigencia (id del artículo, servicio o empleado → versiones). */
   itemPrices: Record<string, EffectiveVersion[]>
   servicePrices: Record<string, EffectiveVersion[]>
-  salaries: Record<string, (EffectiveVersion & { salaryDayDivisor: number })[]>
+  salaries: Record<string, (EffectiveVersion & { salaryDayDivisor: number; payMode?: PayMode })[]>
   agenda: QaAgendaState
   commerce: QaCommerceState
   ops?: QaOperationsState
@@ -302,6 +303,8 @@ function seed(scenario: Scenario): QaState {
         rate: '0.1',
         serviceId: null,
         serviceName: null,
+        itemId: null,
+        itemName: null,
         staffId: null,
         staffName: null,
         validFrom: '2026-06-15',
@@ -318,6 +321,8 @@ function seed(scenario: Scenario): QaState {
         rate: '0.04',
         serviceId: null,
         serviceName: null,
+        itemId: null,
+        itemName: null,
         staffId: null,
         staffName: null,
         validFrom: '2026-06-15',
@@ -464,8 +469,8 @@ const delay = (ms = 120) => new Promise((resolve) => setTimeout(resolve, ms))
 const newId = () => `qa-${Math.random().toString(36).slice(2, 10)}`
 
 /** Réplica de `_commission_scope`: destino, servicio y empleado. */
-function commissionScope(r: Pick<CommissionRule, 'appliesTo' | 'serviceId' | 'staffId'>) {
-  return [r.appliesTo, r.serviceId ?? '*', r.staffId ?? '*'].join('|')
+function commissionScope(r: Pick<CommissionRule, 'appliesTo' | 'serviceId' | 'staffId'> & { itemId?: string | null }) {
+  return [r.appliesTo, r.serviceId ?? '*', r.itemId ?? '*', r.staffId ?? '*'].join('|')
 }
 
 /** Superposición de períodos de fechas cerrados (`daterange '[]'`); `null` = sin fin. */
@@ -718,6 +723,10 @@ export function createQaGateway(options: { assumeAdmin?: boolean } = {}): DataGa
       appointments: state.agenda.appointments,
       itemPrice: (id) => pickCurrentPrice(state.itemPrices[id] ?? [], clinicDateKey()),
       servicePrice: (id) => pickCurrentPrice(state.servicePrices[id] ?? [], clinicDateKey()),
+      payMode: (staffId, on) =>
+        [...(state.salaries[staffId] ?? [])]
+          .filter((x) => x.validFrom <= on)
+          .sort((a, b) => b.validFrom.localeCompare(a.validFrom))[0]?.payMode ?? null,
       commerce: state.commerce,
       hasOpenCash: (branchId) =>
         (state.ops?.sessions ?? []).some((x) => x.branchId === branchId && x.status === 'abierta'),
@@ -766,10 +775,18 @@ export function createQaGateway(options: { assumeAdmin?: boolean } = {}): DataGa
         const v = [...(state.salaries[staffId] ?? [])]
           .filter((x) => x.validFrom <= on)
           .sort((a, b) => b.validFrom.localeCompare(a.validFrom))[0]
-        return v ? { monthly: v.value === null ? null : Number(v.value), divisor: v.salaryDayDivisor } : null
+        return v
+          ? {
+              monthly: v.value === null ? null : Number(v.value),
+              divisor: v.salaryDayDivisor,
+              payMode: v.payMode ?? 'salario_comision',
+            }
+          : null
       },
       ops: state.ops!,
       commerce: qaCommerce.internals,
+      services: () => state.services,
+      itemPrice: (id, on) => pickCurrentPrice(state.itemPrices[id] ?? [], on),
       schedules: () => state.agenda.schedules,
       appointments: () => state.agenda.appointments,
       snapshotCommerce: () => {
@@ -1182,6 +1199,7 @@ export function createQaGateway(options: { assumeAdmin?: boolean } = {}): DataGa
               validFrom: current.validFrom,
               monthlyBaseSalary: current.value,
               salaryDayDivisor: current.salaryDayDivisor,
+              payMode: current.payMode ?? 'salario_comision',
             }
           : null
       },
@@ -1190,11 +1208,13 @@ export function createQaGateway(options: { assumeAdmin?: boolean } = {}): DataGa
         const validFrom = input.validFrom ?? clinicDateKey()
         assertEditableVersion(validFrom, true)
         const versions = (state.salaries[staffId] ??= [])
-        const value = input.monthlyBaseSalary === null ? null : input.monthlyBaseSalary.toFixed(2)
+        const payMode = input.payMode ?? 'salario_comision'
+        const monthly = payMode === 'solo_comision' ? (input.monthlyBaseSalary ?? 0) : input.monthlyBaseSalary
+        const value = monthly === null ? null : monthly.toFixed(2)
         const existing = versions.find((x) => x.validFrom === validFrom)
-        if (existing) Object.assign(existing, { value, salaryDayDivisor: input.salaryDayDivisor })
-        else versions.push({ validFrom, value, notes: null, salaryDayDivisor: input.salaryDayDivisor })
-        if (input.monthlyBaseSalary !== null) {
+        if (existing) Object.assign(existing, { value, salaryDayDivisor: input.salaryDayDivisor, payMode })
+        else versions.push({ validFrom, value, notes: null, salaryDayDivisor: input.salaryDayDivisor, payMode })
+        if (monthly !== null) {
           resolveFlags(state.staff.find((m) => m.id === staffId)?.sourceKey ?? null, ['monthly_base_salary'])
         }
         persist(state)
@@ -1210,12 +1230,16 @@ export function createQaGateway(options: { assumeAdmin?: boolean } = {}): DataGa
         await guard()
         const today = clinicDateKey()
         const serviceName = state.services.find((sv) => sv.id === input.serviceId)?.name ?? null
+        const itemId = input.appliesTo === 'producto' ? (input.itemId ?? null) : null
+        const itemName = state.items.find((it) => it.id === itemId)?.name ?? null
         const fields = {
           name: input.name,
           appliesTo: input.appliesTo,
           rate: String(input.rate),
           serviceId: input.appliesTo === 'servicio' ? input.serviceId : null,
           serviceName: input.appliesTo === 'servicio' ? serviceName : null,
+          itemId,
+          itemName,
           ...(input.staffId !== undefined ? { staffId: input.staffId } : {}),
           validFrom: input.validFrom,
           ...(input.validTo !== undefined ? { validTo: input.validTo } : {}),
@@ -1234,6 +1258,7 @@ export function createQaGateway(options: { assumeAdmin?: boolean } = {}): DataGa
             Number(before.rate) !== Number(fields.rate) ||
             before.appliesTo !== fields.appliesTo ||
             before.serviceId !== fields.serviceId ||
+            (before.itemId ?? null) !== fields.itemId ||
             (fields.staffId !== undefined && before.staffId !== fields.staffId) ||
             before.validFrom !== fields.validFrom
           if (changed) {
@@ -1257,6 +1282,7 @@ export function createQaGateway(options: { assumeAdmin?: boolean } = {}): DataGa
           before?.isActive &&
           before.appliesTo === candidate.appliesTo &&
           before.serviceId === candidate.serviceId &&
+          (before.itemId ?? null) === candidate.itemId &&
           before.staffId === candidate.staffId &&
           before.validFrom === candidate.validFrom &&
           before.validTo === candidate.validTo

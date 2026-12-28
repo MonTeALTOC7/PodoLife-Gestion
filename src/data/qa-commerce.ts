@@ -19,6 +19,7 @@ import type {
   MovementRow,
   Patient,
   PaymentMethod,
+  PayMode,
   RotationRow,
   Sale,
   SaleInput,
@@ -121,6 +122,8 @@ export interface QaCommission {
   saleId: string
   lineNo: number
   staffId: string
+  /** Servicio o producto (planilla: desglose de comisiones). */
+  appliesTo?: 'servicio' | 'producto'
   entryType: 'devengo' | 'reversa'
   ruleName: string
   ruleValidFrom: string
@@ -157,6 +160,8 @@ export interface CommerceHost {
   patients: Patient[]
   appointments: Pick<Appointment, 'id' | 'patientId' | 'status' | 'startsAt'>[]
   itemPrice: (itemId: string) => string | null
+  /** Modalidad de pago vigente (réplica de `staff_pay_mode`). */
+  payMode?: (staffId: string, on: string) => PayMode | null
   servicePrice: (serviceId: string) => string | null
   commerce: QaCommerceState
   /** Fase 4: el efectivo exige caja abierta en la sucursal. */
@@ -211,6 +216,7 @@ export function createQaCommerce(
     sales(): QaSale[]
     commissions(): QaCommission[]
     consumption(from: string, to: string): { quantity: number; unitCost: number | null }[]
+    stock(): { itemId: string; quantity: number; avgUnitCost: number | null }[]
   }
 } {
   const c = () => host().commerce
@@ -395,7 +401,15 @@ export function createQaCommerce(
   }
 
   /** Réplica de `effective_commission_rule`. */
-  function effectiveRule(appliesTo: string, staffId: string, serviceId: string | null, on: string) {
+  function effectiveRule(
+    appliesTo: string,
+    staffId: string,
+    serviceId: string | null,
+    itemId: string | null,
+    on: string,
+  ) {
+    // Modalidad «fijo»: no devenga comisiones.
+    if (host().payMode?.(staffId, on) === 'fijo') return undefined
     return host()
       .commissionRules.filter(
         (r) =>
@@ -403,13 +417,15 @@ export function createQaCommerce(
           r.appliesTo === appliesTo &&
           (r.staffId === null || r.staffId === staffId) &&
           (r.serviceId === null || r.serviceId === serviceId) &&
+          ((r.itemId ?? null) === null || r.itemId === itemId) &&
           r.validFrom <= on &&
           (r.validTo === null || on <= r.validTo),
       )
       .sort(
         (a, b) =>
           Number(b.staffId !== null) - Number(a.staffId !== null) ||
-          Number(b.serviceId !== null) - Number(a.serviceId !== null) ||
+          Number(b.serviceId !== null || (b.itemId ?? null) !== null) -
+            Number(a.serviceId !== null || (a.itemId ?? null) !== null) ||
           b.validFrom.localeCompare(a.validFrom),
       )[0]
   }
@@ -526,13 +542,14 @@ export function createQaCommerce(
       sale.subtotal = round2(sale.subtotal + gross)
       sale.discountTotal = round2(sale.discountTotal + l.discount)
       if (staff) {
-        const rule = effectiveRule(l.kind, staff.id, line.serviceId, today)
+        const rule = effectiveRule(l.kind, staff.id, line.serviceId, line.itemId ?? null, today)
         if (rule) {
           c().commissions.push({
             id: io.newId(),
             saleId: sale.id,
             lineNo: n,
             staffId: staff.id,
+            appliesTo: l.kind,
             entryType: 'devengo',
             ruleName: rule.name,
             ruleValidFrom: rule.validFrom,
@@ -660,6 +677,7 @@ export function createQaCommerce(
         )
         return c().movements.filter((m) => ids.has(m.documentId) && m.businessDate >= from && m.businessDate <= to)
       },
+      stock: () => c().balances.map((b) => ({ itemId: b.itemId, quantity: b.quantity, avgUnitCost: b.avgUnitCost })),
     },
     async stock(filter = {}) {
       await io.guard()
@@ -1016,6 +1034,7 @@ export function createQaCommerce(
             description: s.lines.find((l) => l.lineNo === e.lineNo)?.description ?? '—',
             attentionDate: attentionDateOf(h.appointments.find((x) => x.id === s.appointmentId)?.startsAt),
             entryType: e.entryType,
+            appliesTo: e.appliesTo ?? 'servicio',
             ruleName: e.ruleName,
             ruleValidFrom: e.ruleValidFrom,
             rate: String(e.rate),

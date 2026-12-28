@@ -1,4 +1,11 @@
-import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query'
+import {
+  keepPreviousData,
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+  type QueryKey,
+} from '@tanstack/react-query'
 import { useToast } from '@/components/ui/Toast'
 import type { ClinicSettingsInput, SalesQuery, VersionedTarget } from '@/types/domain'
 import { toAppError } from './errors'
@@ -464,6 +471,40 @@ export function useManagementReport(query: { from: string; to: string }, enabled
     queryKey: ops('report', 'management', query),
     queryFn: () => g.operations.managementReport(query),
     enabled,
+  })
+}
+
+export function useProfitabilityReport(query: { from: string; to: string }, enabled = true) {
+  const g = useGateway()
+  return useQuery({
+    queryKey: ops('report', 'profitability', query),
+    queryFn: () => g.operations.profitabilityReport(query),
+    enabled,
+  })
+}
+
+export function useItemCosts(itemId: string | null) {
+  const g = useGateway()
+  return useQuery({
+    queryKey: ops('item-costs', itemId),
+    queryFn: () => g.operations.itemCosts(itemId!),
+    enabled: Boolean(itemId),
+  })
+}
+
+/** Detalle de ventas comisionadas por comprobante (para la colilla impresa). */
+export function usePayrollLinesCommissions(lineIds: string[]) {
+  const g = useGateway()
+  return useQueries({
+    queries: lineIds.map((id) => ({
+      queryKey: ops('payroll', 'line-commissions', id),
+      queryFn: () => g.operations.payrollLineCommissions(id),
+      staleTime: 60_000,
+    })),
+    combine: (results) => ({
+      byLine: Object.fromEntries(lineIds.map((id, i) => [id, results[i]?.data])),
+      isLoading: results.some((r) => r.isLoading),
+    }),
   })
 }
 

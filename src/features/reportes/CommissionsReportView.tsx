@@ -15,6 +15,8 @@ interface StaffTotal {
   name: string
   entries: number
   base: number
+  services: number
+  products: number
   accrued: number
   reversed: number
   net: number
@@ -24,6 +26,8 @@ const totalCols: ReportColumn<StaffTotal>[] = [
   { header: 'Empleado', value: (r) => r.name, width: 28 },
   { header: 'Líneas', value: (r) => r.entries, type: 'number' },
   { header: 'Base', value: (r) => r.base, type: 'money' },
+  { header: 'Por servicios', value: (r) => r.services, type: 'money' },
+  { header: 'Por productos', value: (r) => r.products, type: 'money' },
   { header: 'Devengado', value: (r) => r.accrued, type: 'money' },
   { header: 'Reversado (anulaciones)', value: (r) => r.reversed, type: 'money' },
   { header: 'Comisión neta', value: (r) => r.net, type: 'money' },
@@ -58,12 +62,16 @@ export function CommissionsReportView({ from, to }: { from: string; to: string }
         name: e.staffName,
         entries: 0,
         base: 0,
+        services: 0,
+        products: 0,
         accrued: 0,
         reversed: 0,
         net: 0,
       }
       const amount = Number(e.amount)
       t.entries += 1
+      if (e.appliesTo === 'producto') t.products = r2(t.products + amount)
+      else t.services = r2(t.services + amount)
       if (e.entryType === 'devengo') {
         t.accrued = r2(t.accrued + amount)
         t.base = r2(t.base + Number(e.baseAmount))
@@ -80,6 +88,8 @@ export function CommissionsReportView({ from, to }: { from: string; to: string }
     'Total',
     totals.reduce((a, t) => a + t.entries, 0),
     r2(totals.reduce((a, t) => a + t.base, 0)),
+    r2(totals.reduce((a, t) => a + t.services, 0)),
+    r2(totals.reduce((a, t) => a + t.products, 0)),
     r2(totals.reduce((a, t) => a + t.accrued, 0)),
     r2(totals.reduce((a, t) => a + t.reversed, 0)),
     r2(totals.reduce((a, t) => a + t.net, 0)),

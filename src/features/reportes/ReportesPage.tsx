@@ -13,14 +13,16 @@ import { CommissionsReportView } from './CommissionsReportView'
 import { InventoryReportView } from './InventoryReportView'
 import { ManagementReportView } from './ManagementReportView'
 import { PayrollReportView } from './PayrollReportView'
+import { ProfitabilityReportView } from './ProfitabilityReportView'
 import { PurchasesExpensesReportView } from './PurchasesExpensesReportView'
 import { SalesReportView } from './SalesReportView'
 
-type Tab = 'ventas' | 'gerencial' | 'caja' | 'inventario' | 'compras' | 'comisiones' | 'planilla'
+type Tab = 'ventas' | 'gerencial' | 'rentabilidad' | 'caja' | 'inventario' | 'compras' | 'comisiones' | 'planilla'
 
 const TABS = [
   { value: 'ventas', label: 'Ventas' },
   { value: 'gerencial', label: 'Gerencial', permission: 'finance.read' },
+  { value: 'rentabilidad', label: 'Rentabilidad', permission: 'finance.read' },
   { value: 'caja', label: 'Caja', permission: 'cash.read' },
   { value: 'inventario', label: 'Inventario' },
   { value: 'compras', label: 'Compras y gastos' },
@@ -53,7 +55,7 @@ export function ReportesPage() {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <PeriodPicker value={period} onChange={setPeriod} />
-          {activeBranches.length > 1 && !['comisiones', 'planilla', 'gerencial'].includes(tab) && (
+          {activeBranches.length > 1 && !['comisiones', 'planilla', 'gerencial', 'rentabilidad'].includes(tab) && (
             <select
               aria-label="Sucursal"
               className="h-9 rounded-lg border border-line-strong bg-surface px-2 text-sm focus:border-teal-500 focus:ring-3 focus:ring-teal-500/20 focus:outline-none"
@@ -77,6 +79,7 @@ export function ReportesPage() {
       )}
       {tab === 'comisiones' && <CommissionsReportView from={period.from} to={period.to} />}
       {tab === 'gerencial' && <ManagementReportView from={period.from} to={period.to} />}
+      {tab === 'rentabilidad' && <ProfitabilityReportView from={period.from} to={period.to} />}
       {tab === 'caja' && <CashReportView from={period.from} to={period.to} branchId={branchId || null} />}
       {tab === 'planilla' && <PayrollReportView from={period.from} to={period.to} />}
     </div>

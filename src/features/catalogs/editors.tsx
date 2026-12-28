@@ -11,7 +11,14 @@ import { InputField, SelectField, Switch, TextareaField } from '@/components/ui/
 import { Spinner } from '@/components/ui/Spinner'
 import { queryKeys, useCatalogAction, useCompensation, useServiceCategories, useStaff, useUnits } from '@/data/queries'
 import { clinicDateKey, formatCurrency } from '@/lib/format'
-import type { ItemKind, ItemRow, ServiceRow, StaffMember } from '@/types/domain'
+import {
+  PAY_MODE_LABEL,
+  type ItemKind,
+  type ItemRow,
+  type PayMode,
+  type ServiceRow,
+  type StaffMember,
+} from '@/types/domain'
 import { fieldErrors } from '../settings/schemas'
 import { FlagHint } from './review'
 import { useOpenFlags } from './review-flags'
@@ -548,6 +555,7 @@ export function StaffEditor({ target, onClose }: { target: Target<StaffMember>; 
             row={row}
             salary={compensation.data?.monthlyBaseSalary ?? null}
             divisor={compensation.data?.salaryDayDivisor ?? null}
+            payMode={compensation.data?.payMode ?? null}
             formId={formId}
             onValid={(input, comp, draftId) =>
               save.mutate({ id: row?.id ?? null, input, compensation: comp, draftId }, { onSuccess: onClose })
@@ -562,12 +570,14 @@ function StaffForm({
   row,
   salary,
   divisor,
+  payMode,
   formId,
   onValid,
 }: {
   row: StaffMember | null
   salary: string | null
   divisor: number | null
+  payMode: PayMode | null
   formId: string
   onValid: (
     input: {
@@ -578,7 +588,12 @@ function StaffForm({
       phone: string | null
       hireDate: string | null
     },
-    compensation: { monthlyBaseSalary: number | null; salaryDayDivisor: number; validFrom: string } | null,
+    compensation: {
+      monthlyBaseSalary: number | null
+      salaryDayDivisor: number
+      validFrom: string
+      payMode: PayMode
+    } | null,
     draftId: string,
   ) => void
 }) {
@@ -593,6 +608,7 @@ function StaffForm({
     isActive: row?.isActive ?? true,
     monthlyBaseSalary: moneyText(salary),
     salaryDayDivisor: String(divisor ?? 30),
+    payMode: payMode ?? ('salario_comision' as PayMode),
     validFrom: clinicDateKey(),
     phone: row?.phone ?? '',
     hireDate: row?.hireDate ?? '',
@@ -606,7 +622,8 @@ function StaffForm({
     const { monthlyBaseSalary, salaryDayDivisor, ...input } = parsed.data
     const salaryChanged = monthlyBaseSalary !== (salary === null ? null : Number(salary))
     const divisorChanged = salaryDayDivisor !== (divisor ?? 30)
-    const compChanged = !row || salaryChanged || divisorChanged
+    const modeChanged = v.payMode !== (payMode ?? 'salario_comision')
+    const compChanged = !row || salaryChanged || divisorChanged || modeChanged
     const dateError = compChanged ? checkValidFrom(v.validFrom) : null
     if (dateError) return setErrors({ validFrom: dateError })
     if (v.phone.trim().length > 40) return setErrors({ phone: 'Máximo 40 caracteres.' })
@@ -614,7 +631,14 @@ function StaffForm({
     setErrors({})
     onValid(
       { ...input, phone: v.phone.trim() || null, hireDate: v.hireDate || null },
-      compChanged ? { monthlyBaseSalary, salaryDayDivisor, validFrom: v.validFrom } : null,
+      compChanged
+        ? {
+            monthlyBaseSalary: v.payMode === 'solo_comision' ? (monthlyBaseSalary ?? 0) : monthlyBaseSalary,
+            salaryDayDivisor,
+            validFrom: v.validFrom,
+            payMode: v.payMode,
+          }
+        : null,
       draftId,
     )
   }
@@ -635,6 +659,24 @@ function StaffForm({
         onChange={(e) => setV({ ...v, roleTitle: e.target.value })}
         error={errors.roleTitle}
       />
+      <SelectField
+        label="Modalidad de pago"
+        value={v.payMode}
+        onChange={(e) => setV({ ...v, payMode: e.target.value as PayMode })}
+        hint={
+          v.payMode === 'fijo'
+            ? 'No genera comisiones en las ventas.'
+            : v.payMode === 'solo_comision'
+              ? 'Sin salario ordinario: cobra solo sus comisiones.'
+              : 'Salario por días más comisiones de sus ventas.'
+        }
+      >
+        {(Object.keys(PAY_MODE_LABEL) as PayMode[]).map((m) => (
+          <option key={m} value={m}>
+            {PAY_MODE_LABEL[m]}
+          </option>
+        ))}
+      </SelectField>
       <div className="flex flex-col gap-2">
         <InputField
           label="Salario mensual base (C$)"

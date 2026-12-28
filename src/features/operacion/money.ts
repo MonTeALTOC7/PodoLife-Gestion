@@ -23,10 +23,17 @@ export function payrollNet(input: {
   otherDeductions: number
   inss?: number
   ir?: number
+  /** Cuota de préstamo. */
+  loan?: number
+  /** «solo_comision»: sin salario ordinario. */
+  payMode?: 'fijo' | 'salario_comision' | 'solo_comision' | null
 }) {
-  const ordinary = round2((input.monthlyBaseSalary / input.salaryDayDivisor) * input.days)
+  const ordinary =
+    input.payMode === 'solo_comision' ? 0 : round2((input.monthlyBaseSalary / input.salaryDayDivisor) * input.days)
   const gross = round2(ordinary + input.commissions + input.extras + (input.bonus ?? 0))
-  const deductions = round2(input.advanceDeduction + input.otherDeductions + (input.inss ?? 0) + (input.ir ?? 0))
+  const deductions = round2(
+    input.advanceDeduction + (input.loan ?? 0) + input.otherDeductions + (input.inss ?? 0) + (input.ir ?? 0),
+  )
   return { ordinary, gross, deductions, net: round2(gross - deductions) }
 }
 

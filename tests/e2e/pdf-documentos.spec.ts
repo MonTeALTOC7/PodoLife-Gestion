@@ -194,6 +194,7 @@ test('colilla y reportes: Carta, importes completos y paginación', async ({ pag
   const reports = [
     ['ventas', 'reporte-ventas', 'Ventas'],
     ['gerencial', 'reporte-gerencial', 'Resultado operativo'],
+    ['rentabilidad', 'reporte-rentabilidad', 'Costos y precios'],
     ['caja', 'reporte-caja', 'Cajas y arqueos'],
     ['inventario', 'reporte-inventario', 'Existencias'],
     ['compras', 'reporte-compras', 'Servicios básicos'],
