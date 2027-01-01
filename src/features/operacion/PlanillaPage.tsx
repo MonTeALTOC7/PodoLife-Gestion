@@ -19,6 +19,7 @@ import { toAppError } from '@/data/errors'
 import {
   useAdvances,
   useCommerceAction,
+  usePayrollLinesCommissions,
   usePayrollPreview,
   usePayrollRuns,
   useSettings,
@@ -27,7 +28,8 @@ import {
 import { clinicDateKey, formatCurrency, formatDateKey } from '@/lib/format'
 import { useRequestId } from '@/lib/request-id'
 import { getModule } from '@/navigation/modules'
-import type { Advance, PayrollLine, PayrollRun } from '@/types/operations'
+import { PAY_MODE_LABEL } from '@/types/domain'
+import type { Advance, PayrollLine, PayrollLineCommission, PayrollRun } from '@/types/operations'
 import { mondayOf, parseMoney, payrollNet, payrollPeriods, round2, weekPeriod } from './money'
 import { attendanceSummary } from './attendance'
 import { AttendanceSection } from './AttendanceSection'
@@ -159,6 +161,8 @@ interface EditRow {
   other: string
   otherNote: string
   advance: string
+  loan: string
+  loanNote: string
   include: boolean
 }
 
@@ -173,7 +177,10 @@ function NewRunDialog({
 }) {
   const today = clinicDateKey()
   const [month, setMonth] = useState(today.slice(0, 7))
-  const [preset, setPreset] = useState<'semana' | 'q1' | 'q2' | 'mes' | 'libre'>('mes')
+  // La clínica paga por quincena: se propone la quincena en curso.
+  const [preset, setPreset] = useState<'semana' | 'q1' | 'q2' | 'mes' | 'libre'>(
+    Number(today.slice(8, 10)) <= 15 ? 'q1' : 'q2',
+  )
   const [weekStart, setWeekStart] = useState(mondayOf(today))
   const [custom, setCustom] = useState({ start: today.slice(0, 8) + '01', end: today })
   const period =
@@ -217,13 +224,15 @@ function NewRunDialog({
           other: '',
           otherNote: '',
           advance: p.advancesPending,
-          include: !p.alreadyPaid && p.monthlyBaseSalary !== null,
+          loan: '',
+          loanNote: '',
+          include: !p.alreadyPaid && (p.monthlyBaseSalary !== null || p.payMode === 'solo_comision'),
           ...edits[p.staffId],
         }
         const calc =
-          p.monthlyBaseSalary !== null && p.salaryDayDivisor
+          (p.monthlyBaseSalary !== null || p.payMode === 'solo_comision') && p.salaryDayDivisor
             ? payrollNet({
-                monthlyBaseSalary: Number(p.monthlyBaseSalary),
+                monthlyBaseSalary: Number(p.monthlyBaseSalary ?? 0),
                 salaryDayDivisor: p.salaryDayDivisor,
                 days: Number(e.days) || 0,
                 commissions: Number(p.commissions),
@@ -233,6 +242,8 @@ function NewRunDialog({
                 otherDeductions: parseMoney(e.other) ?? 0,
                 inss: parseMoney(e.inss) ?? 0,
                 ir: parseMoney(e.ir) ?? 0,
+                loan: parseMoney(e.loan) ?? 0,
+                payMode: p.payMode,
               })
             : null
         return { p, e, calc }
@@ -254,6 +265,8 @@ function NewRunDialog({
     if (included.length === 0) return setError('No hay personas para incluir.')
     const bad = included.find((r) => r.calc!.net < 0)
     if (bad) return setError(`El neto de ${bad.p.staffName} queda negativo.`)
+    const noLoanNote = included.find((r) => (parseMoney(r.e.loan) ?? 0) > 0 && !r.e.loanNote.trim())
+    if (noLoanNote) return setError(`Escriba el concepto del préstamo de ${noLoanNote.p.staffName}.`)
     const input = {
       periodStart: period.start,
       periodEnd: period.end,
@@ -270,6 +283,8 @@ function NewRunDialog({
         otherDeductions: parseMoney(e.other) ?? 0,
         otherDeductionsNote: e.otherNote.trim() || null,
         advanceDeduction: parseMoney(e.advance) ?? 0,
+        loan: parseMoney(e.loan) ?? 0,
+        loanNote: e.loanNote.trim() || null,
       })),
     }
     approve.mutate(
@@ -384,16 +399,34 @@ function NewRunDialog({
                   <p className="mt-1 text-xs text-ink-500">{attendanceSummary(p.attendance)}</p>
                   {calc && e.include && !p.alreadyPaid && (
                     <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
-                      <InputField
-                        label={`Días remunerados (de ${p.salaryDayDivisor})`}
-                        inputMode="decimal"
-                        value={e.days}
-                        onChange={(ev) => set(p.staffId, { days: ev.target.value })}
-                        hint={`Ordinario ${formatCurrency(calc.ordinary)}`}
-                      />
+                      {p.payMode === 'solo_comision' ? (
+                        <div className="text-sm">
+                          <p className="text-ink-500">Salario ordinario</p>
+                          <p className="tabular-nums">Solo comisiones</p>
+                        </div>
+                      ) : (
+                        <InputField
+                          label={`Días remunerados (de ${p.salaryDayDivisor})`}
+                          inputMode="decimal"
+                          value={e.days}
+                          onChange={(ev) => set(p.staffId, { days: ev.target.value })}
+                          hint={`Ordinario ${formatCurrency(calc.ordinary)}`}
+                        />
+                      )}
                       <div className="text-sm">
                         <p className="text-ink-500">Comisiones</p>
-                        <p className="tabular-nums">{formatCurrency(p.commissions)}</p>
+                        <p className="font-medium tabular-nums">{formatCurrency(p.commissions)}</p>
+                        {p.payMode === 'fijo' ? (
+                          <p className="text-xs text-ink-500">Salario fijo: no comisiona</p>
+                        ) : (
+                          <p className="text-xs text-ink-500">
+                            Servicios {formatCurrency(p.commissionsServices)} · Productos{' '}
+                            {formatCurrency(p.commissionsProducts)}
+                            {Number(p.commissionsPrior) !== 0 && (
+                              <> · Anteriores {formatCurrency(p.commissionsPrior)}</>
+                            )}
+                          </p>
+                        )}
                       </div>
                       <MoneyField
                         label="Horas extras"
@@ -406,6 +439,11 @@ function NewRunDialog({
                         value={e.advance}
                         onChange={(v) => set(p.staffId, { advance: v })}
                         hint={`Pendiente ${formatCurrency(p.advancesPending)}`}
+                      />
+                      <MoneyField
+                        label="Cuota de préstamo"
+                        value={e.loan}
+                        onChange={(v) => set(p.staffId, { loan: v })}
                       />
                       <MoneyField label="INSS" value={e.inss} onChange={(v) => set(p.staffId, { inss: v })} />
                       <MoneyField label="IR" value={e.ir} onChange={(v) => set(p.staffId, { ir: v })} />
@@ -428,6 +466,13 @@ function NewRunDialog({
                           onChange={(ev) => set(p.staffId, { bonusNote: ev.target.value })}
                         />
                       )}
+                      {(parseMoney(e.loan) ?? 0) > 0 && (
+                        <InputField
+                          label="Concepto del préstamo"
+                          value={e.loanNote}
+                          onChange={(ev) => set(p.staffId, { loanNote: ev.target.value })}
+                        />
+                      )}
                       {(parseMoney(e.other) ?? 0) > 0 && (
                         <InputField
                           label="Concepto de la deducción"
@@ -442,7 +487,8 @@ function NewRunDialog({
               {rows.length === 0 && <p className="text-sm text-ink-500">No hay personal activo.</p>}
               <Alert tone="info" title="Deducciones de ley">
                 INSS e IR no se calculan: escriba el importe confirmado por quien lleva la planilla, o déjelos en
-                blanco.
+                blanco. Las comisiones salen de las ventas registradas; las de períodos anteriores aún sin liquidar se
+                muestran aparte.
               </Alert>
             </div>
           )}
@@ -465,12 +511,14 @@ function RunDialog({ run, onClose }: { run: PayrollRun | null; onClose: () => vo
   const [voiding, setVoiding] = useState(false)
   const voidRun = useCommerceAction((g, v: { id: string; reason: string }) => g.operations.voidPayroll(v.id, v.reason))
   const hasPayments = run?.lines.some((l) => Number(l.paid) > 0) ?? false
+  // Detalle de ventas comisionadas: se carga al abrir para que la impresión salga completa.
+  const detail = usePayrollLinesCommissions(run?.lines.map((l) => l.id) ?? [])
   const printAll = () =>
     run &&
     print(
       <div className="flex flex-col gap-10 print:gap-0">
         {run.lines.map((l) => (
-          <PaySlip key={l.id} line={l} run={run} />
+          <PaySlip key={l.id} line={l} run={run} commissions={detail.byLine[l.id]} />
         ))}
       </div>,
       `Comprobantes ${run.number}`,
@@ -490,7 +538,7 @@ function RunDialog({ run, onClose }: { run: PayrollRun | null; onClose: () => vo
                 Anular
               </Button>
             )}
-            <Button icon={<Printer className="size-4" />} onClick={printAll}>
+            <Button icon={<Printer className="size-4" />} onClick={printAll} loading={detail.isLoading}>
               Imprimir comprobantes
             </Button>
           </>
@@ -556,7 +604,12 @@ function RunDialog({ run, onClose }: { run: PayrollRun | null; onClose: () => vo
               <>
                 <IconButton
                   label={`Imprimir ${l.slipNumber}`}
-                  onClick={() => print(<PaySlip line={l} run={run} />, `Comprobante ${l.slipNumber}`)}
+                  onClick={() =>
+                    print(
+                      <PaySlip line={l} run={run} commissions={detail.byLine[l.id]} />,
+                      `Comprobante ${l.slipNumber}`,
+                    )
+                  }
                 >
                   <Printer className="size-4" />
                 </IconButton>
@@ -689,7 +742,16 @@ function PayLineDialog({ line, onClose }: { line: PayrollLine | null; onClose: (
 }
 
 /** Comprobante salarial: lo que se pagó y por qué, con espacio para la firma de recibido. */
-export function PaySlip({ line, run }: { line: PayrollLine; run: PayrollRun }) {
+export function PaySlip({
+  line,
+  run,
+  commissions,
+}: {
+  line: PayrollLine
+  run: PayrollRun
+  /** Ventas que originaron las comisiones (si se cargaron). */
+  commissions?: PayrollLineCommission[]
+}) {
   const row = (label: string, value: string, note?: string | null) => (
     <tr className="border-b border-ink-200">
       <td className="py-1">
@@ -727,6 +789,7 @@ export function PaySlip({ line, run }: { line: PayrollLine; run: PayrollRun }) {
         { label: 'Cargo', value: line.roleTitle || '—' },
         { label: 'Días remunerados', value: Number(line.days) },
         { label: 'Salario mensual', value: formatCurrency(line.monthlyBaseSalary) },
+        { label: 'Modalidad', value: line.payMode ? PAY_MODE_LABEL[line.payMode] : '—' },
         { label: 'Planilla', value: run.number },
       ]}
       status={run.status === 'anulada' ? `ANULADO — ${run.voidReason}` : undefined}
@@ -735,12 +798,16 @@ export function PaySlip({ line, run }: { line: PayrollLine; run: PayrollRun }) {
         <tbody>
           {group('Ingresos')}
           {row('Salario ordinario', line.ordinaryAmount)}
-          {row('Comisiones', line.commissionsAmount)}
+          {row('Comisiones por servicios', line.commissionsServices)}
+          {row('Comisiones por productos', line.commissionsProducts)}
+          {Number(line.commissionsPrior) !== 0 &&
+            row('Comisiones de períodos anteriores', line.commissionsPrior, 'Ventas previas aún no liquidadas')}
           {row('Horas extras', line.extrasAmount, line.extrasNote)}
           {row('Bonos', line.bonusAmount, line.bonusNote)}
           {subtotal('Total devengado', line.grossAmount)}
           {group('Deducciones')}
           {row('Adelantos', line.advancesAmount)}
+          {Number(line.loanAmount) !== 0 && row('Préstamo', line.loanAmount, line.loanNote)}
           {row('INSS', line.inssAmount ?? '0')}
           {row('IR', line.irAmount ?? '0')}
           {row('Otras deducciones', line.otherDeductions, line.otherDeductionsNote)}
@@ -751,6 +818,43 @@ export function PaySlip({ line, run }: { line: PayrollLine; run: PayrollRun }) {
         <span>Neto a recibir</span>
         <span className="tabular-nums">{formatCurrency(line.netAmount)}</span>
       </p>
+      {commissions && commissions.length > 0 && (
+        <section className="break-inside-avoid">
+          <h3 className="pb-1 text-[0.6875rem] font-semibold tracking-wide text-teal-800 uppercase">
+            Detalle de comisiones
+          </h3>
+          <table className="w-full text-xs">
+            <thead>
+              <tr className="border-b border-ink-300 text-left text-ink-600">
+                <th className="py-0.5 font-medium">Fecha</th>
+                <th className="py-0.5 font-medium">Venta</th>
+                <th className="py-0.5 font-medium">Concepto</th>
+                <th className="num py-0.5 text-right font-medium">Base</th>
+                <th className="num py-0.5 text-right font-medium">%</th>
+                <th className="num py-0.5 text-right font-medium">Comisión</th>
+              </tr>
+            </thead>
+            <tbody>
+              {commissions.map((c) => (
+                <tr key={c.id} className="border-b border-ink-100">
+                  <td className="py-0.5 whitespace-nowrap">
+                    {formatDateKey(c.businessDate, { day: 'numeric', month: 'short' })}
+                  </td>
+                  <td className="py-0.5 whitespace-nowrap">{c.saleNumber}</td>
+                  <td className="py-0.5">
+                    {c.description ?? (c.appliesTo === 'producto' ? 'Producto' : 'Servicio')}
+                    {c.entryType === 'reversa' && ' (anulada)'}
+                    {c.priorPeriod && ' · período anterior'}
+                  </td>
+                  <td className="num py-0.5 text-right tabular-nums">{formatCurrency(c.baseAmount)}</td>
+                  <td className="num py-0.5 text-right tabular-nums">{round2(Number(c.rate) * 100)}%</td>
+                  <td className="num py-0.5 text-right tabular-nums">{formatCurrency(c.amount)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      )}
       {line.attendance && Object.keys(line.attendance).length > 1 && (
         <p className="text-xs text-ink-700">Asistencia: {attendanceSummary(line.attendance)}</p>
       )}

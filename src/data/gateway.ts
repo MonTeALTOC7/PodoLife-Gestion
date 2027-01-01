@@ -7,6 +7,7 @@ import type {
   PatientNoteInput,
   Permission,
 } from '@/types/access'
+import type { ItemCostInput, ItemCostVersion, PayrollLineCommission, ProfitabilityReport } from '@/types/operations'
 import type {
   Advance,
   AdvanceInput,
@@ -313,6 +314,13 @@ export interface OperationsGateway {
     note?: string | null
   }): Promise<void>
   managementReport(query: { from: string; to: string }): Promise<ManagementReport>
+  /** Ventas que originaron las comisiones liquidadas en un comprobante. */
+  payrollLineCommissions(lineId: string): Promise<PayrollLineCommission[]>
+  /** Rentabilidad por producto y servicio con el costo real reconocido por inventario. */
+  profitabilityReport(query: { from: string; to: string }): Promise<ProfitabilityReport>
+  /** Historial de costos de referencia (fabricación o adquisición) de un producto. */
+  itemCosts(itemId: string): Promise<ItemCostVersion[]>
+  saveItemCost(input: ItemCostInput): Promise<void>
 }
 
 export interface DataGateway {

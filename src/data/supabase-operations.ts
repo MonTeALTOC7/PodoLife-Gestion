@@ -528,7 +528,11 @@ export function createSupabaseOperations(client: SupabaseClient): OperationsGate
           salaryDayDivisor: r.salary_day_divisor === null ? null : Number(r.salary_day_divisor),
           days: str(r.days),
           ordinary: str(r.ordinary),
+          payMode: (str(r.pay_mode) as PayrollPreviewRow['payMode']) ?? null,
           commissions: num(r.commissions),
+          commissionsServices: num(r.commissions_services ?? 0),
+          commissionsProducts: num(r.commissions_products ?? 0),
+          commissionsPrior: num(r.commissions_prior ?? 0),
           advancesPending: num(r.advances_pending),
           alreadyPaid: Boolean(r.already_paid),
           attendance: (r.attendance as PayrollPreviewRow['attendance']) ?? { scheduled: 0 },
@@ -556,6 +560,8 @@ export function createSupabaseOperations(client: SupabaseClient): OperationsGate
               other_deductions: l.otherDeductions ?? 0,
               other_deductions_note: l.otherDeductionsNote ?? null,
               advance_deduction: l.advanceDeduction ?? 0,
+              loan: l.loan ?? 0,
+              loan_note: l.loanNote ?? null,
             })),
           },
         }),
@@ -606,13 +612,19 @@ export function createSupabaseOperations(client: SupabaseClient): OperationsGate
                 salaryDayDivisor: Number(l.salary_day_divisor),
                 days: num(l.days),
                 ordinaryAmount: num(l.ordinary_amount),
+                payMode: (str(l.pay_mode) as PayrollLine['payMode']) ?? null,
                 commissionsAmount: num(l.commissions_amount),
+                commissionsServices: num(l.commissions_services ?? 0),
+                commissionsProducts: num(l.commissions_products ?? 0),
+                commissionsPrior: num(l.commissions_prior ?? 0),
                 extrasAmount: num(l.extras_amount),
                 extrasNote: str(l.extras_note),
                 bonusAmount: num(l.bonus_amount),
                 bonusNote: str(l.bonus_note),
                 attendance: (l.attendance as PayrollLine['attendance']) ?? null,
                 advancesAmount: num(l.advances_amount),
+                loanAmount: num(l.loan_amount ?? 0),
+                loanNote: str(l.loan_note),
                 inssAmount: num(l.inss_amount ?? 0),
                 irAmount: num(l.ir_amount ?? 0),
                 otherDeductions: num(l.other_deductions),
@@ -682,6 +694,115 @@ export function createSupabaseOperations(client: SupabaseClient): OperationsGate
           withholdings: num(p.withholdings),
         },
       }
+    },
+    async payrollLineCommissions(lineId) {
+      const rows = await run<Row[]>(client.rpc('payroll_line_commissions', { p_line_id: lineId }))
+      return (rows ?? []).map((r) => ({
+        id: r.entry_id as string,
+        businessDate: r.business_date as string,
+        saleId: r.sale_id as string,
+        saleNumber: r.sale_number as string,
+        description: (r.description as string | null) ?? null,
+        appliesTo: r.applies_to as 'servicio' | 'producto',
+        entryType: r.entry_type as 'devengo' | 'reversa',
+        ruleName: r.rule_name as string,
+        rate: num(r.rate),
+        baseAmount: num(r.base_amount),
+        amount: num(r.amount),
+        priorPeriod: Boolean(r.prior_period),
+      }))
+    },
+    async profitabilityReport({ from, to }) {
+      const j = await run<Row>(client.rpc('report_profitability', { p_from: from, p_to: to }))
+      const opt = (v: unknown) => (v === null || v === undefined ? null : String(v))
+      const catalogRow = (r: Row) => ({
+        itemId: r.item_id as string,
+        sku: (r.sku as string | null) ?? null,
+        name: r.name as string,
+        isManufactured: Boolean(r.is_manufactured),
+        currentPrice: opt(r.current_price),
+        referenceCost: opt(r.reference_cost),
+        referenceCostKind: (r.reference_cost_kind as 'fabricacion' | 'adquisicion' | null) ?? null,
+        wholesalePrice: opt(r.wholesale_price),
+        manufacturingCost: opt(r.manufacturing_cost),
+        acquisitionCost: opt(r.acquisition_cost),
+        stockQuantity: opt(r.stock_quantity),
+        stockAvgCost: opt(r.stock_avg_cost),
+      })
+      const t = (j.summary as Row | null) ?? {}
+      return {
+        summary: {
+          salesNet: num(t.sales_net),
+          productsNet: num(t.products_net),
+          servicesNet: num(t.services_net),
+          productsCost: num(t.products_cost),
+          suppliesCost: num(t.supplies_cost),
+          inventoryCost: num(t.inventory_cost),
+          linesWithoutCost: Number(t.lines_without_cost ?? 0),
+          netWithoutCost: num(t.net_without_cost),
+          suppliesWithoutCost: Number(t.supplies_without_cost ?? 0),
+          complete: Boolean(t.complete),
+          commissions: num(t.commissions),
+          expenses: num(t.expenses),
+          salaries: num(t.salaries),
+          commercialMargin: opt(t.commercial_margin),
+          contribution: opt(t.contribution),
+          finalResult: opt(t.final_result),
+          knownMargin: num(t.known_margin),
+        },
+        products: ((j.products as Row[]) ?? []).map((r) => ({
+          ...catalogRow(r),
+          units: num(r.units),
+          net: num(r.net),
+          cost: opt(r.cost),
+          linesWithoutCost: Number(r.lines_without_cost ?? 0),
+          netWithoutCost: num(r.net_without_cost),
+          margin: opt(r.margin),
+          commissions: num(r.commissions),
+          contribution: opt(r.contribution),
+        })),
+        services: ((j.services as Row[]) ?? []).map((r) => ({
+          serviceId: r.service_id as string,
+          name: r.name as string,
+          category: (r.category as string | null) ?? null,
+          count: Number(r.count ?? 0),
+          net: num(r.net),
+          commissions: num(r.commissions),
+          contribution: num(r.contribution),
+        })),
+        catalog: ((j.catalog as Row[]) ?? []).map(catalogRow),
+      }
+    },
+    async itemCosts(itemId) {
+      const rows = await run<Row[]>(
+        client
+          .from('item_costs')
+          .select('id, valid_from, cost_kind, unit_cost, wholesale_price, notes')
+          .eq('item_id', itemId)
+          .order('valid_from', { ascending: false }),
+      )
+      return (rows ?? []).map((r) => ({
+        id: r.id as string,
+        validFrom: r.valid_from as string,
+        costKind: r.cost_kind as 'fabricacion' | 'adquisicion',
+        unitCost: num(r.unit_cost),
+        wholesalePrice: r.wholesale_price === null ? null : num(r.wholesale_price),
+        notes: (r.notes as string | null) ?? null,
+      }))
+    },
+    async saveItemCost(input) {
+      // Costo y clasificación del producto en una sola transacción (función save_item_cost).
+      await run(
+        client.rpc('save_item_cost', {
+          p_item_id: input.itemId,
+          p_cost_kind: input.costKind,
+          p_valid_from: input.validFrom,
+          p_unit_cost: input.unitCost,
+          p_wholesale_price: input.wholesalePrice ?? null,
+          p_notes: input.notes?.trim() || null,
+          p_is_manufactured: input.isManufactured ?? null,
+        }),
+      )
     },
     async payPayroll(input) {
       return run<string>(

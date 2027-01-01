@@ -100,6 +100,12 @@ else
   echo "✗ concurrencia de caja"
   status=1
 fi
+if bash "$ROOT/supabase/tests/concurrencia_planilla.sh" "${CON[@]}"; then
+  echo "✓ concurrencia de planilla"
+else
+  echo "✗ concurrencia de planilla"
+  status=1
+fi
 
 # Limpieza selectiva de datos de prueba, en otra base desechable.
 "${PSQL[@]}" -c "create database limpieza"
@@ -292,6 +298,88 @@ begin
       'cambió el acceso de ' || r.role;
   end loop;
   assert (select count(*) from verif.accesos) = 2 and not exists (select 1 from public.app_user_permissions);
+end $$;
+SQL
+  # Quinta actualización: planillas ya aprobadas con comisiones de servicios, de productos y de períodos
+  # anteriores, y un comprobante cuyo importe no coincide con lo liquidado (la carrera que corrige esta
+  # actualización). La actualización comercial no cambia ningún importe ni fila existente: solo desglosa.
+  "${UPG[@]}" <<'SQL' || ok=0
+select set_config('app.importing', 'on', false);
+insert into public.staff_members (id, full_name, is_technician) values
+  ('74000000-0000-4000-8000-000000000002', 'Técnica UP', true),
+  ('74000000-0000-4000-8000-000000000003', 'Técnica UP2', true);
+insert into public.staff_compensation (staff_id, valid_from, monthly_base_salary, salary_day_divisor) values
+  ('74000000-0000-4000-8000-000000000002', public.clinic_today(), 6000, 30),
+  ('74000000-0000-4000-8000-000000000003', public.clinic_today(), 6000, 30);
+insert into public.services (id, name) values ('75000000-0000-4000-8000-000000000001', 'Servicio UP');
+insert into public.commission_rules (source_key, name, applies_to, rate, staff_id, valid_from) values
+  ('up:servicio', 'Servicios UP', 'servicio', 0.15, '74000000-0000-4000-8000-000000000002', public.clinic_today()),
+  ('up2:servicio', 'Servicios UP2', 'servicio', 0.15, '74000000-0000-4000-8000-000000000003', public.clinic_today());
+select set_config('app.importing', 'off', false);
+create function pg_temp.venta(p_staff uuid, p_prices numeric[]) returns uuid language sql as $f$
+  select public.confirm_sale(gen_random_uuid(), jsonb_build_object('branch_id', '71000000-0000-4000-8000-000000000001',
+    'lines', (select jsonb_agg(jsonb_build_object('kind', 'servicio', 'service_id', '75000000-0000-4000-8000-000000000001',
+                'staff_id', p_staff, 'quantity', 1, 'unit_price', p)) from unnest(p_prices) p),
+    'payments', jsonb_build_array(jsonb_build_object('payment_method_id', '73000000-0000-4000-8000-000000000002',
+                'amount', (select sum(p) from unnest(p_prices) p)))))
+$f$;
+set role authenticated;
+set request.jwt.claim.sub = '00000000-0000-4000-8000-0000000000a1';
+select pg_temp.venta('74000000-0000-4000-8000-000000000002', array[580, 400, 200]) is not null as venta \gset
+select pg_temp.venta('74000000-0000-4000-8000-000000000003', array[580]) is not null as venta2 \gset
+reset role;
+-- Escenario histórico: la comisión de la 2.ª línea fue de un producto y la de la 3.ª, de un período anterior
+-- (antes, los productos y los arrastres se liquidaban juntos sin desglose).
+set session_replication_role = replica;
+update public.commission_entries c set applies_to = 'producto'
+  from public.sale_lines sl where sl.id = c.sale_line_id and sl.unit_price = 400
+   and c.staff_id = '74000000-0000-4000-8000-000000000002';
+update public.commission_entries c set business_date = public.clinic_today() - 20
+  from public.sale_lines sl where sl.id = c.sale_line_id and sl.unit_price = 200
+   and c.staff_id = '74000000-0000-4000-8000-000000000002';
+set session_replication_role = origin;
+set role authenticated;
+set request.jwt.claim.sub = '00000000-0000-4000-8000-0000000000a1';
+select public.approve_payroll(gen_random_uuid(), jsonb_build_object('period_start', public.clinic_today(), 'period_end', public.clinic_today(),
+  'lines', jsonb_build_array(jsonb_build_object('staff_id', '74000000-0000-4000-8000-000000000002', 'days', 1),
+                             jsonb_build_object('staff_id', '74000000-0000-4000-8000-000000000003', 'days', 1)))) is not null as planilla5 \gset
+select pg_temp.venta('74000000-0000-4000-8000-000000000003', array[200]) is not null as venta3 \gset
+reset role;
+-- Comprobante descuadrado: una comisión quedó liquidada sin estar incluida en el importe (la carrera anterior).
+set session_replication_role = replica;
+update public.commission_entries set payroll_settlement_id =
+       (select id from public.payroll_lines where staff_id = '74000000-0000-4000-8000-000000000003')
+ where staff_id = '74000000-0000-4000-8000-000000000003' and payroll_settlement_id is null;
+set session_replication_role = origin;
+reset role;
+create table verif.huellas5 as
+  select c.tabla, c.columnas, verif.huella(c.tabla, c.columnas) as huella
+    from (select r.relname::text as tabla, array_agg(a.attname::text) as columnas
+            from pg_class r join pg_attribute a on a.attrelid = r.oid and a.attnum > 0 and not a.attisdropped
+           where r.relnamespace = 'public'::regnamespace and r.relkind = 'r' group by 1) c;
+SQL
+  for f in "$ROOT"/supabase/migrations/20261228*.sql; do "${UPG[@]}" -f "$f" || ok=0; done
+  "${UPG[@]}" <<'SQL' || ok=0
+do $$
+declare
+  r record;
+begin
+  -- service_categories recibe las tres categorías predeterminadas; nada más cambia.
+  for r in select * from verif.huellas5 where tabla <> 'service_categories' loop
+    assert verif.huella(r.tabla, r.columnas) = r.huella, 'la tabla ' || r.tabla || ' cambió con la actualización comercial';
+  end loop;
+  assert (select count(*) from public.service_categories) = 3;
+  -- Desglose reconstruido desde las comisiones liquidadas: servicios 87, productos 60, anteriores 30.
+  assert (select commissions_amount = 177 and commissions_services = 87 and commissions_products = 60 and commissions_prior = 30
+            and loan_amount = 0 and pay_mode = 'salario_comision'
+            from public.payroll_lines where staff_id = '74000000-0000-4000-8000-000000000002'), 'desglose de la comisión liquidada';
+  -- Importe distinto de lo liquidado: se conserva íntegro como servicios (sin inventar un reparto).
+  assert (select commissions_amount = 87 and commissions_services = 87 and commissions_products = 0 and commissions_prior = 0
+            from public.payroll_lines where staff_id = '74000000-0000-4000-8000-000000000003'), 'comprobante descuadrado';
+  assert not exists (select 1 from public.payroll_lines
+                      where commissions_amount <> commissions_services + commissions_products + commissions_prior);
+  assert (select net_amount from public.payroll_lines where staff_id = '74000000-0000-4000-8000-000000000001') = 280;
+  assert (select count(*) from public.staff_compensation where pay_mode <> 'salario_comision') = 0;
 end $$;
 SQL
   if [ "$ok" = 1 ]; then

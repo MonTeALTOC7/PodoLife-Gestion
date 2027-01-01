@@ -23,6 +23,9 @@ import type {
   Denomination,
   Expense,
   ExpenseObligation,
+  ItemCostVersion,
+  PayrollLineCommission,
+  ProfitabilityReport,
   PayrollLine,
   PayrollPreviewRow,
   PayrollRun,
@@ -184,6 +187,9 @@ export interface QaOperationsState {
   settled: Record<string, string>
   attendance?: QaAttendance[]
   obligations?: QaObligation[]
+  /** Costos de referencia por producto (réplica de item_costs) y marca de fabricación propia. */
+  itemCosts?: Record<string, ItemCostVersion[]>
+  manufactured?: Record<string, boolean>
 }
 
 export function emptyOperations(): QaOperationsState {
@@ -207,14 +213,20 @@ export interface OperationsHost {
   branches: Branch[]
   warehouses: Warehouse[]
   paymentMethods: PaymentMethod[]
-  salary: (staffId: string, on: string) => { monthly: number | null; divisor: number } | null
+  salary: (
+    staffId: string,
+    on: string,
+  ) => { monthly: number | null; divisor: number; payMode?: 'fijo' | 'salario_comision' | 'solo_comision' } | null
   ops: QaOperationsState
   commerce: {
     post(input: InventoryDocumentInput): string
     sales(): QaSale[]
     commissions(): QaCommission[]
     consumption(from: string, to: string): { quantity: number; unitCost: number | null }[]
+    stock(): { itemId: string; quantity: number; avgUnitCost: number | null }[]
   }
+  services: () => { id: string; name: string; categoryName: string | null }[]
+  itemPrice: (itemId: string, on: string) => string | null
   schedules: () => { staffId: string; weekday: number }[]
   appointments: () => { id: string; status: string }[]
   /** Instantánea y restauración del estado comercial (inventario) para las transacciones. */
@@ -463,6 +475,15 @@ export function createQaOperations(
     host()
       .commerce.commissions()
       .filter((c) => c.staffId === staffId && !o().settled[c.id] && c.businessDate <= until)
+  /** Desglose como en la base: del período por servicios / productos, y de períodos anteriores. */
+  const commissionSplit = (staffId: string, start: string, end: string) => {
+    const list = unsettledCommissions(staffId, end)
+    const sumOf = (f: (c: (typeof list)[number]) => boolean) => round2(list.filter(f).reduce((a, c) => a + c.amount, 0))
+    const services = sumOf((c) => c.businessDate >= start && c.appliesTo !== 'producto')
+    const products = sumOf((c) => c.businessDate >= start && c.appliesTo === 'producto')
+    const prior = sumOf((c) => c.businessDate < start)
+    return { list, services, products, prior, total: round2(services + products + prior) }
+  }
   const overlaps = (staffId: string, start: string, end: string) =>
     o().runs.some((r) =>
       r.lines.some((l) => l.staffId === staffId && !l.voided && l.periodStart <= end && l.periodEnd >= start),
@@ -1261,6 +1282,8 @@ export function createQaOperations(
         .map((s): PayrollPreviewRow => {
           const comp = host().salary(s.id, periodEnd)
           const days = comp ? defaultDays(periodStart, periodEnd, comp.divisor, s) : null
+          const split = commissionSplit(s.id, periodStart, periodEnd)
+          const payMode = comp ? (comp.payMode ?? 'salario_comision') : null
           return {
             staffId: s.id,
             staffName: s.fullName,
@@ -1269,8 +1292,16 @@ export function createQaOperations(
             salaryDayDivisor: comp?.divisor ?? null,
             days: days === null ? null : String(days),
             ordinary:
-              comp && comp.monthly !== null && days !== null ? money((comp.monthly / comp.divisor) * days) : null,
-            commissions: money(unsettledCommissions(s.id, periodEnd).reduce((a, c) => a + c.amount, 0)),
+              payMode === 'solo_comision'
+                ? '0.00'
+                : comp && comp.monthly !== null && days !== null
+                  ? money((comp.monthly / comp.divisor) * days)
+                  : null,
+            payMode,
+            commissions: money(split.total),
+            commissionsServices: money(split.services),
+            commissionsProducts: money(split.products),
+            commissionsPrior: money(split.prior),
             advancesPending: money(
               o()
                 .advances.filter((a) => a.staffId === s.id && a.status === 'registrado' && a.businessDate <= periodEnd)
@@ -1315,7 +1346,8 @@ export function createQaOperations(
           const staff = host().staff.find((s) => s.id === l.staffId)
           if (!staff) fail('Empleado no encontrado.')
           const comp = host().salary(staff!.id, end)
-          if (!comp || comp.monthly === null) {
+          const payMode = comp?.payMode ?? 'salario_comision'
+          if (!comp || (comp.monthly === null && payMode !== 'solo_comision')) {
             fail(`Registre el salario de ${staff!.fullName} (Personal) antes de aprobar la planilla.`)
           }
           if (!(l.days >= 0 && l.days <= comp!.divisor)) {
@@ -1327,10 +1359,14 @@ export function createQaOperations(
           const inss = l.inss ?? 0
           const ir = l.ir ?? 0
           const adv = l.advanceDeduction ?? 0
+          const loan = l.loan ?? 0
+          if (loan > 0 && !l.loanNote?.trim()) {
+            fail(`Revise los importes de ${staff!.fullName}: los préstamos requieren concepto.`)
+          }
           if (bonus > 0 && !l.bonusNote?.trim()) {
             fail(`Revise los importes de ${staff!.fullName}: los bonos requieren concepto.`)
           }
-          if (![extras, bonus, other, adv, inss, ir].every((n) => isMoney(n) && n >= 0))
+          if (![extras, bonus, other, adv, inss, ir, loan].every((n) => isMoney(n) && n >= 0))
             fail(`Importes inválidos para ${staff!.fullName}.`)
           if ((extras > 0 && !l.extrasNote?.trim()) || (other > 0 && !l.otherDeductionsNote?.trim())) {
             fail(`Revise los importes de ${staff!.fullName}: los extras y otras deducciones requieren concepto.`)
@@ -1338,8 +1374,9 @@ export function createQaOperations(
           if (overlaps(staff!.id, start, end) || run.lines.some((x) => x.staffId === staff!.id)) {
             fail(`${staff!.fullName} ya tiene una planilla aprobada que se solapa con este período.`, 'conflict')
           }
-          const commissions = unsettledCommissions(staff!.id, end)
-          const commissionsTotal = round2(commissions.reduce((s, c) => s + c.amount, 0))
+          const split = commissionSplit(staff!.id, start, end)
+          const commissions = split.list
+          const commissionsTotal = split.total
           const advances = o()
             .advances.filter((a) => a.staffId === staff!.id && a.status === 'registrado' && a.businessDate <= end)
             .sort((a, b) => a.businessDate.localeCompare(b.businessDate) || a.createdAt.localeCompare(b.createdAt))
@@ -1349,9 +1386,10 @@ export function createQaOperations(
               `El descuento de adelantos de ${staff!.fullName} (C$ ${money(adv)}) supera lo pendiente (C$ ${money(pending)}).`,
             )
           }
-          const ordinary = round2((comp!.monthly! / comp!.divisor) * l.days)
+          const ordinary = payMode === 'solo_comision' ? 0 : round2((comp!.monthly! / comp!.divisor) * l.days)
           const lineGross = round2(ordinary + commissionsTotal + extras + bonus)
-          const net = round2(lineGross - adv - other - inss - ir)
+          const lineDed = round2(adv + loan + other + inss + ir)
+          const net = round2(lineGross - lineDed)
           if (net < 0) fail(`El neto de ${staff!.fullName} sería negativo: reduzca las deducciones.`)
           const lineId = io.newId()
           let left = adv
@@ -1372,23 +1410,29 @@ export function createQaOperations(
             roleTitle: staff!.roleTitle ?? null,
             periodStart: start,
             periodEnd: end,
-            monthlyBaseSalary: money(comp!.monthly!),
+            monthlyBaseSalary: money(comp!.monthly ?? 0),
             salaryDayDivisor: comp!.divisor,
             days: String(l.days),
             ordinaryAmount: money(ordinary),
+            payMode,
             commissionsAmount: money(commissionsTotal),
+            commissionsServices: money(split.services),
+            commissionsProducts: money(split.products),
+            commissionsPrior: money(split.prior),
             extrasAmount: money(extras),
             extrasNote: l.extrasNote?.trim() || null,
             bonusAmount: money(bonus),
             bonusNote: l.bonusNote?.trim() || null,
             attendance: attendanceCounts(staff!, start, end),
             advancesAmount: money(adv),
+            loanAmount: money(loan),
+            loanNote: l.loanNote?.trim() || null,
             inssAmount: money(inss),
             irAmount: money(ir),
             otherDeductions: money(other),
             otherDeductionsNote: l.otherDeductionsNote?.trim() || null,
             grossAmount: money(lineGross),
-            deductionsAmount: money(adv + other + inss + ir),
+            deductionsAmount: money(lineDed),
             netAmount: money(net),
             voided: false,
             advanceDeductions: deductions,
@@ -1396,7 +1440,7 @@ export function createQaOperations(
           })
           for (const c of commissions) o().settled[c.id] = lineId
           gross += lineGross
-          ded += adv + other + inss + ir
+          ded += lineDed
         }
         run.grossTotal = money(gross)
         run.deductionsTotal = money(ded)
@@ -1474,6 +1518,75 @@ export function createQaOperations(
         attendance().push({ staffId, date, status, note: note?.trim() || null })
       })
     },
+    async payrollLineCommissions(lineId) {
+      await io.guard()
+      need('payroll.read')
+      const line = o()
+        .runs.flatMap((r) => r.lines)
+        .find((l) => l.id === lineId)
+      if (!line) return []
+      const sales = host().commerce.sales()
+      return host()
+        .commerce.commissions()
+        .filter((c) => o().settled[c.id] === lineId)
+        .sort((a, b) => a.businessDate.localeCompare(b.businessDate))
+        .map((c): PayrollLineCommission => {
+          const sale = sales.find((s) => s.id === c.saleId)
+          return {
+            id: c.id,
+            businessDate: c.businessDate,
+            saleId: c.saleId,
+            saleNumber: sale?.number ?? '—',
+            description: sale?.lines.find((l) => l.lineNo === c.lineNo)?.description ?? null,
+            appliesTo: c.appliesTo ?? 'servicio',
+            entryType: c.entryType,
+            ruleName: c.ruleName,
+            rate: String(c.rate),
+            baseAmount: money(c.baseAmount),
+            amount: money(c.amount),
+            priorPeriod: c.businessDate < line.periodStart,
+          }
+        })
+    },
+    async profitabilityReport({ from, to }) {
+      await io.guard()
+      need('finance.read')
+      return profitability(from, to)
+    },
+    async itemCosts(itemId) {
+      await io.guard()
+      need('finance.read')
+      return [...(o().itemCosts?.[itemId] ?? [])].sort((a, b) => b.validFrom.localeCompare(a.validFrom))
+    },
+    async saveItemCost(input) {
+      await io.guard()
+      need('finance.read')
+      need('catalog.write')
+      // Réplica de save_item_cost: costo y clasificación en una sola transacción.
+      tx(() => {
+        if (input.costKind !== 'fabricacion' && input.costKind !== 'adquisicion')
+          fail('Indique si el costo es de fabricación o de adquisición.')
+        if (!(isMoney(input.unitCost) && input.unitCost >= 0)) fail('Importes inválidos.')
+        if (input.wholesalePrice != null && !(isMoney(input.wholesalePrice) && input.wholesalePrice >= 0))
+          fail('Importes inválidos.')
+        if (input.validFrom < io.today()) fail('Las vigencias se registran desde hoy o una fecha futura.')
+        const list = ((o().itemCosts ??= {})[input.itemId] ??= [])
+        if (list.some((v) => v.validFrom === input.validFrom && v.costKind === input.costKind))
+          fail(
+            `Ya hay un costo de ${input.costKind === 'fabricacion' ? 'fabricación' : 'adquisición'} con esa vigencia para este producto.`,
+            'conflict',
+          )
+        list.push({
+          id: io.newId(),
+          validFrom: input.validFrom,
+          costKind: input.costKind,
+          unitCost: money(input.unitCost),
+          wholesalePrice: input.wholesalePrice == null ? null : money(input.wholesalePrice),
+          notes: input.notes?.trim() || null,
+        })
+        if (input.isManufactured != null) (o().manufactured ??= {})[input.itemId] = input.isManufactured
+      })
+    },
     async managementReport({ from, to }) {
       await io.guard()
       need('finance.read')
@@ -1515,6 +1628,154 @@ export function createQaOperations(
     },
   }
   return Object.assign(gateway, { guardFunds })
+
+  /** Réplica de report_profitability. */
+  function profitability(from: string, to: string): ProfitabilityReport {
+    const h = host()
+    const today = io.today()
+    const sales = h.commerce
+      .sales()
+      .filter((s) => s.status === 'confirmada' && s.businessDate >= from && s.businessDate <= to)
+    const ids = new Set(sales.map((s) => s.id))
+    const commissions = h.commerce.commissions().filter((c) => ids.has(c.saleId))
+    const commissionOf = (saleId: string, lineNo: number) =>
+      commissions.filter((c) => c.saleId === saleId && c.lineNo === lineNo).reduce((a, c) => a + c.amount, 0)
+    const stock = h.commerce.stock()
+    // Réplica de current_item_cost: vigente por origen y, sin origen, el principal según la clasificación.
+    const costOf = (itemId: string, kind?: 'fabricacion' | 'adquisicion') => {
+      const main = o().manufactured?.[itemId] ? 'fabricacion' : 'adquisicion'
+      return [...(o().itemCosts?.[itemId] ?? [])]
+        .filter((v) => v.validFrom <= to && (!kind || v.costKind === kind))
+        .sort(
+          (a, b) => Number(b.costKind === main) - Number(a.costKind === main) || b.validFrom.localeCompare(a.validFrom),
+        )[0]
+    }
+    const catalogRow = (item: ItemRow) => {
+      const rc = costOf(item.id)
+      const st = stock.filter((b) => b.itemId === item.id)
+      const qty = st.reduce((a, b) => a + b.quantity, 0)
+      const valued = st.filter((b) => b.avgUnitCost !== null && b.quantity > 0)
+      const valuedQty = valued.reduce((a, b) => a + b.quantity, 0)
+      return {
+        itemId: item.id,
+        sku: item.sku ?? null,
+        name: item.name,
+        isManufactured: Boolean(o().manufactured?.[item.id]),
+        currentPrice: h.itemPrice(item.id, today),
+        referenceCost: rc?.unitCost ?? null,
+        referenceCostKind: rc?.costKind ?? null,
+        wholesalePrice: rc?.wholesalePrice ?? null,
+        manufacturingCost: costOf(item.id, 'fabricacion')?.unitCost ?? null,
+        acquisitionCost: costOf(item.id, 'adquisicion')?.unitCost ?? null,
+        stockQuantity: st.length ? String(qty) : null,
+        stockAvgCost:
+          valuedQty > 0 ? money(valued.reduce((a, b) => a + b.quantity * b.avgUnitCost!, 0) / valuedQty) : null,
+      }
+    }
+    const products = new Map<
+      string,
+      { units: number; net: number; cost: number; noCost: number; netNoCost: number; comm: number }
+    >()
+    const services = new Map<string, { count: number; net: number; comm: number }>()
+    for (const s of sales)
+      for (const l of s.lines) {
+        const comm = commissionOf(s.id, l.lineNo)
+        if (l.kind === 'producto' && l.itemId) {
+          const p = products.get(l.itemId) ?? { units: 0, net: 0, cost: 0, noCost: 0, netNoCost: 0, comm: 0 }
+          p.units += l.quantity
+          p.net += l.lineTotal
+          if (l.costTotal === null) {
+            p.noCost += 1
+            p.netNoCost += l.lineTotal
+          } else p.cost += l.costTotal
+          p.comm += comm
+          products.set(l.itemId, p)
+        } else if (l.kind === 'servicio' && l.serviceId) {
+          const v = services.get(l.serviceId) ?? { count: 0, net: 0, comm: 0 }
+          v.count += l.quantity
+          v.net += l.lineTotal
+          v.comm += comm
+          services.set(l.serviceId, v)
+        }
+      }
+    // Resumen: mismo criterio que report_profitability (sin costo reconocido → ganancia nula).
+    const m = managementReport(from, to).results
+    const sum = (f: (p: { net: number; cost: number; noCost: number; netNoCost: number; comm: number }) => number) =>
+      [...products.values()].reduce((a, p) => a + f(p), 0)
+    const productsNet = round2(sum((p) => p.net))
+    const servicesNet = round2([...services.values()].reduce((a, v) => a + v.net, 0))
+    const productsCost = round2(sum((p) => p.cost))
+    const linesWithoutCost = sum((p) => p.noCost)
+    const netWithoutCost = round2(sum((p) => p.netNoCost))
+    const suppliesCost = Number(m.suppliesCost)
+    const suppliesWithoutCost = host()
+      .commerce.consumption(from, to)
+      .filter((x) => x.unitCost === null).length
+    const salesNet = round2(productsNet + servicesNet)
+    const inventoryCost = round2(productsCost + suppliesCost)
+    const totalCommissions = round2(commissions.reduce((a, c) => a + c.amount, 0))
+    const complete = linesWithoutCost === 0 && suppliesWithoutCost === 0
+    const commercialMargin = round2(salesNet - inventoryCost)
+    const contribution = round2(commercialMargin - totalCommissions)
+    const finalResult = round2(contribution - Number(m.expenses) - Number(m.salaries))
+    return {
+      summary: {
+        salesNet: money(salesNet),
+        productsNet: money(productsNet),
+        servicesNet: money(servicesNet),
+        productsCost: money(productsCost),
+        suppliesCost: money(suppliesCost),
+        inventoryCost: money(inventoryCost),
+        linesWithoutCost,
+        netWithoutCost: money(netWithoutCost),
+        suppliesWithoutCost,
+        complete,
+        commissions: money(totalCommissions),
+        expenses: m.expenses,
+        salaries: m.salaries,
+        commercialMargin: complete ? money(commercialMargin) : null,
+        contribution: complete ? money(contribution) : null,
+        finalResult: complete ? money(finalResult) : null,
+        knownMargin: money(salesNet - netWithoutCost - inventoryCost),
+      },
+      products: [...products.entries()]
+        .map(([itemId, p]) => {
+          const item = h.items.find((i) => i.id === itemId)!
+          const cost = p.noCost > 0 && p.cost === 0 ? null : round2(p.cost)
+          const margin = p.noCost > 0 || cost === null ? null : round2(p.net - cost)
+          return {
+            ...catalogRow(item),
+            units: String(p.units),
+            net: money(p.net),
+            cost: cost === null ? null : money(cost),
+            linesWithoutCost: p.noCost,
+            netWithoutCost: money(p.netNoCost),
+            margin: margin === null ? null : money(margin),
+            commissions: money(p.comm),
+            contribution: margin === null ? null : money(margin - p.comm),
+          }
+        })
+        .sort((a, b) => Number(b.net) - Number(a.net)),
+      services: [...services.entries()]
+        .map(([serviceId, v]) => {
+          const sv = h.services().find((x) => x.id === serviceId)
+          return {
+            serviceId,
+            name: sv?.name ?? '—',
+            category: sv?.categoryName ?? null,
+            count: v.count,
+            net: money(v.net),
+            commissions: money(v.comm),
+            contribution: money(v.net - v.comm),
+          }
+        })
+        .sort((a, b) => Number(b.net) - Number(a.net)),
+      catalog: h.items
+        .filter((i) => i.kind === 'producto' && i.isActive)
+        .map(catalogRow)
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    }
+  }
 
   function managementReport(from: string, to: string): ManagementReport {
     const within = (at: string | null | undefined) => {

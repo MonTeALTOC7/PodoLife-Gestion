@@ -30,6 +30,21 @@ describe('payrollNet', () => {
       }),
     ).toEqual({ ordinary: 4500, gross: 4832, deductions: 300, net: 4532 })
   })
+  it('resta el préstamo y no paga ordinario en «solo comisiones»', () => {
+    const base = { monthlyBaseSalary: 9000, salaryDayDivisor: 30, days: 15, commissions: 137, extras: 0 }
+    expect(payrollNet({ ...base, advanceDeduction: 0, otherDeductions: 0, loan: 500 })).toEqual({
+      ordinary: 4500,
+      gross: 4637,
+      deductions: 500,
+      net: 4137,
+    })
+    expect(payrollNet({ ...base, advanceDeduction: 0, otherDeductions: 0, payMode: 'solo_comision' })).toEqual({
+      ordinary: 0,
+      gross: 137,
+      deductions: 0,
+      net: 137,
+    })
+  })
 })
 
 describe('payrollPeriods', () => {
